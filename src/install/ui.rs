@@ -16,7 +16,9 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, Gauge, Paragraph, Row, Table, TableState, Wrap,
+};
 use ratatui::{Frame, Terminal};
 use tui_globe::{project_point, Camera, Globe, MapData};
 use tui_popup::Popup;
@@ -28,11 +30,26 @@ use crate::install::theme;
 use crate::Result;
 
 pub fn run(repo: &Path, execute: bool) -> Result<u8> {
-    let mut flow = Flow::new(InstallState::draft());
+    // Resume previous answers: a LIS document from an earlier run restores
+    // the wizard state (hostname, storage layout, users, …).
+    let mut state = InstallState::draft();
+    let mut resumed = false;
+    let draft = crate::install::lis::document_path(repo);
+    if draft.is_file() {
+        if let Ok(doc) = crate::install::lis::read(&draft) {
+            crate::install::lis::apply_to_state(&doc, &mut state);
+            resumed = true;
+        }
+    }
+    let mut flow = Flow::new(state);
+    if resumed {
+        flow.status = "resumed previous answers from generated/system.lis.json".to_string();
+    }
     let mut terminal = PreviewTerminal::enter()?;
 
     loop {
         flow.poll_link();
+        flow.poll_preflight();
         terminal
             .terminal
             .draw(|frame| render_flow(frame, &flow))
@@ -79,6 +96,68 @@ pub fn run(repo: &Path, execute: bool) -> Result<u8> {
 fn handle_key(flow: &mut Flow, key: KeyEvent, repo: &Path) {
     if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c')) {
         flow.quit = true;
+        return;
+    }
+
+    // The `?` shortcuts panel swallows everything until dismissed.
+    if flow.help_open {
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => {
+                flow.help_open = false;
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    // Subiquity-style footer buttons: Tab moves focus onto [ next › ] /
+    // [ ‹ prev ]; Enter activates the focused button. Any other page key
+    // returns focus to the page and is handled normally.
+    if !flow.capturing_text() && !flow.storage_popup {
+        match key.code {
+            KeyCode::Tab => {
+                flow.footer_cycle(true);
+                return;
+            }
+            KeyCode::BackTab => {
+                flow.footer_cycle(false);
+                return;
+            }
+            _ => {}
+        }
+        if let Some(focus) = flow.footer_focus {
+            use crate::install::flow::FooterFocus;
+            match key.code {
+                KeyCode::Enter => {
+                    match focus {
+                        FooterFocus::Prev if flow.can_prev() => flow.back(),
+                        FooterFocus::Next if flow.can_next() => flow.advance(),
+                        _ => {}
+                    }
+                    flow.footer_focus = None;
+                    return;
+                }
+                KeyCode::Left | KeyCode::Right => {
+                    flow.footer_focus = Some(match focus {
+                        FooterFocus::Prev => FooterFocus::Next,
+                        FooterFocus::Next => FooterFocus::Prev,
+                    });
+                    return;
+                }
+                KeyCode::Esc => {
+                    flow.footer_focus = None;
+                    return;
+                }
+                // Anything else: focus falls back to the page and the key is
+                // handled as usual below.
+                _ => flow.footer_focus = None,
+            }
+        }
+    }
+
+    // ? opens the shortcut panel (kept away from text-capturing editors).
+    if !flow.capturing_text() && key.code == KeyCode::Char('?') {
+        flow.help_open = true;
         return;
     }
 
@@ -130,83 +209,128 @@ fn handle_key(flow: &mut Flow, key: KeyEvent, repo: &Path) {
         return;
     }
 
-    // Multi-user editor.
+    // Multi-user editor: overview page + the modal users editor window.
     if kind == StepKind::Users {
-        // Group multi-select sub-mode.
-        if flow.group_cursor.is_some() {
+        if !flow.users_popup {
             match key.code {
-                KeyCode::Up | KeyCode::Char('k') => flow.group_move(-1),
-                KeyCode::Down | KeyCode::Char('j') => flow.group_move(1),
-                KeyCode::Char(' ') => flow.group_toggle(),
-                KeyCode::Enter | KeyCode::Esc => flow.group_close(),
+                KeyCode::Esc => flow.back(),
+                KeyCode::Enter => flow.advance(),
+                KeyCode::Char('e') => flow.users_popup_open(),
+                KeyCode::Char('q') => flow.quit = true,
                 _ => {}
             }
             return;
         }
-        // Text/password edit sub-mode.
-        if flow.user_edit.is_some() {
+        // Live field buffer: the cursor sits IN the field — typing edits it,
+        // ↑↓/Enter save and move, Esc saves and climbs back to the list.
+        if flow.user_field_edit.is_some() {
             match key.code {
-                KeyCode::Enter => {
-                    if let Err(err) = flow.user_apply_edit() {
-                        flow.status = err;
-                    }
+                KeyCode::Enter | KeyCode::Down => flow.user_row_next(),
+                KeyCode::Up => flow.user_row_prev(),
+                KeyCode::Esc => flow.users_back(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Backspace => flow.user_field_backspace(),
+                KeyCode::Char(ch) => flow.user_field_insert(ch),
+                _ => {}
+            }
+            return;
+        }
+        match flow.user_stage {
+            crate::install::flow::UserStage::List => match key.code {
+                KeyCode::Esc => flow.users_back(),
+                KeyCode::Enter | KeyCode::Char('e') => flow.users_enter(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Up | KeyCode::Char('k') => flow.users_sel_prev(),
+                KeyCode::Down | KeyCode::Char('j') => flow.users_sel_next(),
+                KeyCode::Char('a') => flow.users_add(),
+                KeyCode::Char('d') | KeyCode::Char('x') => flow.users_delete(),
+                KeyCode::Char('f') => flow.users_finish(),
+                KeyCode::Char('q') => flow.quit = true,
+                _ => {}
+            },
+            // Only the group rows land here — the field rows always hold a
+            // live buffer (handled above).
+            crate::install::flow::UserStage::Detail => match key.code {
+                KeyCode::Esc => flow.users_back(),
+                KeyCode::Enter | KeyCode::Char('e') | KeyCode::Char(' ') => {
+                    flow.user_edit_row()
                 }
-                KeyCode::Esc => flow.user_cancel_edit(),
-                KeyCode::Backspace => flow.user_edit_backspace(),
-                KeyCode::Char(ch) => flow.user_edit_insert(ch),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Up | KeyCode::Char('k') => flow.user_row_prev(),
+                KeyCode::Down | KeyCode::Char('j') => flow.user_row_next(),
+                KeyCode::Char('q') => flow.quit = true,
                 _ => {}
-            }
-            return;
-        }
-        match key.code {
-            KeyCode::Esc => flow.back(),
-            KeyCode::Enter => flow.advance(),
-            KeyCode::Up | KeyCode::Char('k') => flow.users_sel_prev(),
-            KeyCode::Down | KeyCode::Char('j') => flow.users_sel_next(),
-            KeyCode::Char('a') => flow.users_add(),
-            KeyCode::Char('d') | KeyCode::Char('x') => flow.users_delete(),
-            KeyCode::Char('n') => flow.user_begin_edit(crate::install::flow::UserField::Name),
-            KeyCode::Char('p') => flow.user_begin_edit(crate::install::flow::UserField::Password),
-            KeyCode::Char('f') => flow.user_begin_edit(crate::install::flow::UserField::Dotfiles),
-            KeyCode::Char('g') => flow.group_begin(),
-            KeyCode::Char('q') => flow.quit = true,
-            _ => {}
+            },
         }
         return;
     }
 
     // The disk stage is a two-panel pools|volumes editor with direct resizing.
     if let StepKind::Editor(crate::install::flow::Editor::Disks) = kind {
-        // Subvolume sub-editor (btrfs volumes) takes over while open.
-        if flow.subvol_target.is_some() {
-            // Text edit of a subvolume name/mount.
-            if flow.subvol_edit.is_some() {
-                match key.code {
-                    KeyCode::Enter => {
-                        if let Err(err) = flow.subvol_apply_edit() {
-                            flow.status = err;
-                        }
-                    }
-                    KeyCode::Esc => flow.subvol_cancel_edit(),
-                    KeyCode::Backspace => flow.subvol_edit_backspace(),
-                    KeyCode::Char(ch) => flow.subvol_edit_insert(ch),
-                    _ => {}
-                }
-                return;
-            }
+        // Editor closed → a normal wizard page; e opens the modal editor.
+        if !flow.storage_popup {
             match key.code {
-                KeyCode::Esc | KeyCode::Enter => flow.subvol_close(),
-                KeyCode::Up | KeyCode::Char('k') => flow.subvol_sel_prev(),
-                KeyCode::Down | KeyCode::Char('j') => flow.subvol_sel_next(),
-                KeyCode::Char('a') => flow.subvol_add(),
-                KeyCode::Char('d') | KeyCode::Char('x') => flow.subvol_delete(),
-                KeyCode::Char('n') => {
-                    flow.subvol_begin_edit(crate::install::flow::SubvolField::Name)
-                }
-                KeyCode::Char('m') => {
-                    flow.subvol_begin_edit(crate::install::flow::SubvolField::Mount)
-                }
+                KeyCode::Esc => flow.back(),
+                KeyCode::Enter => flow.advance(),
+                KeyCode::Char('e') => flow.storage_popup_open(),
                 KeyCode::Char('q') => flow.quit = true,
+                _ => {}
+            }
+            return;
+        }
+        // The universal `e` edit popup captures everything while open.
+        if flow.edit_popup.is_some() {
+            match key.code {
+                KeyCode::Enter => flow.edit_apply(),
+                KeyCode::Esc => flow.edit_cancel(),
+                KeyCode::Up | KeyCode::BackTab => flow.edit_field_prev(),
+                KeyCode::Down | KeyCode::Tab => flow.edit_field_next(),
+                KeyCode::Left => flow.edit_cycle(-1),
+                KeyCode::Right => flow.edit_cycle(1),
+                KeyCode::Backspace => flow.edit_backspace(),
+                KeyCode::Char(ch) => flow.edit_input(ch),
+                _ => {}
+            }
+            return;
+        }
+        // Live pool-field buffer: the cursor sits IN the field — typing edits,
+        // ↑↓/Enter save and move, Esc saves and climbs a tier.
+        if flow.pool_edit.is_some() {
+            match key.code {
+                KeyCode::Enter | KeyCode::Down => flow.part_zone_down(),
+                KeyCode::Up => flow.part_zone_up(),
+                KeyCode::Esc => flow.storage_back(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Backspace => flow.pool_edit_backspace(),
+                KeyCode::Char(ch) => flow.pool_edit_insert(ch),
+                _ => {}
+            }
+            return;
+        }
+        // Live partition-detail buffer: same pattern as the pool fields.
+        if flow.detail_edit.is_some() {
+            match key.code {
+                KeyCode::Enter | KeyCode::Down => flow.detail_sel_next(),
+                KeyCode::Up => flow.detail_sel_prev(),
+                KeyCode::Esc => flow.storage_back(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Backspace => flow.detail_edit_backspace(),
+                KeyCode::Char(ch) => flow.detail_edit_insert(ch),
+                _ => {}
+            }
+            return;
+        }
+        // Inline text edit of a subvolume name/mount (subvolume tier).
+        if flow.subvol_edit.is_some() {
+            match key.code {
+                KeyCode::Enter => {
+                    if let Err(err) = flow.subvol_apply_edit() {
+                        flow.status = err;
+                    }
+                }
+                KeyCode::Esc => flow.subvol_cancel_edit(),
+                KeyCode::Backspace => flow.subvol_edit_backspace(),
+                KeyCode::Char(ch) => flow.subvol_edit_insert(ch),
                 _ => {}
             }
             return;
@@ -235,56 +359,120 @@ fn handle_key(flow: &mut Flow, key: KeyEvent, repo: &Path) {
         }
         use crate::install::flow::{DiskStage, PartField};
         match flow.disk_stage {
-            // ── PAGE 1: DISKS sliced into pools ──────────────────
+            // ── PAGE 1: DISKS — plain checkbox selection ─────────
             DiskStage::Disks => match key.code {
                 KeyCode::Esc => flow.storage_back(),
                 KeyCode::Enter => flow.storage_forward(),
+                KeyCode::Tab => flow.help_open = true,
                 KeyCode::Up | KeyCode::Char('k') => flow.disk_sel_prev(),
                 KeyCode::Down | KeyCode::Char('j') => flow.disk_sel_next(),
                 KeyCode::Char(' ') => flow.disk_row_toggle_selected(),
-                KeyCode::Left | KeyCode::Char('h') => flow.slice_cycle_pool(),
-                KeyCode::Right | KeyCode::Char('l') => flow.slice_cycle_pool(),
+                KeyCode::Char('e') => flow.storage_forward(),
+                KeyCode::Char('b') => flow.storage_back(),
+                KeyCode::Char('f') => flow.storage_finish(),
+                KeyCode::Char('q') => flow.quit = true,
+                _ => {}
+            },
+            // ── PAGE 2: POOLS — the disk↔pool segment map ────────
+            DiskStage::Pools => match key.code {
+                KeyCode::Esc => flow.storage_back(),
+                KeyCode::Enter => flow.storage_forward(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Up | KeyCode::Char('k') => flow.disk_sel_prev(),
+                KeyCode::Down | KeyCode::Char('j') => flow.disk_sel_next(),
+                KeyCode::Left | KeyCode::Char('h') => flow.seg_prev(),
+                KeyCode::Right | KeyCode::Char('l') => flow.seg_next(),
+                KeyCode::Char(c) if c.is_ascii_digit() => flow.size_begin(Some(c)),
                 KeyCode::Char('+') | KeyCode::Char('=') => flow.slice_resize(8),
                 KeyCode::Char('-') | KeyCode::Char('_') => flow.slice_resize(-8),
                 KeyCode::PageUp => flow.slice_resize(64),
                 KeyCode::PageDown => flow.slice_resize(-64),
-                KeyCode::Char(c) if c.is_ascii_digit() => flow.size_begin(Some(c)),
+                KeyCode::Char('e') => flow.storage_forward(),
+                KeyCode::Char('b') => flow.storage_back(),
+                KeyCode::Char('a') | KeyCode::Char('n') => flow.pool_from_free(),
+                KeyCode::Char('p') => flow.slice_cycle_pool(),
                 KeyCode::Char('s') => flow.slice_split(),
                 KeyCode::Char('d') | KeyCode::Char('x') => flow.slice_delete(),
-                KeyCode::Char('q') => flow.quit = true,
-                _ => {}
-            },
-            // ── PAGE 2: POOLS built from those slices ────────────
-            // Capacity is derived from the disk slices (page 1); this page only
-            // creates/names/deletes pools and drills into one.
-            DiskStage::Pools => match key.code {
-                KeyCode::Esc => flow.storage_back(),
-                KeyCode::Enter => flow.storage_forward(),
-                KeyCode::Up | KeyCode::Char('k') => flow.disk_sel_prev(),
-                KeyCode::Down | KeyCode::Char('j') => flow.disk_sel_next(),
-                KeyCode::Char('a') => flow.pool_add(),
-                KeyCode::Char('d') | KeyCode::Char('x') => flow.pool_delete(),
                 KeyCode::Char('r') => flow.pool_begin_rename(),
                 KeyCode::Char('q') => flow.quit = true,
                 _ => {}
             },
-            // ── PAGE 3: PARTITIONS of the selected pool ──────────
+            // ── PAGE 3: PARTITIONS — the same band UI as the map ─
             DiskStage::Partitions => match key.code {
                 KeyCode::Esc => flow.storage_back(),
                 KeyCode::Enter => flow.storage_forward(),
-                KeyCode::Up | KeyCode::Char('k') => flow.disk_sel_prev(),
-                KeyCode::Down | KeyCode::Char('j') => flow.disk_sel_next(),
-                KeyCode::Char('+') | KeyCode::Char('=') => flow.disk_resize(8),
-                KeyCode::Char('-') | KeyCode::Char('_') => flow.disk_resize(-8),
-                KeyCode::PageUp => flow.disk_resize(64),
-                KeyCode::PageDown => flow.disk_resize(-64),
-                KeyCode::Char(c) if c.is_ascii_digit() => flow.size_begin(Some(c)),
+                KeyCode::Tab => flow.help_open = true,
+                // ↑↓ move between the pool fields on top and the band below.
+                KeyCode::Up | KeyCode::Char('k') => flow.part_zone_up(),
+                KeyCode::Down | KeyCode::Char('j') => flow.part_zone_down(),
+                KeyCode::Left | KeyCode::Char('h') if flow.part_zone == 2 => {
+                    flow.disk_sel_prev()
+                }
+                KeyCode::Right | KeyCode::Char('l') if flow.part_zone == 2 => {
+                    flow.disk_sel_next()
+                }
+                // e: edit the pool field, or enter the selected partition.
+                KeyCode::Char('e') if flow.part_zone < 2 => flow.pool_edit_row(),
+                KeyCode::Char('e') => flow.storage_forward(),
+                KeyCode::Char('b') => flow.storage_back(),
+                KeyCode::Char('+') | KeyCode::Char('=') if flow.part_zone == 2 => {
+                    flow.disk_resize(8)
+                }
+                KeyCode::Char('-') | KeyCode::Char('_') if flow.part_zone == 2 => {
+                    flow.disk_resize(-8)
+                }
+                KeyCode::PageUp if flow.part_zone == 2 => flow.disk_resize(64),
+                KeyCode::PageDown if flow.part_zone == 2 => flow.disk_resize(-64),
+                KeyCode::Char(c) if c.is_ascii_digit() && flow.part_zone == 2 => {
+                    flow.size_begin(Some(c))
+                }
+                KeyCode::Char('*') if flow.part_zone == 2 => flow.fill_toggle(),
                 KeyCode::Char('a') => flow.disk_add(),
-                KeyCode::Char('d') | KeyCode::Char('x') => flow.disk_delete(),
-                KeyCode::Char('n') | KeyCode::Char('r') => flow.disk_begin_edit(PartField::Name),
-                KeyCode::Char('m') => flow.disk_begin_edit(PartField::Mount),
-                KeyCode::Char('f') => flow.disk_cycle_fs(),
-                KeyCode::Char('s') => flow.subvol_open(),
+                KeyCode::Char('s') if flow.part_zone == 2 => flow.part_split(),
+                KeyCode::Char('d') | KeyCode::Char('x') if flow.part_zone == 2 => {
+                    flow.disk_delete()
+                }
+                KeyCode::Char('n') | KeyCode::Char('r') if flow.part_zone == 2 => {
+                    flow.disk_begin_edit(PartField::Name)
+                }
+                KeyCode::Char('m') if flow.part_zone == 2 => {
+                    flow.disk_begin_edit(PartField::Mount)
+                }
+                KeyCode::Char('f') if flow.part_zone == 2 => flow.disk_cycle_fs(),
+                KeyCode::Char('q') => flow.quit = true,
+                _ => {}
+            },
+            // ── PAGE 4: inside one partition — fields on top, subvols below ─
+            // Only non-text rows land here (fs/rest/subvols); the text fields
+            // always hold a live buffer, handled above.
+            DiskStage::Subvols => match key.code {
+                KeyCode::Esc => flow.storage_back(),
+                KeyCode::Enter => flow.detail_edit_row(),
+                KeyCode::Tab => flow.help_open = true,
+                KeyCode::Up | KeyCode::Char('k') => flow.detail_sel_prev(),
+                KeyCode::Down | KeyCode::Char('j') => flow.detail_sel_next(),
+                KeyCode::Char('e') => flow.detail_edit_row(),
+                KeyCode::Char('b') => flow.storage_back(),
+                KeyCode::Char('a') => {
+                    flow.subvol_add();
+                    flow.part_cursor = 6 + flow.subvol_sel;
+                }
+                KeyCode::Char('d') | KeyCode::Char('x') => {
+                    if flow.part_cursor >= 6 {
+                        flow.subvol_delete();
+                        flow.part_cursor = (6 + flow.subvol_sel).min(
+                            flow.detail_row_count().saturating_sub(1),
+                        );
+                    } else {
+                        flow.status =
+                            "d deletes subvolume rows — move onto one".to_string();
+                    }
+                }
+                KeyCode::Char('m') => {
+                    if flow.part_cursor >= 6 {
+                        flow.subvol_begin_edit(crate::install::flow::SubvolField::Mount)
+                    }
+                }
                 KeyCode::Char('q') => flow.quit = true,
                 _ => {}
             },
@@ -324,6 +512,29 @@ fn handle_key(flow: &mut Flow, key: KeyEvent, repo: &Path) {
         return;
     }
 
+    // Review: the secrets chooser (no usable key) floats over the page.
+    if kind == StepKind::Review && flow.secrets_popup {
+        if flow.secrets_key_edit.is_some() {
+            match key.code {
+                KeyCode::Enter => flow.secrets_key_apply(repo),
+                KeyCode::Esc => flow.secrets_key_cancel(),
+                KeyCode::Backspace => flow.secrets_key_backspace(),
+                KeyCode::Char(ch) => flow.secrets_key_insert(ch),
+                _ => {}
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => flow.secrets_popup = false,
+            KeyCode::Char('y') => flow.secrets_choose_yubikey(repo),
+            KeyCode::Char('k') => flow.secrets_key_begin(),
+            KeyCode::Char('s') => flow.secrets_choose_skip(repo),
+            KeyCode::Char('q') => flow.quit = true,
+            _ => {}
+        }
+        return;
+    }
+
     let input_step = matches!(
         kind,
         StepKind::Text | StepKind::Password | StepKind::Confirm
@@ -345,6 +556,8 @@ fn handle_key(flow: &mut Flow, key: KeyEvent, repo: &Path) {
         KeyCode::Char('k') if !input_step => flow.select_prev(),
         KeyCode::Char('j') if !input_step => flow.select_next(),
         KeyCode::Char(' ') if kind == StepKind::Review => flow.toggle(repo),
+        // Reopen the key/skip chooser at any time on the review page.
+        KeyCode::Char('s') if kind == StepKind::Review => flow.secrets_popup = true,
         KeyCode::Char('q') if !input_step => flow.quit = true,
         KeyCode::Char(ch) if input_step => flow.insert(ch),
         _ => {}
@@ -393,13 +606,96 @@ fn render_flow(frame: &mut Frame<'_>, flow: &Flow) {
         .constraints([
             Constraint::Length(1), // breadcrumb
             Constraint::Min(6),    // full-bleed stage
-            Constraint::Length(2), // shortcut chips
+            Constraint::Length(3), // status line + shortcut chips
         ])
         .split(inner);
 
     render_breadcrumb(frame, rows[0], flow);
     render_stage(frame, rows[1], flow);
     render_flow_footer(frame, rows[2], flow);
+
+    // The storage editor floats over the grayed-out wizard.
+    if flow.current() == Step::Storage && flow.storage_popup {
+        render_storage_editor_popup(frame, rows[1], flow);
+    }
+    // The users editor — same chrome, same rules.
+    if flow.current().kind() == StepKind::Users && flow.users_popup {
+        render_users_editor_popup(frame, rows[1], flow);
+    }
+    // The secrets chooser (no usable key found at preflight).
+    if flow.current().kind() == StepKind::Review && flow.secrets_popup {
+        render_secrets_popup(frame, rows[1], flow);
+    }
+
+    // The `?` shortcuts panel floats over everything.
+    if flow.help_open {
+        render_help_overlay(frame, flow);
+    }
+}
+
+/// The "no usable key" chooser: keep the YubiKey, point at an age key file,
+/// or deliberately install without secrets.
+fn render_secrets_popup(frame: &mut Frame<'_>, stage: Rect, flow: &Flow) {
+    dim_backdrop(frame);
+    let width = 62.min(stage.width.saturating_sub(4)).max(30);
+    let height = 12.min(stage.height.saturating_sub(2)).max(8);
+    let rect = Rect {
+        x: stage.x + (stage.width.saturating_sub(width)) / 2,
+        y: stage.y + (stage.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme::ACCENT))
+        .title(Span::styled(" secrets ", theme::title()))
+        .padding(ratatui::widgets::Padding::new(2, 2, 1, 1));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+
+    let key = |k: &'static str| {
+        Span::styled(
+            format!(" {k} "),
+            Style::default().fg(ratatui::style::Color::Black).bg(theme::ACCENT),
+        )
+    };
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "the encrypted secrets cannot be decrypted here.",
+            theme::text(),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            key("y"),
+            Span::styled("  use the YubiKey (plug it in, start pcscd)", theme::subtle()),
+        ]),
+        Line::from(vec![
+            key("k"),
+            Span::styled("  use an age key file (type its path)", theme::subtle()),
+        ]),
+        Line::from(vec![
+            key("s"),
+            Span::styled("  install WITHOUT secrets — everything else", theme::subtle()),
+        ]),
+        Line::from(Span::styled(
+            "        still installs; secrets stay off on the target",
+            theme::dim(),
+        )),
+    ];
+    if let Some(buf) = &flow.secrets_key_edit {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("path ❯ ", Style::default().fg(theme::ACCENT)),
+            Span::styled(buf.clone(), theme::text()),
+            Span::styled("▏", Style::default().fg(theme::ACCENT)),
+        ]));
+    } else {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("esc closes", theme::dim())));
+    }
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_breadcrumb(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
@@ -408,12 +704,13 @@ fn render_breadcrumb(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
         spans.push(Span::styled(format!("{}  ", prev.name()), theme::dim()));
     }
     spans.push(Span::styled("‹ ", Style::default().fg(theme::ACCENT)));
+    // Black on the accent pill, never bold/white — bold turns "bright" in some
+    // terminals and the label vanishes into the background color.
     spans.push(Span::styled(
         flow.current().name().to_uppercase(),
         Style::default()
-            .fg(theme::TEXT)
-            .bg(theme::ACCENT)
-            .add_modifier(Modifier::BOLD),
+            .fg(ratatui::style::Color::Black)
+            .bg(theme::ACCENT),
     ));
     spans.push(Span::styled(" ›", Style::default().fg(theme::ACCENT)));
     if let Some(next) = flow.next_step() {
@@ -522,143 +819,156 @@ fn render_disk_select(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
 
 /// Multi-user editor: a user list on the left, the selected user's details
 /// (name, password, dotfiles, groups) on the right. A group sub-panel overlays
-/// when editing groups.
+/// The users step overview: who exists, then `e` opens the editor window.
 fn render_users(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    use crate::install::flow::UserField;
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(34), Constraint::Percentage(66)])
-        .split(area);
+    let mut lines = vec![Line::from("")];
+    for (i, user) in flow.state.users.iter().enumerate() {
+        let mut line = vec![
+            Span::styled("  ● ", Style::default().fg(theme::GREEN)),
+            Span::styled(
+                format!("{:<14}", user.name),
+                theme::text().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                if user.password_hash.is_some() { "password set  " } else { "no password  " },
+                if user.password_hash.is_some() { theme::dim() } else { Style::default().fg(theme::YELLOW) },
+            ),
+            Span::styled(format!("{} groups", user.groups.len()), theme::dim()),
+        ];
+        if i == 0 {
+            line.push(Span::styled("   primary", theme::dim()));
+        }
+        lines.push(Line::from(line));
+        if let Some(dots) = &user.dotfiles {
+            lines.push(Line::from(vec![
+                Span::raw("      "),
+                Span::styled(format!("dotfiles: {dots}"), theme::dim()),
+            ]));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  e ", Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("edit the users", theme::subtle()),
+    ]));
+    frame.render_widget(Paragraph::new(lines), area);
+}
 
-    // Left: user list.
-    let mut list_lines = vec![panel_title("users", true), Line::from("")];
+/// USERS window · list tier: one row per user.
+fn render_users_list(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+    let mut lines = vec![Line::from("")];
     for (i, user) in flow.state.users.iter().enumerate() {
         let selected = i == flow.user_sel;
-        let bar = Span::styled(
-            if selected { "▌ " } else { "  " },
-            Style::default().fg(theme::ACCENT),
-        );
-        list_lines.push(Line::from(vec![
-            bar,
+        let mut line = vec![
             Span::styled(
-                user.name.clone(),
+                if selected { "  ▌ " } else { "    " },
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                format!("{:<14}", user.name),
                 if selected {
                     theme::text().add_modifier(Modifier::BOLD)
                 } else {
                     theme::subtle()
                 },
             ),
-            if i == 0 {
-                Span::styled("  primary", theme::dim())
-            } else {
-                Span::raw("")
-            },
-        ]));
+            Span::styled(
+                if user.password_hash.is_some() { "password set" } else { "no password" },
+                theme::dim(),
+            ),
+        ];
+        if i == 0 {
+            line.push(Span::styled("   primary", theme::dim()));
+        }
+        lines.push(Line::from(line));
     }
-    frame.render_widget(Paragraph::new(list_lines).wrap(Wrap { trim: true }), cols[0]);
+    frame.render_widget(Paragraph::new(lines), area);
+}
 
-    // Right: selected user's detail, or the group sub-panel.
-    if flow.group_cursor.is_some() {
-        render_group_select(frame, cols[1], flow);
-        return;
-    }
+/// USERS window · detail tier: the user's fields on top, groups below.
+fn render_user_detail(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+    use crate::install::state::AVAILABLE_GROUPS;
     let Some(user) = flow.state.users.get(flow.user_sel) else {
         return;
     };
-    let edit = flow.user_edit_view();
-    let field_line = |label: &str, field: UserField, value: String| -> Line<'static> {
-        let shown = match edit {
-            Some((f, buf)) if f == field => {
-                let text = if field == UserField::Password {
-                    "•".repeat(buf.chars().count())
-                } else {
-                    buf.to_string()
-                };
-                Span::styled(
-                    format!("{text}█"),
-                    Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-                )
-            }
-            _ => Span::styled(value, theme::text()),
-        };
-        Line::from(vec![
-            Span::styled(format!("{label:<10}"), theme::dim()),
-            shown,
-        ])
+    let editing = |row: usize| -> Option<&str> {
+        flow.user_field_edit
+            .as_ref()
+            .filter(|(r, _)| *r == row)
+            .map(|(_, b)| b.as_str())
     };
-    let mut lines = vec![
-        panel_title("account", true),
-        Line::from(""),
-        field_line("name", UserField::Name, user.name.clone()),
-        field_line(
+    let fields: Vec<(&str, String)> = vec![
+        ("name", user.name.clone()),
+        (
             "password",
-            UserField::Password,
-            if user.password_hash.is_some() {
-                "set".into()
-            } else {
-                "(none)".into()
-            },
+            if user.password_hash.is_some() { "set".into() } else { "none".into() },
         ),
-        field_line(
-            "dotfiles",
-            UserField::Dotfiles,
-            user.dotfiles.clone().unwrap_or_else(|| "skip".into()),
-        ),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("groups    ", theme::dim()),
-            Span::styled(
-                if user.groups.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    user.groups.join(" ")
-                },
-                Style::default().fg(theme::GREEN),
-            ),
-        ]),
-        Line::from(Span::styled("           + own primary group", theme::dim())),
+        ("dotfiles", user.dotfiles.clone().unwrap_or_else(|| "none".into())),
     ];
-    if edit.is_some() {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("↵ save · esc cancel", theme::dim())));
-    }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), cols[1]);
-}
-
-fn render_group_select(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    let cursor = flow.group_cursor.unwrap_or(0);
-    let mut lines = vec![panel_title("groups", true), Line::from("")];
-    for (i, group) in crate::install::state::AVAILABLE_GROUPS.iter().enumerate() {
-        let on = flow.user_has_group(group);
-        let selected = i == cursor;
-        let check = if on {
-            Span::styled("[✓] ", Style::default().fg(theme::GREEN))
-        } else {
-            Span::styled("[ ] ", theme::dim())
-        };
-        let bar = Span::styled(
-            if selected { "▌" } else { " " },
+    let mut lines = vec![Line::from("")];
+    for (row, (label, value)) in fields.iter().enumerate() {
+        let selected = flow.user_row == row;
+        let marker = Span::styled(
+            if selected { "  ▌ " } else { "    " },
             Style::default().fg(theme::ACCENT),
         );
+        let label_span = Span::styled(
+            format!("{:<12}", label),
+            if selected { theme::text() } else { theme::subtle() },
+        );
+        let value_span = if let Some(buf) = editing(row) {
+            // The password buffer renders masked.
+            let shown = if row == 1 { "•".repeat(buf.chars().count()) } else { buf.to_string() };
+            Span::styled(format!("{shown}█"), Style::default().fg(theme::ACCENT))
+        } else {
+            Span::styled(value.clone(), theme::text())
+        };
+        lines.push(Line::from(vec![marker, label_span, value_span]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("    ── groups ──", theme::dim())));
+    for (i, group) in AVAILABLE_GROUPS.iter().enumerate() {
+        let selected = flow.user_row == 3 + i;
+        let on = user.groups.iter().any(|g| g == group);
         lines.push(Line::from(vec![
-            bar,
-            check,
             Span::styled(
-                (*group).to_string(),
-                if selected {
-                    theme::text().add_modifier(Modifier::BOLD)
-                } else {
-                    theme::subtle()
-                },
+                if selected { "  ▌ " } else { "    " },
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                if on { "[x] " } else { "[ ] " },
+                Style::default().fg(if on { theme::GREEN } else { theme::MUTED }),
+            ),
+            Span::styled(
+                group.to_string(),
+                if selected { theme::text() } else { theme::subtle() },
             ),
         ]));
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled("↑↓ · ␣ toggle · ↵/esc done", theme::dim())));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// Per-disk mount config for disks not used by the install.
+/// The users editor window, on the shared modal chrome.
+fn render_users_editor_popup(frame: &mut Frame<'_>, stage: Rect, flow: &Flow) {
+    use crate::install::flow::UserStage;
+    let mut chips: Vec<Span> = Vec::new();
+    for (key, label) in view_shortcuts(flow) {
+        chips.extend(theme::chip(key, label));
+    }
+    let content = modal_editor_frame(
+        frame,
+        stage,
+        "users",
+        users_tabs_line(flow),
+        ("‹ [esc] up", flow.user_stage == UserStage::Detail),
+        ("in [↵] ›", flow.user_stage == UserStage::List),
+        chips,
+    );
+    match flow.user_stage {
+        UserStage::List => render_users_list(frame, content, flow),
+        UserStage::Detail => render_user_detail(frame, content, flow),
+    }
+}
 fn render_extra_disks(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
     let disks = flow.extra_disks();
     if disks.is_empty() {
@@ -834,29 +1144,16 @@ fn disk_role_color(role: crate::install::state::DiskRole) -> ratatui::style::Col
     }
 }
 
-/// The disk stage is intentionally a visual overview first and the existing
-/// powerful editor second.  A person can see what is on a drive before they
-/// give it a destructive role, without another framed "card" around it.
+/// The storage step: a calm OVERVIEW page (current disks + planned layout).
+/// `e` opens the modal storage editor window where the whole tree lives.
 fn render_disk_stage(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    use crate::install::flow::DiskStage;
+    // ── the overview (always the base layer) ─────────────────────
     let disk_count = flow.facts.as_ref().map(|f| f.disks.len()).unwrap_or(0) as u16;
     let bars_h = (disk_count * 2 + 1).clamp(1, area.height / 3);
-    // The capacity bar only makes sense once a pool is in context.
-    let cap_h: u16 = match flow.disk_stage {
-        DiskStage::Disks => 0,
-        _ => 6,
-    };
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(bars_h), // physical disk graphs (kept)
-            Constraint::Length(cap_h),  // capacity bar for the selected pool
-            Constraint::Min(4),         // the current sub-page
-            Constraint::Length(1),      // sub-tab breadcrumb (bottom, centered)
-        ])
+        .constraints([Constraint::Length(bars_h), Constraint::Min(4)])
         .split(area);
-
-    // Detected disks as partition bars — the graph the user asked to keep.
     if let Some(facts) = &flow.facts {
         render_partition_bars(frame, rows[0], facts, None);
     } else if let Some(err) = &flow.disk_error {
@@ -874,89 +1171,239 @@ fn render_disk_stage(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
         );
     }
 
-    if cap_h > 0 {
-        render_capacity_bar(frame, rows[1], flow);
+    // Planned layout summary: every pool with its partitions.
+    let mut lines = vec![Line::from("")];
+    let mut any = false;
+    for group in &flow.state.volume_groups {
+        let cap = flow.state.pool_capacity_gib(&group.name);
+        if cap == 0 {
+            continue;
+        }
+        any = true;
+        lines.push(Line::from(vec![
+            Span::styled("  ■ ", Style::default().fg(theme::GREEN)),
+            Span::styled(
+                format!("{} ", group.name),
+                theme::text().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("{cap}G"), theme::dim()),
+        ]));
+        for vol in flow
+            .state
+            .volumes
+            .iter()
+            .filter(|v| flow.state.volume_group_for_volume(&v.name) == group.name)
+        {
+            let size = if vol.fill {
+                format!("rest≈{}G", flow.pool_free_gib(&group.name))
+            } else {
+                format!("{}G", vol.size_gib)
+            };
+            let mut line = vec![
+                Span::raw("      "),
+                Span::styled(format!("{:<10}", vol.name), theme::subtle()),
+                Span::styled(format!("{:<10}", vol.mountpoint.label()), theme::dim()),
+                Span::styled(format!("{:<7}", vol.fs.title()), theme::dim()),
+                Span::styled(size, Style::default().fg(theme::YELLOW)),
+            ];
+            if vol.fs.is_btrfs() && !vol.subvolumes.is_empty() {
+                line.push(Span::styled(
+                    format!("  +{} subvols", vol.subvolumes.len()),
+                    theme::dim(),
+                ));
+            }
+            lines.push(Line::from(line));
+        }
     }
+    if !any {
+        lines.push(Line::from(Span::styled(
+            "  no layout yet",
+            Style::default().fg(theme::YELLOW),
+        )));
+    }
+    if !flow.storage_has_root() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  ✗ nothing mounts at / — press e and build a root",
+            Style::default().fg(theme::RED),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  e ", Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("edit the layout", theme::subtle()),
+    ]));
+    frame.render_widget(Paragraph::new(lines), rows[1]);
 
-    // One full-width sub-page at a time (nested drill-down).
-    match flow.disk_stage {
-        DiskStage::Disks => render_slices_panel(frame, rows[2], flow),
-        DiskStage::Pools => render_pools_panel(frame, rows[2], flow),
-        DiskStage::Partitions => render_volumes_panel(frame, rows[2], flow),
-    }
-    // Breadcrumb pinned to the bottom, centered, just above the shortcut line.
-    render_storage_tabs(frame, rows[3], flow);
 }
 
-/// The nested sub-tab breadcrumb: disks › pools › partitions, current bright,
-/// centered.
-fn render_storage_tabs(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+/// Dim the whole frame to gray — the backdrop behind the storage editor.
+fn dim_backdrop(frame: &mut Frame<'_>) {
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut(ratatui::layout::Position { x, y }) {
+                cell.set_fg(theme::MUTED);
+                if cell.bg != ratatui::style::Color::Reset {
+                    cell.set_bg(theme::SURFACE_LO);
+                }
+            }
+        }
+    }
+}
+
+/// The reusable modal-editor chrome: dimmed backdrop, rounded window sized a
+/// few columns/rows inside the stage, padding (sides + top), a breadcrumb
+/// line and the standard nav bar at the bottom. Returns the CONTENT area for
+/// the caller to fill. Storage and users editors share this.
+fn modal_editor_frame(
+    frame: &mut Frame<'_>,
+    stage: Rect,
+    title: &str,
+    breadcrumb: Line<'static>,
+    prev: (&str, bool),
+    next: (&str, bool),
+    chips: Vec<Span<'static>>,
+) -> Rect {
+    dim_backdrop(frame);
+
+    let w = stage.width.saturating_sub(6);
+    let h = stage.height.saturating_sub(2);
+    let x = stage.x + (stage.width - w) / 2;
+    let y = stage.y + (stage.height - h) / 2;
+    let rect = Rect { x, y, width: w, height: h };
+    frame.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(Line::from(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(theme::ACCENT),
+        )))
+        .border_style(Style::default().fg(theme::ACCENT));
+    // One empty column each side and one empty row on TOP — the nav bar sits
+    // flush against the bottom border.
+    let base = block.inner(rect);
+    let inner = Rect {
+        x: base.x + 1,
+        y: base.y + 1,
+        width: base.width.saturating_sub(2),
+        height: base.height.saturating_sub(1),
+    };
+    frame.render_widget(block, rect);
+
+    let prows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(4),    // content (returned)
+            Constraint::Length(1), // breadcrumb
+            Constraint::Length(2), // nav bar (rule + row)
+        ])
+        .split(inner);
+    frame.render_widget(
+        Paragraph::new(breadcrumb).alignment(Alignment::Center),
+        prows[1],
+    );
+    render_nav_bar(frame, prows[2], (prev.0, prev.1, false), (next.0, next.1, false), chips);
+    prows[0]
+}
+
+fn render_storage_editor_popup(frame: &mut Frame<'_>, stage: Rect, flow: &Flow) {
+    use crate::install::flow::DiskStage;
+    let mut chips: Vec<Span> = Vec::new();
+    for (key, label) in view_shortcuts(flow) {
+        chips.extend(theme::chip(key, label));
+    }
+    let content = modal_editor_frame(
+        frame,
+        stage,
+        "storage",
+        storage_tabs_line(flow),
+        ("‹ [esc] up", flow.disk_stage != DiskStage::Disks),
+        ("in [↵] ›", flow.can_drill()),
+        chips,
+    );
+    match flow.disk_stage {
+        DiskStage::Disks => render_disk_pick(frame, content, flow),
+        DiskStage::Pools => render_pool_map(frame, content, flow),
+        DiskStage::Partitions => render_volumes_panel(frame, content, flow),
+        DiskStage::Subvols => render_subvols_page(frame, content, flow),
+    }
+}
+
+/// The nested sub-tab breadcrumb line: disks › pools › partitions, current
+/// bright.
+fn storage_tabs_line(flow: &Flow) -> Line<'static> {
     use crate::install::flow::DiskStage;
     let pool = flow.selected_pool_name().unwrap_or_default();
-    let stages = [
-        ("disks", DiskStage::Disks),
-        ("pools", DiskStage::Pools),
-        ("partitions", DiskStage::Partitions),
+    let mut stages = vec![
+        ("disks".to_string(), DiskStage::Disks),
+        ("pools".to_string(), DiskStage::Pools),
+        (
+            if pool.is_empty() {
+                "partitions".to_string()
+            } else {
+                format!("partitions·{pool}")
+            },
+            DiskStage::Partitions,
+        ),
     ];
+    if flow.disk_stage == DiskStage::Subvols {
+        let vol = flow
+            .subvol_target
+            .and_then(|i| flow.state.volumes.get(i))
+            .map(|v| v.name.clone())
+            .unwrap_or_default();
+        stages.push((format!("subvols·{vol}"), DiskStage::Subvols));
+    }
     let mut spans = Vec::new();
     for (i, (label, stage)) in stages.iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled("   ›   ", theme::dim()));
         }
-        let text = if *stage == DiskStage::Partitions && !pool.is_empty() {
-            format!("partitions·{pool}")
-        } else {
-            label.to_string()
-        };
         if *stage == flow.disk_stage {
             spans.push(Span::styled(
-                format!("▸ {}", text.to_uppercase()),
+                format!("▸ {}", label.to_uppercase()),
                 Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(text, theme::dim()));
+            spans.push(Span::styled(label.clone(), theme::dim()));
         }
     }
-    frame.render_widget(
-        Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
-        area,
-    );
+    Line::from(spans)
 }
 
-/// The size cell for a row: normally "<n>G", or the live "[123_]G" buffer while
-/// the user is typing an exact size for this (selected) row.
-fn size_cell(flow: &Flow, editing_this: bool, gib: u64) -> Span<'static> {
-    if editing_this && flow.size_editing() {
-        Span::styled(
-            format!("[{}█]G", flow.size_edit.as_deref().unwrap_or("")),
+/// The users editor breadcrumb: users › user·name.
+fn users_tabs_line(flow: &Flow) -> Line<'static> {
+    use crate::install::flow::UserStage;
+    let name = flow
+        .state
+        .users
+        .get(flow.user_sel)
+        .map(|u| u.name.clone())
+        .unwrap_or_default();
+    let mut spans = Vec::new();
+    if flow.user_stage == UserStage::List {
+        spans.push(Span::styled(
+            "▸ USERS",
             Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-        )
+        ));
     } else {
-        Span::styled(format!("{gib}G"), Style::default().fg(theme::YELLOW))
-    }
-}
-
-fn panel_title(text: &str, focused: bool) -> Line<'static> {
-    if focused {
-        Line::from(Span::styled(
-            format!("▸ {} ", text.to_uppercase()),
+        spans.push(Span::styled("users", theme::dim()));
+        spans.push(Span::styled("   ›   ", theme::dim()));
+        spans.push(Span::styled(
+            format!("▸ USER·{}", name.to_uppercase()),
             Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-        ))
-    } else {
-        Line::from(Span::styled(format!("  {} ", text.to_uppercase()), theme::dim()))
+        ));
     }
+    Line::from(spans)
 }
 
-/// PAGE 1: each disk and the pool slices carved from it. Kept compact — the
-/// breadcrumb already says "DISKS", and single-slice disks collapse to one line.
-fn render_slices_panel(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+/// PAGE 1: plain disk selection — checkbox per disk, nothing else. The graphs
+/// above already show what's on each disk.
+fn render_disk_pick(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
     let disks = flow.installable_disks();
-    let selected_slice = flow.selected_slice();
-    let cursor_disk = flow.cursor_disk();
-    let efi_path = disks
-        .iter()
-        .find(|d| flow.is_disk_selected(&d.path))
-        .map(|d| d.path.clone());
     let mut lines = Vec::new();
     if disks.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -964,301 +1411,530 @@ fn render_slices_panel(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
             theme::dim(),
         )));
     }
-    let efi_tag = |path: &str| -> Span<'static> {
-        if Some(path.to_string()) == efi_path {
+    let efi_path = disks
+        .iter()
+        .find(|d| flow.is_disk_selected(&d.path))
+        .map(|d| d.path.clone());
+    for (i, disk) in disks.iter().enumerate() {
+        let picked = flow.is_disk_selected(&disk.path);
+        let on_cursor = i == flow.disk_cursor;
+        let mut spans = vec![
             Span::styled(
+                if on_cursor { "▌ " } else { "  " },
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                if picked { "[x] " } else { "[ ] " },
+                Style::default().fg(if picked { theme::GREEN } else { theme::MUTED }),
+            ),
+            Span::styled(
+                format!("{:<9}", short_disk(&disk.path)),
+                if picked {
+                    theme::text().add_modifier(Modifier::BOLD)
+                } else {
+                    theme::subtle()
+                },
+            ),
+            Span::styled(format!("{:>6}G  ", disk.size_gib), theme::dim()),
+            Span::styled(
+                disk.model.clone().unwrap_or_else(|| "disk".into()),
+                theme::dim(),
+            ),
+        ];
+        if Some(&disk.path) == efi_path.as_ref() {
+            spans.push(Span::styled(
                 "  EFI",
                 Style::default().fg(theme::YELLOW).add_modifier(Modifier::BOLD),
-            )
-        } else {
-            Span::raw("")
+            ));
+        } else if !picked {
+            spans.push(Span::styled("  (data disk)", theme::dim()));
         }
-    };
-    for disk in disks.iter() {
-        let in_use = flow.is_disk_selected(&disk.path);
-        // Unused disk: a single row you can pull into the layout.
-        if !in_use {
-            let on_cursor = cursor_disk.as_ref() == Some(&disk.path);
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if on_cursor { "▌ " } else { "  " },
-                    Style::default().fg(theme::ACCENT),
-                ),
-                Span::styled(format!("{:<9}", short_disk(&disk.path)), theme::subtle()),
-                Span::styled(format!("{:>6}G", disk.size_gib), theme::dim()),
-                if on_cursor {
-                    Span::styled("   ␣ use disk", Style::default().fg(theme::ACCENT))
-                } else {
-                    Span::styled("   (unused)", theme::dim())
-                },
-            ]));
-            continue;
-        }
-        let slices = flow.state.slices_for_disk(&disk.path);
-        let free = flow.state.disk_free_gib(&disk.path);
-        // Single slice → one line: disk + its pool + EFI, no repeated header.
-        if slices.len() == 1 {
-            let is_sel = selected_slice.as_ref() == Some(&(disk.path.clone(), 0));
-            let mut spans = vec![
-                Span::styled(
-                    if is_sel { "▌ " } else { "  " },
-                    Style::default().fg(theme::ACCENT),
-                ),
-                Span::styled(
-                    format!("{:<9}", short_disk(&disk.path)),
-                    theme::text().add_modifier(Modifier::BOLD),
-                ),
-                size_cell(flow, is_sel, slices[0].size_gib),
-                Span::styled(" → ", theme::dim()),
-                Span::styled(slices[0].pool.clone(), theme::text()),
-                efi_tag(&disk.path),
-            ];
-            if is_sel {
-                spans.push(Span::styled(
-                    "   ←→ pool · type/±size · s split",
-                    Style::default().fg(theme::ACCENT),
-                ));
-            }
-            lines.push(Line::from(spans));
-            continue;
-        }
-        // Multiple slices → a disk header, then one indented line per slice.
-        let mut header = vec![
-            Span::styled(
-                format!("  {:<9}", short_disk(&disk.path)),
-                theme::text().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!("{}G", disk.size_gib), theme::dim()),
-            efi_tag(&disk.path),
-        ];
-        if free > 0 {
-            header.push(Span::styled(format!("  · {free}G free"), theme::dim()));
-        }
-        lines.push(Line::from(header));
-        for (idx, slice) in slices.iter().enumerate() {
-            let is_sel = selected_slice.as_ref() == Some(&(disk.path.clone(), idx));
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if is_sel { "  ▌ " } else { "    " },
-                    Style::default().fg(theme::ACCENT),
-                ),
-                size_cell(flow, is_sel, slice.size_gib),
-                Span::styled(" → ", theme::dim()),
-                Span::styled(
-                    slice.pool.clone(),
-                    if is_sel {
-                        theme::text().add_modifier(Modifier::BOLD)
-                    } else {
-                        theme::subtle()
-                    },
-                ),
-                if is_sel {
-                    Span::styled("   ←→ pool · type/±size · s split", Style::default().fg(theme::ACCENT))
-                } else {
-                    Span::raw("")
-                },
-            ]));
-        }
+        lines.push(Line::from(spans));
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
 }
 
-/// PAGE 2: the pools, with capacity and usage.
-fn render_pools_panel(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    let focused = true;
-    let mut lines = vec![panel_title("pools", focused), Line::from("")];
-    for (i, pool) in flow.state.volume_groups.iter().enumerate() {
-        let selected = i == flow.pool_sel;
-        let cap = flow.pool_capacity_gib(&pool.name);
-        let used = flow.pool_used_gib(&pool.name);
-        let bar = Span::styled(
-            if selected && focused { "▌ " } else { "  " },
-            Style::default().fg(theme::ACCENT),
-        );
-        let name = if selected && focused && flow.disk_rename.is_some() {
-            Span::styled(
-                format!("[{}█]", flow.disk_rename.as_deref().unwrap_or("")),
+/// One segment of a disk band on the pool map.
+struct MapSeg {
+    label: String,
+    cells: usize,
+    color: ratatui::style::Color,
+    selected: bool,
+}
+
+/// Append a chunky three-row segment band (solid, labelled middle, solid) plus
+/// the ▲ selection-marker row. This is THE storage widget — disks-into-pools
+/// and pool-into-partitions both draw with it, so the two pages feel identical.
+fn push_band(lines: &mut Vec<Line<'static>>, segs: &[MapSeg], with_arrow: bool) {
+    let band = |with_label: bool| -> Line<'static> {
+        let mut spans: Vec<Span> = vec![Span::raw("  ")];
+        for seg in segs {
+            let bg = Style::default().bg(seg.color);
+            if with_label && seg.cells >= seg.label.chars().count() + 2 {
+                let pad = seg.cells - seg.label.chars().count();
+                let left = pad / 2;
+                let right = pad - left;
+                // Plain black, never bold: bold renders as "bright" grey in
+                // some terminals and washes out against the band color. The
+                // ▲ underneath marks the selection instead.
+                let label_style = Style::default()
+                    .fg(ratatui::style::Color::Black)
+                    .bg(seg.color);
+                spans.push(Span::styled(" ".repeat(left), bg));
+                spans.push(Span::styled(seg.label.clone(), label_style));
+                spans.push(Span::styled(" ".repeat(right), bg));
+            } else {
+                spans.push(Span::styled(" ".repeat(seg.cells), bg));
+            }
+        }
+        Line::from(spans)
+    };
+    lines.push(band(false));
+    lines.push(band(true));
+    lines.push(band(false));
+    if with_arrow {
+        let mut pre = 2usize;
+        let mut arrow_at = None;
+        for seg in segs {
+            if seg.selected {
+                arrow_at = Some(pre + seg.cells / 2);
+                break;
+            }
+            pre += seg.cells;
+        }
+        if let Some(at) = arrow_at {
+            lines.push(Line::from(Span::styled(
+                format!("{}▲", " ".repeat(at)),
                 Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-            )
+            )));
         } else {
+            lines.push(Line::from(""));
+        }
+    } else {
+        lines.push(Line::from(""));
+    }
+}
+
+/// PAGE 2: the disk↔pool map. Every selected disk is a chunky THREE-ROW bar
+/// (the bash capacity-graph style): solid color bands with the label written
+/// across the middle row. Each segment is the share of that disk a pool
+/// receives; the muted tail is unassigned space. You paint the bars.
+fn render_pool_map(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+    let pools: Vec<String> = flow
+        .state
+        .volume_groups
+        .iter()
+        .map(|g| g.name.clone())
+        .collect();
+    let pool_color = |name: &str| -> ratatui::style::Color {
+        pools
+            .iter()
+            .position(|p| p == name)
+            .map(volume_color)
+            .unwrap_or(theme::MUTED)
+    };
+    let bar_w = (area.width as usize).saturating_sub(6).clamp(20, 160);
+    let map_disks = flow.map_disks();
+    let mut lines = Vec::new();
+
+    for (di, path) in map_disks.iter().enumerate() {
+        let total = flow.state.disk_size_gib(path).max(1);
+        let esp = flow.state.esp_reserved_gib(path);
+        let free = flow.state.disk_free_gib(path);
+        let slices = flow.state.slices_for_disk(path).to_vec();
+        let on_disk = di == flow.map_disk;
+
+        // Disk label line.
+        let mut label = vec![
             Span::styled(
-                format!("{:<10}", pool.name),
-                if selected {
+                format!("  {:<9}", short_disk(path)),
+                if on_disk {
                     theme::text().add_modifier(Modifier::BOLD)
                 } else {
                     theme::subtle()
                 },
-            )
-        };
-        // Capacity is read-only here (set by sizing disk slices on page 1).
-        lines.push(Line::from(vec![
-            bar,
-            name,
-            Span::styled(format!("{used}/{cap}G"), theme::dim()),
-            if selected && focused {
-                Span::styled("  ↵ partitions", Style::default().fg(theme::ACCENT))
+            ),
+            Span::styled(format!("{total}G"), theme::dim()),
+        ];
+        if esp > 0 {
+            label.push(Span::styled(
+                format!("  · efi {esp}G"),
+                Style::default().fg(theme::YELLOW),
+            ));
+        }
+        if free > 0 {
+            label.push(Span::styled(format!("  · free {free}G"), theme::dim()));
+        }
+        // Always spell out what the cursor is on — a freshly created segment
+        // can be too narrow to carry its own label, and the size being typed
+        // must never be invisible.
+        if on_disk {
+            let sel_txt = if flow.size_editing() {
+                let target = flow
+                    .selected_slice()
+                    .map(|(_, idx)| slices[idx].pool.clone())
+                    .unwrap_or_else(|| "free".into());
+                format!(
+                    "   ▸ {target} → [{}█]G",
+                    flow.size_edit.as_deref().unwrap_or("")
+                )
+            } else if let Some((_, idx)) = flow.selected_slice() {
+                format!("   ▸ {} {}G", slices[idx].pool, slices[idx].size_gib)
             } else {
-                Span::raw("")
-            },
-        ]));
+                format!("   ▸ free {free}G")
+            };
+            label.push(Span::styled(
+                sel_txt,
+                Style::default().fg(theme::ACCENT),
+            ));
+        }
+        lines.push(Line::from(label));
+
+        // Collect the segments: [efi][slice…][free].
+        let cells_of = |gib: u64| ((gib as usize * bar_w) / total as usize).max(1);
+        let mut segs: Vec<MapSeg> = Vec::new();
+        if esp > 0 {
+            segs.push(MapSeg {
+                label: "efi".into(),
+                cells: cells_of(esp),
+                color: theme::YELLOW,
+                selected: false,
+            });
+        }
+        for (si, slice) in slices.iter().enumerate() {
+            let selected = on_disk && flow.seg_sel == si;
+            let text = if selected && flow.size_editing() {
+                format!("{} [{}█]G", slice.pool, flow.size_edit.as_deref().unwrap_or(""))
+            } else {
+                format!("{} {}G", slice.pool, slice.size_gib)
+            };
+            segs.push(MapSeg {
+                label: text,
+                cells: cells_of(slice.size_gib),
+                color: pool_color(&slice.pool),
+                selected,
+            });
+        }
+        if free > 0 {
+            segs.push(MapSeg {
+                label: format!("free {free}G"),
+                cells: cells_of(free),
+                color: theme::SURFACE,
+                selected: on_disk && flow.seg_sel == slices.len(),
+            });
+        }
+
+        push_band(&mut lines, &segs, on_disk);
+    }
+
+    // Legend: every pool with its color and total capacity.
+    let mut legend = vec![Span::raw("  ")];
+    for (i, pool) in pools.iter().enumerate() {
+        if i > 0 {
+            legend.push(Span::raw("   "));
+        }
+        legend.push(Span::styled("■ ", Style::default().fg(pool_color(pool))));
+        legend.push(Span::styled(
+            format!("{pool} {}G", flow.state.pool_capacity_gib(pool)),
+            theme::subtle(),
+        ));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "  a add · d del · r rename · size = disk slices (page 1)",
-        theme::dim(),
-    )));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    lines.push(Line::from(legend));
+
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
+/// PAGE 3: the selected pool as the SAME chunky band as the disk map — each
+/// segment is a partition (the fill partition shows the live remainder), the
+/// muted tail is unallocated space. A detail line under the ▲ describes the
+/// selected partition.
 fn render_volumes_panel(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
     use crate::install::flow::PartField;
-    // In the partitions view the whole panel is focused.
-    let focused = true;
     let members = flow.volumes_in_selected_pool();
     let pool = flow.selected_pool_name().unwrap_or_default();
+    let cap = flow.pool_capacity_gib(&pool);
+    let free = flow.pool_free_gib(&pool);
+    let has_fill = members.iter().any(|&vi| flow.state.volumes[vi].fill);
+    let bar_w = (area.width as usize).saturating_sub(6).clamp(20, 160);
 
-    let mut lines = vec![
-        panel_title(&format!("partitions · {pool}  (esc ← pools)"), focused),
-        Line::from(""),
-    ];
-    if members.is_empty() {
-        lines.push(Line::from(Span::styled("  (empty — press a to add)", theme::dim())));
+    let mut lines = Vec::new();
+
+    // The pool's OWN values, editable in place (e), above its partitions.
+    let pool_editing = |row: usize| -> Option<&str> {
+        flow.pool_edit
+            .as_ref()
+            .filter(|(r, _)| *r == row)
+            .map(|(_, b)| b.as_str())
+    };
+    let name_marker = Span::styled(
+        if flow.part_zone == 0 { "  ▌ " } else { "    " },
+        Style::default().fg(theme::ACCENT),
+    );
+    let name_value = if let Some(buf) = pool_editing(0) {
+        Span::styled(format!("{buf}█"), Style::default().fg(theme::ACCENT))
+    } else {
+        Span::styled(pool.clone(), theme::text().add_modifier(Modifier::BOLD))
+    };
+    lines.push(Line::from(vec![
+        name_marker,
+        Span::styled(
+            format!("{:<12}", "pool name"),
+            if flow.part_zone == 0 { theme::text() } else { theme::subtle() },
+        ),
+        name_value,
+    ]));
+    let size_marker = Span::styled(
+        if flow.part_zone == 1 { "  ▌ " } else { "    " },
+        Style::default().fg(theme::ACCENT),
+    );
+    let size_value = if let Some(buf) = pool_editing(1) {
+        Span::styled(format!("{buf}█"), Style::default().fg(theme::ACCENT))
+    } else {
+        let mut txt = format!("{cap}G");
+        if !has_fill && free > 0 {
+            txt.push_str(&format!("  · free {free}G"));
+        }
+        Span::styled(txt, Style::default().fg(theme::YELLOW))
+    };
+    lines.push(Line::from(vec![
+        size_marker,
+        Span::styled(
+            format!("{:<12}", "pool size"),
+            if flow.part_zone == 1 { theme::text() } else { theme::subtle() },
+        ),
+        size_value,
+    ]));
+    lines.push(Line::from(""));
+
+    if cap == 0 {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  this pool has no disk space — esc, then give it a segment on the map",
+            Style::default().fg(theme::YELLOW),
+        )));
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
     }
-    let editing = focused && flow.disk_rename.is_some();
+
+    // Segments: one per partition (+ trailing free). Fill shows the remainder.
+    let cells_of = |gib: u64| ((gib as usize * bar_w) / cap.max(1) as usize).max(1);
+    let mut segs: Vec<MapSeg> = Vec::new();
     for (row, &vi) in members.iter().enumerate() {
         let vol = &flow.state.volumes[vi];
-        let selected = row == flow.vol_sel && focused;
-        let editing_this = selected && editing;
-        let bar = Span::styled(
-            if selected { "▌ " } else { "  " },
-            Style::default().fg(theme::ACCENT),
-        );
-        let editing_name = editing_this && flow.disk_edit_field == PartField::Name;
-        let editing_mount = editing_this && flow.disk_edit_field == PartField::Mount;
-        let name_span = if editing_name {
-            Span::styled(
-                format!("[{}█]", flow.disk_rename.as_deref().unwrap_or("")),
-                Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-            )
+        let selected = row == flow.vol_sel;
+        let shown_gib = if vol.fill { free } else { vol.size_gib };
+        let text = if selected && flow.size_editing() {
+            format!("{} [{}█]G", vol.name, flow.size_edit.as_deref().unwrap_or(""))
+        } else if vol.fill {
+            format!("{} rest≈{}G", vol.name, free)
         } else {
-            Span::styled(
-                format!("{:<10}", vol.name),
-                if selected {
-                    theme::text().add_modifier(Modifier::BOLD)
-                } else {
-                    theme::subtle()
-                },
-            )
+            format!("{} {}G", vol.name, vol.size_gib)
         };
-        let mount_span = if editing_mount {
-            Span::styled(
-                format!("[{}█]", flow.disk_rename.as_deref().unwrap_or("")),
-                Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-            )
+        segs.push(MapSeg {
+            label: text,
+            cells: cells_of(shown_gib.max(1)),
+            color: volume_color(row),
+            selected,
+        });
+    }
+    if !has_fill && free > 0 {
+        segs.push(MapSeg {
+            label: format!("free {free}G"),
+            cells: cells_of(free),
+            color: theme::SURFACE,
+            selected: flow.on_free_partition(),
+        });
+    }
+    if segs.is_empty() {
+        // Pool with space but zero partitions and zero free can't happen; an
+        // empty pool shows one big free segment via the branch above. Guard
+        // anyway for the degenerate case.
+        segs.push(MapSeg {
+            label: format!("free {free}G"),
+            cells: bar_w,
+            color: theme::SURFACE,
+            selected: true,
+        });
+    }
+    push_band(&mut lines, &segs, true);
+
+    // Detail line for the selection (or the free tail).
+    let editing = flow.disk_rename.is_some();
+    if let Some(&vi) = members.get(flow.vol_sel) {
+        let vol = &flow.state.volumes[vi];
+        let name_txt = if editing && flow.disk_edit_field == PartField::Name {
+            format!("[{}█]", flow.disk_rename.as_deref().unwrap_or(""))
         } else {
-            Span::styled(format!("{:<9}", vol.mountpoint.label()), theme::dim())
+            vol.name.clone()
+        };
+        let mount_txt = if editing && flow.disk_edit_field == PartField::Mount {
+            format!("[{}█]", flow.disk_rename.as_deref().unwrap_or(""))
+        } else {
+            vol.mountpoint.label().to_string()
         };
         let fs_color = if vol.fs.is_btrfs() { theme::GREEN } else { theme::MAUVE };
-        lines.push(Line::from(vec![
-            bar,
-            name_span,
-            mount_span,
-            Span::styled(
-                format!("{:<7}", vol.fs.title()),
-                Style::default().fg(fs_color),
-            ),
-            size_cell(flow, selected, vol.size_gib),
-            if selected && !editing_this {
-                Span::styled("  f fs · s subvol · type/±size", Style::default().fg(theme::ACCENT))
-            } else {
-                Span::raw("")
-            },
-        ]));
-        // btrfs volumes carry an always-present @<name> root plus any extras.
-        if vol.fs.is_btrfs() {
-            let mut subs = vec![format!("@{} → {}", vol.name, vol.mountpoint.label())];
-            subs.extend(
-                vol.subvolumes
-                    .iter()
-                    .map(|s| format!("@{} → {}", s.name, s.mountpoint)),
-            );
-            lines.push(Line::from(vec![
-                Span::raw("    "),
-                Span::styled(subs.join("   "), theme::dim()),
-            ]));
+        let mut detail = vec![
+            Span::raw("  "),
+            Span::styled(name_txt, theme::text().add_modifier(Modifier::BOLD)),
+            Span::styled("  ·  ", theme::dim()),
+            Span::styled(mount_txt, theme::subtle()),
+            Span::styled("  ·  ", theme::dim()),
+            Span::styled(vol.fs.title().to_string(), Style::default().fg(fs_color)),
+        ];
+        // The size — including the live typing buffer — always lives here too,
+        // because a tiny fresh partition's band segment can't show any label.
+        if flow.size_editing() {
+            detail.push(Span::styled(
+                format!("  ·  → [{}█]G", flow.size_edit.as_deref().unwrap_or("")),
+                Style::default().fg(theme::ACCENT),
+            ));
+        } else if vol.fill {
+            detail.push(Span::styled(
+                format!("  ·  takes the rest (≈{free}G)"),
+                Style::default().fg(theme::GREEN),
+            ));
+        } else {
+            detail.push(Span::styled(
+                format!("  ·  {}G", vol.size_gib),
+                Style::default().fg(theme::YELLOW),
+            ));
         }
+        if vol.fs.is_btrfs() {
+            let mut subs = vec![format!("@{}", vol.name)];
+            subs.extend(vol.subvolumes.iter().map(|s| format!("@{}", s.name)));
+            detail.push(Span::styled(
+                format!("  ·  {}", subs.join(" ")),
+                theme::dim(),
+            ));
+        }
+        lines.push(Line::from(detail));
+    } else if flow.on_free_partition() {
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(format!("free {free}G"), Style::default().fg(theme::MUTED)),
+            Span::styled("  — a adds a partition here", theme::dim()),
+        ]));
+    } else if members.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  no partitions yet — a adds one",
+            theme::dim(),
+        )));
     }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
 
-    // Subvolume sub-editor overlay for the targeted btrfs volume.
-    if flow.subvol_target.is_some() {
-        render_subvol_overlay(frame, area, flow);
-    }
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// Modal list of a btrfs volume's subvolumes, drawn centred over the volumes
 /// panel while the sub-editor is open.
-fn render_subvol_overlay(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+/// PAGE 4: inside one partition — its editable values on top, its subvolumes
+/// (btrfs) below. `e` edits the selected row, `b` climbs back out.
+fn render_subvols_page(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
     let Some(vi) = flow.subvol_target else { return };
     let vol = &flow.state.volumes[vi];
+    let pool = flow.selected_pool_name().unwrap_or_default();
+    let free = flow.pool_free_gib(&pool);
 
-    let w = area.width.saturating_sub(2).min(60).max(20);
-    let h = (vol.subvolumes.len() as u16 + 6).min(area.height).max(6);
-    let x = area.x + (area.width.saturating_sub(w)) / 2;
-    let y = area.y + (area.height.saturating_sub(h)) / 2;
-    let rect = Rect { x, y, width: w, height: h };
-    frame.render_widget(Clear, rect);
-
-    let mut lines = vec![
-        Line::from(Span::styled(
-            format!(" subvolumes of {} (btrfs) ", vol.name),
-            Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            format!("  @{}  →  {}   (root, always present)", vol.name, vol.mountpoint.label()),
-            theme::dim(),
-        )),
+    let editing = |row: usize| -> Option<&str> {
+        flow.detail_edit
+            .as_ref()
+            .filter(|(r, _)| *r == row)
+            .map(|(_, b)| b.as_str())
+    };
+    let fs_color = if vol.fs.is_btrfs() { theme::GREEN } else { theme::MAUVE };
+    let size_text = if vol.fill {
+        format!("rest≈{free}G")
+    } else {
+        format!("{}G", vol.size_gib)
+    };
+    let fields: Vec<(&str, String, ratatui::style::Color)> = vec![
+        ("name", vol.name.clone(), theme::TEXT),
+        ("mount", vol.mountpoint.label().to_string(), theme::TEXT),
+        ("filesystem", vol.fs.title().to_string(), fs_color),
+        ("size", size_text, theme::YELLOW),
+        (
+            "take the rest",
+            if vol.fill { "[x] yes" } else { "[ ] no" }.to_string(),
+            theme::TEXT,
+        ),
     ];
-    if vol.subvolumes.is_empty() {
-        lines.push(Line::from(Span::styled("  (no extra subvolumes — a to add)", theme::dim())));
-    }
-    for (i, sub) in vol.subvolumes.iter().enumerate() {
-        let selected = i == flow.subvol_sel;
-        let bar = if selected { "▌ " } else { "  " };
-        let editing = flow.subvol_edit.as_ref().filter(|_| selected);
-        let (name_txt, mount_txt) = match editing {
-            Some((crate::install::flow::SubvolField::Name, buf)) => {
-                (format!("@{buf}█"), sub.mountpoint.clone())
-            }
-            Some((crate::install::flow::SubvolField::Mount, buf)) => {
-                (format!("@{}", sub.name), format!("{buf}█"))
-            }
-            _ => (format!("@{}", sub.name), sub.mountpoint.clone()),
-        };
-        lines.push(Line::from(vec![
-            Span::styled(bar, Style::default().fg(theme::ACCENT)),
+
+    let mut lines = Vec::new();
+    for (row, (label, value, color)) in fields.iter().enumerate() {
+        let selected = flow.part_cursor == row;
+        let marker = Span::styled(
+            if selected { "  ▌ " } else { "    " },
+            Style::default().fg(theme::ACCENT),
+        );
+        let label_span = Span::styled(
+            format!("{:<15}", label),
+            if selected { theme::text() } else { theme::subtle() },
+        );
+        let value_span = if let Some(buf) = editing(row) {
             Span::styled(
-                format!("{:<14}", name_txt),
-                if selected {
-                    theme::text().add_modifier(Modifier::BOLD)
-                } else {
-                    theme::subtle()
-                },
+                format!("{buf}█"),
+                Style::default().fg(theme::ACCENT),
+            )
+        } else {
+            Span::styled(value.clone(), Style::default().fg(*color))
+        };
+        lines.push(Line::from(vec![marker, label_span, value_span]));
+    }
+
+    // Subvolumes below (btrfs only): root first, then extras.
+    if vol.fs.is_btrfs() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "    ── subvolumes ──",
+            theme::dim(),
+        )));
+        let root_sel = flow.part_cursor == 5;
+        lines.push(Line::from(vec![
+            Span::styled(
+                if root_sel { "  ▌ " } else { "    " },
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                format!("{:<14}", format!("@{}", vol.name)),
+                if root_sel { theme::text() } else { theme::subtle() },
             ),
             Span::styled("→ ", theme::dim()),
-            Span::styled(mount_txt, theme::subtle()),
+            Span::styled(vol.mountpoint.label().to_string(), theme::subtle()),
+            Span::styled("   (root — always present)", theme::dim()),
         ]));
+        for (i, sub) in vol.subvolumes.iter().enumerate() {
+            let selected = flow.part_cursor == 6 + i;
+            let editing_sub = flow.subvol_edit.as_ref().filter(|_| selected);
+            let (name_txt, mount_txt) = match editing_sub {
+                Some((crate::install::flow::SubvolField::Name, buf)) => {
+                    (format!("@{buf}█"), sub.mountpoint.clone())
+                }
+                Some((crate::install::flow::SubvolField::Mount, buf)) => {
+                    (format!("@{}", sub.name), format!("{buf}█"))
+                }
+                _ => (format!("@{}", sub.name), sub.mountpoint.clone()),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(
+                    if selected { "  ▌ " } else { "    " },
+                    Style::default().fg(theme::ACCENT),
+                ),
+                Span::styled(
+                    format!("{:<14}", name_txt),
+                    if selected { theme::text() } else { theme::subtle() },
+                ),
+                Span::styled("→ ", theme::dim()),
+                Span::styled(mount_txt, theme::subtle()),
+            ]));
+        }
+        if vol.subvolumes.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "    (no extra subvolumes — a adds one)",
+                theme::dim(),
+            )));
+        }
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        " a add · d del · n name · m mount · Enter done",
-        theme::dim(),
-    )));
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme::ACCENT));
-    frame.render_widget(Paragraph::new(lines).block(block), rect);
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn render_partition_bars(
@@ -1346,108 +2022,18 @@ fn bar_segment(label: &str, cells: usize, color: ratatui::style::Color) -> Vec<S
     let right = pad - left;
     vec![
         Span::styled("█".repeat(left), block),
+        // Plain black, never bold — bold turns "bright" grey in some terminals
+        // and disappears against the band color.
         Span::styled(
             label.to_string(),
             Style::default()
-                .fg(theme::SURFACE_LO)
-                .bg(color)
-                .add_modifier(Modifier::BOLD),
+                .fg(ratatui::style::Color::Black)
+                .bg(color),
         ),
         Span::styled("█".repeat(right), block),
     ]
 }
 
-
-/// The planned pool layout as a chunky 3-row stacked bar: each volume is a
-/// background-colored band with its name written down the middle row, the free
-/// tail muted. Mirrors the old bash `render_capacity_graph`, thickened.
-fn render_capacity_bar(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    // The bar shows the SELECTED pool's allocation, so resizing a volume is
-    // immediately visible against that pool's capacity.
-    let pool = flow.selected_pool_name().unwrap_or_default();
-    let total = flow.pool_capacity_gib(&pool);
-    let members = flow.volumes_in_selected_pool();
-    let used: u64 = members.iter().map(|&i| flow.state.volumes[i].size_gib).sum();
-    let free = total.saturating_sub(used);
-    let over = used > total;
-
-    // segment = (label, cells, color, size_gib)
-    let bar_w = (area.width as usize).saturating_sub(2).clamp(20, 160);
-    let denom = total.max(1);
-    let mut segs: Vec<(String, usize, ratatui::style::Color, u64)> = Vec::new();
-    for (order, &i) in members.iter().enumerate() {
-        let vol = &flow.state.volumes[i];
-        let cells = ((vol.size_gib.saturating_mul(bar_w as u64) / denom) as usize)
-            .max(if vol.size_gib > 0 { 1 } else { 0 });
-        segs.push((vol.name.clone(), cells, volume_color(order), vol.size_gib));
-    }
-    if free > 0 || segs.is_empty() {
-        let cells = ((free.saturating_mul(bar_w as u64) / denom) as usize).max(1);
-        segs.push(("free".to_string(), cells, theme::MUTED, free));
-    }
-
-    // Title / stats.
-    let disk_count = flow.installable_disks().iter().filter(|d| flow.is_disk_selected(&d.path)).count();
-    let _ = &pool;
-    let mut lines = vec![Line::from(vec![
-        Span::styled(
-            format!("pool · {} disk{}  ", disk_count, if disk_count == 1 { "" } else { "s" }),
-            theme::subtle(),
-        ),
-        Span::styled(
-            format!("{used}G "),
-            Style::default()
-                .fg(if over { theme::RED } else { theme::TEXT })
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!("of {total}G  ·  free {free}G"), theme::dim()),
-        if over {
-            Span::styled("  ✗ over capacity", Style::default().fg(theme::RED))
-        } else {
-            Span::raw("")
-        },
-    ])];
-
-    // 3 bar rows: solid band, band + centered labels, solid band.
-    let band = |with_label: bool| -> Line<'static> {
-        let mut spans = Vec::new();
-        for (label, cells, color, _) in &segs {
-            if *cells == 0 {
-                continue;
-            }
-            if with_label && *cells >= label.chars().count() + 2 {
-                let pad = cells - label.chars().count();
-                let left = pad / 2;
-                let right = pad - left;
-                spans.push(Span::styled(" ".repeat(left), Style::default().bg(*color)));
-                spans.push(Span::styled(
-                    label.clone(),
-                    Style::default()
-                        .fg(theme::SURFACE_LO)
-                        .bg(*color)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                spans.push(Span::styled(" ".repeat(right), Style::default().bg(*color)));
-            } else {
-                spans.push(Span::styled(" ".repeat(*cells), Style::default().bg(*color)));
-            }
-        }
-        Line::from(spans)
-    };
-    lines.push(band(false));
-    lines.push(band(true));
-    lines.push(band(false));
-
-    // Legend with sizes.
-    let mut legend = Vec::new();
-    for (label, _, color, size) in &segs {
-        legend.push(Span::styled("● ", Style::default().fg(*color)));
-        legend.push(Span::styled(format!("{label} {size}G   "), theme::dim()));
-    }
-    lines.push(Line::from(legend));
-
-    frame.render_widget(Paragraph::new(lines), area);
-}
 
 fn fstype_color(fstype: Option<&str>) -> ratatui::style::Color {
     match fstype.unwrap_or("").to_ascii_lowercase().as_str() {
@@ -1977,6 +2563,10 @@ fn render_review(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
                 ]));
             }
         }
+        None if flow.preflight_running() => lines.push(Line::from(Span::styled(
+            "◌ preflight running… (progress below)",
+            Style::default().fg(theme::YELLOW),
+        ))),
         None => lines.push(Line::from(Span::styled(
             "press space to run preflight",
             Style::default().fg(theme::YELLOW),
@@ -2027,156 +2617,314 @@ fn render_confirm(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
     );
 }
 
-fn render_flow_footer(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
-    let mut chips: Vec<Span> = Vec::new();
+/// Every shortcut for the CURRENT view — feeds both the (clippable) chip
+/// strip and the `?` panel, so they can never drift apart.
+fn view_shortcuts(flow: &Flow) -> Vec<(&'static str, &'static str)> {
+    use crate::install::flow::DiskStage;
+    if flow.current() == Step::Storage {
+        if !flow.storage_popup {
+            return vec![("e", "edit layout")];
+        }
+        if flow.edit_popup.is_some() {
+            return vec![
+                ("↑↓", "field"),
+                ("type", "edit"),
+                ("←→", "cycle"),
+                ("↵", "apply"),
+                ("esc", "cancel"),
+            ];
+        }
+        if flow.disk_rename.is_some() || flow.size_editing() || flow.subvol_edit.is_some() {
+            return vec![("type", "edit"), ("↵", "apply"), ("esc", "cancel")];
+        }
+        // Live field buffers: the cursor is IN the field; moving saves.
+        if flow.pool_edit.is_some() || flow.detail_edit.is_some() {
+            return vec![("type", "edit"), ("↑↓/↵", "save + move"), ("esc", "up")];
+        }
+        return match flow.disk_stage {
+            DiskStage::Disks => {
+                let mut list = vec![("↑↓", "disk"), ("␣", "toggle")];
+                if flow.storage_has_root() {
+                    list.push(("f", "finish ▸"));
+                }
+                list
+            }
+            DiskStage::Pools => vec![
+                ("←→", "segment"),
+                ("↑↓", "disk"),
+                ("a", "new pool"),
+                ("p", "join/move"),
+                ("0-9", "size"),
+                ("s", "split"),
+                ("d", "free"),
+                ("r", "rename"),
+            ],
+            DiskStage::Partitions => vec![
+                ("↑↓", "pool/parts"),
+                ("←→", "part"),
+                ("e", "edit"),
+                ("a", "add"),
+                ("0-9", "size"),
+                ("s", "split"),
+                ("*", "rest"),
+                ("d", "del"),
+            ],
+            DiskStage::Subvols => vec![
+                ("↑↓", "row"),
+                ("e", "edit"),
+                ("a", "add subvol"),
+                ("d", "del subvol"),
+            ],
+        };
+    }
     match flow.current().kind() {
-        StepKind::Choice => {
-            chips.extend(theme::chip("↑↓", "choose"));
-            chips.extend(theme::chip("↵", "next"));
+        StepKind::Choice => vec![("↑↓", "choose")],
+        StepKind::Text | StepKind::Password => vec![("type", "edit")],
+        StepKind::DiskSelect => vec![("↑↓", "disk"), ("␣", "toggle")],
+        StepKind::ExtraDisks => vec![("↑↓", "disk"), ("m", "mount"), ("s", "skip")],
+        StepKind::Users if !flow.users_popup => vec![("e", "edit users")],
+        StepKind::Users if flow.user_field_edit.is_some() => {
+            vec![("type", "edit"), ("↑↓/↵", "save + move"), ("esc", "list")]
         }
-        StepKind::Text | StepKind::Password => {
-            chips.extend(theme::chip("type", "edit"));
-            chips.extend(theme::chip("↵", "next"));
-        }
-        StepKind::DiskSelect => {
-            chips.extend(theme::chip("↑↓", "disk"));
-            chips.extend(theme::chip("␣", "toggle"));
-            chips.extend(theme::chip("↵", "next"));
-        }
-        StepKind::ExtraDisks => {
-            chips.extend(theme::chip("↑↓", "disk"));
-            chips.extend(theme::chip("m", "mount"));
-            chips.extend(theme::chip("s", "skip"));
-            chips.extend(theme::chip("↵", "next"));
-        }
-        StepKind::Users if flow.group_cursor.is_some() => {
-            chips.extend(theme::chip("↑↓", "group"));
-            chips.extend(theme::chip("␣", "toggle"));
-            chips.extend(theme::chip("↵", "done"));
-        }
-        StepKind::Users if flow.user_edit.is_some() => {
-            chips.extend(theme::chip("type", "edit"));
-            chips.extend(theme::chip("↵", "save"));
-            chips.extend(theme::chip("esc", "cancel"));
+        StepKind::Users if flow.user_stage == crate::install::flow::UserStage::Detail => {
+            vec![("↑↓", "row"), ("␣", "toggle group")]
         }
         StepKind::Users => {
-            chips.extend(theme::chip("↑↓", "user"));
-            chips.extend(theme::chip("a", "add"));
-            chips.extend(theme::chip("d", "del"));
-            chips.extend(theme::chip("n/p/f", "name/pw/dots"));
-            chips.extend(theme::chip("g", "groups"));
-            chips.extend(theme::chip("↵", "next"));
-        }
-        StepKind::Editor(_)
-            if flow.current() == Step::Storage && flow.subvol_target.is_some() =>
-        {
-            // Subvolume sub-editor overlay.
-            chips.extend(theme::chip("↑↓", "subvol"));
-            chips.extend(theme::chip("a", "add"));
-            chips.extend(theme::chip("d", "del"));
-            chips.extend(theme::chip("n/m", "name/mount"));
-            chips.extend(theme::chip("↵", "done"));
-        }
-        StepKind::Editor(_) if flow.current() == Step::Storage && flow.size_editing() => {
-            chips.extend(theme::chip("0-9", "GiB"));
-            chips.extend(theme::chip("↵", "set"));
-            chips.extend(theme::chip("esc", "cancel"));
-        }
-        StepKind::Editor(_) if flow.current() == Step::Storage && flow.disk_rename.is_some() => {
-            chips.extend(theme::chip("type", "edit"));
-            chips.extend(theme::chip("↵", "save"));
-            chips.extend(theme::chip("esc", "cancel"));
-        }
-        StepKind::Editor(_)
-            if flow.current() == Step::Storage
-                && flow.disk_stage == crate::install::flow::DiskStage::Partitions =>
-        {
-            // Page 3 — inside a pool: carve partitions.
-            chips.extend(theme::chip("↑↓", "part"));
-            chips.extend(theme::chip("0-9", "size"));
-            chips.extend(theme::chip("−/+", "±"));
-            chips.extend(theme::chip("f", "fs"));
-            chips.extend(theme::chip("s", "subvol"));
-            chips.extend(theme::chip("a", "add"));
-            chips.extend(theme::chip("d", "del"));
-            chips.extend(theme::chip("n/m", "name/mount"));
-            chips.extend(theme::chip("↵", "done"));
-        }
-        StepKind::Editor(_)
-            if flow.current() == Step::Storage
-                && flow.disk_stage == crate::install::flow::DiskStage::Pools =>
-        {
-            // Page 2 — pools: manage pools, Enter drills into one.
-            chips.extend(theme::chip("↑↓", "pool"));
-            chips.extend(theme::chip("a", "add"));
-            chips.extend(theme::chip("d", "del"));
-            chips.extend(theme::chip("r", "rename"));
-            chips.extend(theme::chip("↵", "partitions ▸"));
-        }
-        StepKind::Editor(_) if flow.current() == Step::Storage => {
-            // Page 1 — disks: slice disks into pools.
-            chips.extend(theme::chip("↑↓", "slice"));
-            chips.extend(theme::chip("␣", "use disk"));
-            chips.extend(theme::chip("←→", "pool"));
-            chips.extend(theme::chip("0-9", "size"));
-            chips.extend(theme::chip("s", "split"));
-            chips.extend(theme::chip("↵", "pools ▸"));
-        }
-        StepKind::Editor(_) => {
-            chips.extend(theme::chip("↑↓", "item"));
-            chips.extend(theme::chip("←→", "field"));
-            chips.extend(theme::chip("␣", "cycle"));
-            chips.extend(theme::chip("^n", "add"));
-            chips.extend(theme::chip("^x", "del"));
-            if flow.current() == Step::Volumes {
-                chips.extend(theme::chip("S", "fit"));
+            let mut list = vec![("↑↓", "user"), ("a", "add"), ("d", "del")];
+            if !flow.state.users.iter().any(|u| u.name.trim().is_empty()) {
+                list.push(("f", "finish ▸"));
             }
-            chips.extend(theme::chip("↵", "next"));
+            list
         }
-        StepKind::Review => {
-            chips.extend(theme::chip("␣", "preflight"));
-            chips.extend(theme::chip("↵", "next"));
+        StepKind::Editor(_) => vec![
+            ("↑↓", "item"),
+            ("←→", "field"),
+            ("␣", "cycle"),
+            ("^n", "add"),
+            ("^x", "del"),
+        ],
+        StepKind::Review if flow.secrets_popup && flow.secrets_key_edit.is_some() => {
+            vec![("type", "path"), ("↵", "check"), ("esc", "cancel")]
         }
-        StepKind::Confirm => {
-            chips.extend(theme::chip("type", "phrase"));
-            chips.extend(theme::chip("↵", "install"));
-        }
+        StepKind::Review if flow.secrets_popup => vec![
+            ("y", "yubikey"),
+            ("k", "key file"),
+            ("s", "no secrets"),
+            ("esc", "close"),
+        ],
+        StepKind::Review => vec![("␣", "preflight"), ("s", "secrets")],
+        StepKind::Confirm => vec![("type", "phrase"), ("↵", "install")],
     }
-    chips.extend(theme::chip(
-        "esc",
-        if flow.pos == 0 { "quit" } else { "back" },
-    ));
+}
 
-    // A thin rule and one chip row replace the old permanently-empty status box.
-    let status = if flow.current() == Step::Storage && !flow.status.is_empty() {
+/// A footer button: `[ ‹ prev ]` / `[ next › ]` — color0 text on color1 when
+/// usable; when inactive only the BACKGROUND turns gray, the text stays. A
+/// keyboard-focused button (Tab) lights up bright.
+fn nav_button(label: &str, enabled: bool, focused: bool) -> Span<'static> {
+    let bg = if focused {
+        theme::TEXT
+    } else if enabled {
+        theme::ACCENT
+    } else {
+        theme::MUTED
+    };
+    Span::styled(
+        format!(" {label} "),
+        Style::default().fg(ratatui::style::Color::Indexed(0)).bg(bg),
+    )
+}
+
+/// The navigation bar: rule on top, [ prev ]│ centered chips │[ next ] below.
+/// Shared by the main footer and the storage editor window so they look
+/// identical. Chips collapse to a centered [ ? ] on overflow.
+#[allow(clippy::too_many_arguments)]
+fn render_nav_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    prev: (&str, bool, bool),
+    next: (&str, bool, bool),
+    chips: Vec<Span<'static>>,
+) {
+    let prev_w = (prev.0.chars().count() + 2) as u16;
+    let next_w = (next.0.chars().count() + 2) as u16;
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(prev_w),
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+            Constraint::Length(next_w),
+        ])
+        .split(area);
+    let rule = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme::SURFACE));
+    let sep = |frame: &mut Frame<'_>, at: Rect| {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled("│", theme::dim()))).block(rule.clone()),
+            at,
+        );
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(nav_button(prev.0, prev.1, prev.2))).block(rule.clone()),
+        cols[0],
+    );
+    sep(frame, cols[1]);
+    let chips_w: usize = chips.iter().map(|sp| sp.content.chars().count()).sum();
+    let middle = if chips_w <= cols[2].width as usize {
+        Line::from(chips)
+    } else {
+        Line::from(nav_button("?", true, false))
+    };
+    frame.render_widget(
+        Paragraph::new(middle)
+            .alignment(Alignment::Center)
+            .block(rule.clone()),
+        cols[2],
+    );
+    sep(frame, cols[3]);
+    frame.render_widget(
+        Paragraph::new(Line::from(nav_button(next.0, next.1, next.2))).block(rule),
+        cols[4],
+    );
+}
+
+fn render_flow_footer(frame: &mut Frame<'_>, area: Rect, flow: &Flow) {
+    // Status gets its OWN full-width row above the rule.
+    let status = if !flow.status.is_empty() {
         Span::styled(format!(" {}", flow.status), Style::default().fg(theme::YELLOW))
-    } else if flow.current() == Step::Storage {
+    } else if flow.current() == Step::Storage && flow.storage_popup {
         Span::styled(
-            format!(" page: {}", flow.disk_stage.title()),
+            format!(" tier: {}", flow.disk_stage.title()),
             theme::subtle(),
         )
+    } else if flow.current() == Step::Storage {
+        Span::raw("")
     } else if let StepKind::Editor(editor) = flow.current().kind() {
         Span::styled(
             format!(" field: {}", editor.field_name(flow.field)),
             theme::subtle(),
         )
-    } else if flow.status.is_empty() {
-        Span::raw("")
     } else {
-        Span::styled(
-            format!(" {}", flow.status),
-            Style::default().fg(theme::YELLOW),
-        )
+        Span::raw("")
     };
-    chips.push(status);
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(2)])
+        .split(area);
+    frame.render_widget(Paragraph::new(Line::from(status)), rows[0]);
+
+    // Bottom row: [ esc back ]│ …centered chips… │[ next ↵ ]. The buttons
+    // NEVER clip; when the chips don't fit the middle, a centered [ ? ]
+    // replaces them (the panel then holds the full list).
+    let prev_txt = "‹ back";
+    let next_txt = "next ›";
+    let prev_w = (prev_txt.chars().count() + 2) as u16;
+    let next_w = (next_txt.chars().count() + 2) as u16;
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(prev_w), // [ ‹ prev ]
+            Constraint::Length(1),      // │
+            Constraint::Min(0),         // centered chips (or [ ? ])
+            Constraint::Length(1),      // │
+            Constraint::Length(next_w), // [ next › ]
+        ])
+        .split(rows[1]);
+    let rule = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme::SURFACE));
+    let sep = |frame: &mut Frame<'_>, at: Rect| {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled("│", theme::dim())))
+                .block(rule.clone()),
+            at,
+        );
+    };
+
+    use crate::install::flow::FooterFocus;
     frame.render_widget(
-        Paragraph::new(Line::from(chips)).block(
-            Block::default()
-                .borders(Borders::TOP)
-                .border_style(Style::default().fg(theme::SURFACE)),
-        ),
-        area,
+        Paragraph::new(Line::from(nav_button(
+            prev_txt,
+            flow.can_prev(),
+            flow.footer_focus == Some(FooterFocus::Prev),
+        )))
+        .block(rule.clone()),
+        cols[0],
     );
+    sep(frame, cols[1]);
+    // Middle: the chips when they fit, otherwise a lone centered [ ? ].
+    let mut chips: Vec<Span> = Vec::new();
+    for (key, label) in view_shortcuts(flow) {
+        chips.extend(theme::chip(key, label));
+    }
+    let chips_w: usize = chips.iter().map(|sp| sp.content.chars().count()).sum();
+    let middle = if chips_w <= cols[2].width as usize {
+        Line::from(chips)
+    } else {
+        Line::from(nav_button("?", true, false))
+    };
+    frame.render_widget(
+        Paragraph::new(middle)
+            .alignment(Alignment::Center)
+            .block(rule.clone()),
+        cols[2],
+    );
+    sep(frame, cols[3]);
+    frame.render_widget(
+        Paragraph::new(Line::from(nav_button(
+            next_txt,
+            flow.can_next(),
+            flow.footer_focus == Some(FooterFocus::Next),
+        )))
+        .block(rule),
+        cols[4],
+    );
+}
+
+/// The `?` panel: every shortcut for the current view, plus the globals.
+fn render_help_overlay(frame: &mut Frame<'_>, flow: &Flow) {
+    let area = frame.area();
+    let shortcuts = view_shortcuts(flow);
+    let w = area.width.saturating_sub(4).min(46).max(28);
+    let h = (shortcuts.len() as u16 + 8).min(area.height.saturating_sub(2));
+    let x = area.x + (area.width.saturating_sub(w)) / 2;
+    let y = area.y + (area.height.saturating_sub(h)) / 2;
+    let rect = Rect { x, y, width: w, height: h };
+    frame.render_widget(Clear, rect);
+
+    let mut lines = vec![Line::from("")];
+    for (key, label) in &shortcuts {
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(format!("{key:>6}"), Style::default().fg(theme::ACCENT)),
+            Span::raw("  "),
+            Span::styled(label.to_string(), theme::text()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    for (key, label) in [
+        ("⇥", "focus the esc/next buttons"),
+        ("?", "this panel"),
+        ("q", "quit"),
+    ] {
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(format!("{key:>6}"), Style::default().fg(theme::YELLOW)),
+            Span::raw("  "),
+            Span::styled(label.to_string(), theme::dim()),
+        ]));
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(Line::from(Span::styled(
+            " shortcuts ",
+            Style::default().fg(theme::ACCENT),
+        )))
+        .border_style(Style::default().fg(theme::ACCENT));
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
 // ── live install progress ───────────────────────────────────────
@@ -2333,13 +3081,12 @@ fn render_progress(
                     " DONE "
                 },
                 Style::default()
-                    .fg(theme::SURFACE_LO)
+                    .fg(ratatui::style::Color::Black)
                     .bg(if progress.failed {
                         theme::RED
                     } else {
                         theme::GREEN
-                    })
-                    .add_modifier(Modifier::BOLD),
+                    }),
             ),
             Span::raw("  "),
             Span::styled(progress.summary.clone().unwrap_or_default(), theme::dim()),
@@ -2510,7 +3257,6 @@ mod tests {
 
     #[test]
     fn password_step_masks_input() {
-        use crate::install::flow::UserField;
         let mut flow = Flow::new(InstallState::draft());
         flow.disable_discovery = true;
         flow.state.discovered_disks = vec![crate::install::state::DiskChoice {
@@ -2523,14 +3269,24 @@ mod tests {
             if flow.current() == Step::Users {
                 break;
             }
+            if flow.current() == Step::Storage && !flow.storage_has_root() {
+                flow.goto_pools();
+                flow.pool_from_free();
+                flow.pool_enter();
+                flow.disk_add();
+                flow.goto_disks();
+            }
             flow.advance();
         }
         assert_eq!(flow.current(), Step::Users);
-        // enter password edit mode for the primary user and type
-        flow.user_begin_edit(UserField::Password);
-        flow.user_edit_insert('s');
-        flow.user_edit_insert('e');
-        flow.user_edit_insert('c');
+        // open the users editor, drill into the user, edit the password row
+        flow.users_popup_open();
+        flow.users_enter();
+        flow.user_row = 1; // password
+        flow.user_edit_row();
+        flow.user_field_insert('s');
+        flow.user_field_insert('e');
+        flow.user_field_insert('c');
         let text = draw(&flow);
         assert!(!text.contains("sec"));
         assert!(text.contains('•'));
@@ -2590,32 +3346,35 @@ mod tests {
             }
             flow.advance();
         }
+        // Most tests exercise the tiers, which live inside the editor window.
+        flow.storage_popup = true;
         flow
     }
 
     #[test]
-    fn storage_disks_page_shows_slices() {
+    fn storage_disks_page_is_a_checkbox_list() {
         let mut flow = storage_flow();
         assert_eq!(flow.current(), Step::Storage);
-        // The DISKS page shows the disk → pool slice list.
         flow.goto_disks();
-        flow.disk_cursor = 0;
-        flow.slice_resize(-100);
-        flow.slice_split();
         let text = draw(&flow);
         assert!(text.contains("DISKS")); // the focused sub-tab, upper-cased
-        assert!(text.contains("→ pool"));
+        assert!(text.contains("[x]"));
+        assert!(text.contains("EFI"));
     }
 
     #[test]
-    fn storage_pools_page_lists_pools() {
+    fn storage_pools_page_is_a_segment_map() {
         let mut flow = storage_flow();
-        flow.pool_add(); // second pool
         flow.goto_pools();
+        // Split the disk's segment, so the map shows two segments + legend.
+        flow.map_disk = 0;
+        flow.seg_sel = 0;
+        flow.slice_split();
         let text = draw(&flow);
-        // The POOLS page is a full page listing every pool.
         assert!(text.contains("POOLS"));
-        assert!(text.contains("pool1"));
+        // Bar labels carry "<pool> <size>G", and the legend lists the pool.
+        assert!(text.contains("pool"));
+        assert!(text.contains("efi"));
     }
 
     #[test]
@@ -2632,31 +3391,51 @@ mod tests {
     fn storage_editor_shows_per_volume_filesystem() {
         let mut flow = storage_flow();
         assert_eq!(flow.current(), Step::Storage);
+        // Claim the disk for the pool, then drill into its partitions.
+        flow.goto_pools();
+        flow.pool_from_free();
         flow.pool_enter();
+        // The detail line under the band shows the SELECTED partition's fs.
+        let members = flow.volumes_in_selected_pool();
+        let select = |flow: &mut Flow, name: &str| {
+            flow.vol_sel = members
+                .iter()
+                .position(|&i| flow.state.volumes[i].name == name)
+                .unwrap();
+        };
+        select(&mut flow, "root");
+        assert!(draw(&flow).contains("btrfs"));
+        select(&mut flow, "pkg");
+        assert!(draw(&flow).contains("ext4"));
+        select(&mut flow, "swap");
+        assert!(draw(&flow).contains("swap"));
+        // Wide segments carry their name inside the band (narrow ones rely on
+        // the detail line, like gparted).
         let text = draw(&flow);
-        // Per-volume filesystem labels appear alongside each volume.
-        assert!(text.contains("btrfs"));
-        assert!(text.contains("ext4"));
-        assert!(text.contains("swap"));
-        // The f/s hints are advertised on the focused volume row.
-        assert!(text.contains("subvol"));
+        for name in ["docs", "nix"] {
+            assert!(text.contains(name), "band shows {name}");
+        }
     }
 
     #[test]
-    fn storage_editor_renders_subvolume_overlay() {
+    fn storage_editor_enters_the_subvolume_tier() {
         let mut flow = storage_flow();
+        flow.goto_pools();
+        flow.pool_from_free();
         flow.pool_enter();
-        // Select the docs volume (has subvolumes in the sample fixture).
+        // Select the docs volume (has subvolumes in the sample fixture) and
+        // ENTER it — subvolumes are a full tier of the tree now.
         let members = flow.volumes_in_selected_pool();
         flow.vol_sel = members
             .iter()
             .position(|&i| flow.state.volumes[i].name == "docs")
             .unwrap();
-        flow.subvol_open();
+        flow.storage_forward();
+        assert_eq!(flow.disk_stage, crate::install::flow::DiskStage::Subvols);
         let text = draw(&flow);
-        assert!(text.contains("subvolumes of docs"));
+        assert!(text.contains("SUBVOLS·DOCS")); // breadcrumb, current tier
         assert!(text.contains("@code"));
-        assert!(text.contains("root, always present"));
+        assert!(text.contains("root — always present"));
     }
 
     #[test]

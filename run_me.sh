@@ -70,4 +70,5 @@ if [[ -n "$password" ]]; then
   exec_args+=(--password "$password")
 fi
 
-cargo run -- "${exec_args[@]}"
+# nox lives in its own repo; install.sh fetches the release binary if needed.
+exec ./install.sh "${exec_args[@]}"

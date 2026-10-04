@@ -1,13 +1,15 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, termworks, ... }:
 
 let
   cfg = config.bresilla.user;
+  osloShell = termworks.oslo.packages.${pkgs.stdenv.hostPlatform.system}.oslo // {
+    shellPath = "/bin/oslo";
+  };
 in
 {
   options.bresilla.user = {
     name = lib.mkOption {
       type = lib.types.str;
-      default = "bresilla";
       description = "Primary normal user account.";
     };
 
@@ -20,6 +22,7 @@ in
 
   config = {
     programs.zsh.enable = true;
+    environment.shells = [ osloShell ];
 
     users.groups = {
       corner = { };
@@ -32,7 +35,7 @@ in
     users.users.${cfg.name} =
       {
         isNormalUser = true;
-        shell = pkgs.zsh;
+        shell = osloShell;
         extraGroups = [
           "audio"
           "corner"

@@ -1,5 +1,18 @@
 /result
 /.direnv
 /disko.nix
+/hardware.nix
 /user.nix
-!/flake.lock
+/dotfiles.nix
+/flake.lock
+
+/machine.nix
+/boot-hardware.json
+/cache-binaries.json
+/devices/fp6/development/flake.lock
+# Pinned on purpose: CI and every machine must agree on these store paths.
+!/packages/flake.lock
+/result-*
+
+__pycache__/
+*.pyc

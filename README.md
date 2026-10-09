@@ -1,71 +1,179 @@
-# NixOS config
+# NixOS
 
-`#laptop` is the laptop configuration; `#server` is the server configuration.
-Both target x86_64 machines booting with UEFI.
+Software profiles live in `shared/`; device hardware and disk layouts live in
+`devices/`. Root `install.sh` and `discio.sh` remain the entry points.
 
-From a NixOS live environment, launch the installer:
+```text
+shared/
+  profiles/
+    laptop.nix       # public device-type profiles
+    phone.nix
+    server.nix
+    iot.nix
+    shared/
+      desktop.nix    # common settings selected by laptop and phone
+  system.nix         # Nix, boot, locale, security and maintenance defaults
+  hardware.nix       # reusable hardware support, power and peripherals
+  desktop.nix        # compositor, audio and desktop services
+  network/
+    default.nix      # NetworkManager, ModemManager, radios, firewall and SSH
+    dns.nix          # resolver settings
+    vpn.nix          # NetBird, Tailscale, WireGuard and Mullvad
+  users/             # accounts and Home Manager dotfiles
+  programs/          # package collections and application installers
+  installer/         # Oslo installer, disk designer and cache handling
+devices/
+  shared/            # reusable boot settings
+  t480/              # installed ThinkPad: hardware + actual Disko layout
+  xps/               # Dell XPS 15 9510: spare SSD layout and hardware
+  fp6/               # Fairphone 6 kernel, firmware, storage and boot images
+    development/     # build and inspection shell
+    scripts/         # device runtime helpers
+tests/               # installer and device checks
+```
+
+Morf owns its desktop, greeter, lockscreen, scaling, wallpaper and phone controls
+in [its upstream NixOS module](https://github.com/paneworks/morf/tree/develop/nix).
+This repository imports that module and sets `programs.morf` preferences in the
+profiles and device configurations. Morf code, compatibility patches and tests
+belong upstream. Device-specific runtime helpers stay with their hardware.
+
+The installer offers optional pattern enrollment after setting the password.
+Morf handles validation and private credential storage. Its phone module owns
+native gestures and double-tap/power-key wake; scrolling, scrollbars and the
+phone bar are implemented in Morf itself. Desktop profiles use Morf's packaged
+shell, lockscreen and greeter so older dotfiles do not hide release fixes.
+
+Profiles select features; the other shared modules implement them. Only the four
+files at `profiles/` are public device-type profiles. Files in `profiles/shared/`
+are reusable subprofiles. `devices/` holds physical wiring, disk layouts and
+hardware-specific fixes; device-specific modem settings live in `modem.nix`.
+
+NetworkManager manages connections and ModemManager controls cellular hardware.
+Their common setup belongs together in `network/default.nix`; the desktop
+subprofile selects cellular support for laptop and phone.
+
+| Profile | Purpose |
+| --- | --- |
+| `#laptop` | Desktop, shared tools, biometrics and ModemManager |
+| `#server` | Shared tools and server services |
+| `#phone` | Same graphical base as laptop, with separate phone-specific settings |
+| `#iot` | Shared apps, dotfiles and SSH for ARM64 boards |
+
+Saved device targets are `#t480`, `#xps` and `#fp6`. By default `#laptop` uses `t480`
+and `#phone` uses `fp6`; `machine.nix` selects another device for a profile.
+Pi 5, Pi 4 and Radxa can share `#iot`, but each needs its own hardware, kernel,
+firmware and boot configuration. No board-specific support is assumed.
+
+## Update an installed machine
+
+`/etc/nixos` is the complete checkout, including that machine's settings. Run on
+the machine being updated:
+
+```sh
+cd /etc/nixos
+sudo git pull
+sudo ./install.sh
+```
+
+Or fetch the online updater:
 
 ```sh
 curl -fsSL https://nix.bresilla.dev | bash
 ```
 
-The Bash bootstrap loads the pinned normal Oslo package from the signed
-`termworks` Cachix cache, then runs `install.lua`. Oslo asks you to choose an existing Disko file
-or create one with `discio.sh`. The designer supports multiple disks, plain
-partitions or pooled/separate LVM groups, Btrfs/ext4, swap, optional LUKS, and
-custom mounts and subvolumes. Edit volumes, review capacity bars and preview Nix
-before saving your machine-specific `disko.nix`. It also asks for your username.
-The installer confirms disk erasure, runs Disko and
-`nixos-install`, and asks for the root and account passwords in the terminal.
-Your layout, username (in `user.nix`), and this config are saved to `/etc/nixos`.
-From a checkout, use
-`./install.sh laptop /path/to/disko.nix` (or `server`).
+Both routes automatically update an installed machine. Its saved device, user
+and dotfiles URL are reused. The chosen dotfiles repository and shared software
+inputs are refreshed without asking setup questions again. A missing dotfiles
+setting is requested once, including when migrating the initial minimal FP6.
 
-To design a layout independently (this only reads disk information and saves a file):
+The FP6 keeps its installed kernel, modules and firmware. The updater repackages
+its boot image for the new system without compiling a kernel. FP6 source inputs
+live in an independent development flake; ordinary updates do not fetch them.
+
+## Install a new machine
+
+On a live system the same command starts installation. `./install.sh --install`
+also explicitly selects installation. Choose a saved device or **New device**.
+A new device gets a profile, an existing hardware file or UEFI hardware detection,
+and an existing or newly designed Disko layout, saved under `devices/<name>/`.
+
+The Bash bootstrap loads current normal Oslo from the signed Termworks cache on
+x86_64 or ARM64.
+
+Disko installation requires a suitable live environment. Before erasure, the
+installer shows the actual disks and requires their paths to be typed. It asks
+for the username, dotfiles repository and passwords. Selecting the FP6 shows its
+separate image-installation instructions; Android storage is never passed to
+ordinary Disko. See [the FP6 guide](devices/fp6/README.md).
 
 ```sh
+./install.sh laptop /path/to/disko.nix
 ./discio.sh
-./discio.sh --remote nixos@10.10.10.135 ./laptop-disko.nix
+./discio.sh --remote nixos@192.168.1.135 ./new-disko.nix
 ```
 
-Sizes accept units such as `32G` or `1.5GiB`, percentages such as `25%`, and
-`100%` for the remaining space. Percentages are resolved to fixed sizes in the
-saved layout. Mounted disks are hidden by default; choose "All disks" to design
-a layout for an existing system. LUKS passwords are asked by Disko when installing.
+The designer supports multiple disks, LVM, Btrfs/ext4, swap, LUKS and custom mounts.
+It reads disk information and saves Nix; it does not format disks.
 
-For manual installation, create `disko.nix` in this checkout with your machine's
-disk devices and filesystem layout, including `/` and a UEFI partition at `/boot`.
-Also create `user.nix` with your chosen username:
+## Machine-local settings
+
+These root files are gitignored and kept in `/etc/nixos`:
 
 ```nix
+# machine.nix
+{ profile = "phone"; device = "fp6"; }
+
+# user.nix
 { bresilla.user.name = "yourname"; }
 ```
 
-Both files are gitignored and must exist before checking or rebuilding the flake.
-From a NixOS live environment (Disko erases the defined disks):
+`dotfiles.nix` records the chosen public Git URL, revision and hash. The installer
+shows a grey URL suggestion that Right Arrow fills; the repository must contain
+`nix/home.nix` and `.config`. Home Manager links all its configured dotfiles into
+an editable `~/.dot` checkout and backs up conflicting links. Every update fetches
+the selected dotfiles revision and fast-forwards the checkout, temporarily saving
+and restoring local edits. Divergent commits or merge conflicts stop the update
+for resolution; changes are never discarded. Portable non-Nix usage remains available.
+
+Old installations with root-level `disko.nix`/`hardware.nix` remain supported.
+The installed T480 layout and initial standalone FP6 migrate automatically.
+Custom device folders stay in `/etc/nixos`; commit them when you want them offered
+on other machines.
+
+The FP6 also keeps `boot-hardware.json` here, recording its existing kernel,
+modules, firmware and kernel configuration. It is machine-local and gitignored.
+Software inputs use no fixed version tags; each update resolves current revisions.
+
+All profiles include Termworks apps, Goku, Morf and its Lua library. Every installer
+run resolves their latest named Termworks and Paneworks Cachix entries and verifies
+the downloaded binaries. `cache-binaries.json` saves that machine's resolved paths
+and is gitignored; no release versions are hardcoded. A missing cached binary
+stops the update instead of silently compiling another Git revision.
+Oslo is the normal user's shell; root retains its
+default shell. Laptop and phone share Hyprland, Morf login/shell/lockscreen,
+audio, Bluetooth, Flatpak and desktop utilities through `shared/profiles/shared/desktop.nix`.
+Their own profile files hold device-type differences. Fingerprint and YubiKey
+services remain laptop features; Gaze is not included.
+
+Source compilation requires two separate explicit confirmations before it starts. Prefer
+available binary caches; inspect an update's build plan before applying it.
+Nix evaluation and generating configuration files do not compile applications.
+
+Graphical profiles run the Morf greeter in a dedicated, quiet Hyprland session.
+The desktop also hides Hyprland's logo, splash and notices, with startup output
+kept in the journal. Its system entry point loads the user's Hyprland dotfiles
+before applying these shared settings. Phone greeter idle/power controls stay
+in the phone profile.
+
+`nixosModules.default` and `nixosModules.{laptop,server,phone,iot}` expose the shared
+software for other flakes without importing a particular device's hardware.
+
+## Checks
+
+Run from the repository root; these tests do not install or format anything:
 
 ```sh
-sudo nix run github:nix-community/disko -- --mode destroy,format,mount ./disko.nix
-sudo nixos-install --flake path:.#laptop
-sudo nixos-enter --root /mnt -- passwd yourname
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
+oslo --norc tests/installer.lua "$PWD"
 ```
-
-Use `#server` instead for a server. Keep this checkout on the installed machine
-for subsequent rebuilds:
-
-```sh
-nix flake check --no-build path:.
-sudo nixos-rebuild switch --flake path:.#laptop
-```
-
-The Termworks tools Oslo, Hexe (multiplexer), Drop, Pixy, Lule, Geto, Trek, and Wing
-are installed on both profiles. Oslo is the chosen user's login shell; root keeps
-its default shell.
-Nix uses `termworks.cachix.org` alongside the official NixOS cache. The Termworks
-inputs keep their upstream dependencies to match the cached builds. Their URLs
-track the repositories without fixed versions; refresh them with
-`nix flake update oslo hexe drop pixy lule geto trek wing`.
-Add future tools to the `termworks` group in `flake.nix`;
-`modules/programms/termworks.nix` installs their default packages.
-
-Shared settings live in `configuration.nix` and `modules/`.

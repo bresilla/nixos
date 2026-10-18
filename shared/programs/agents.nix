@@ -1,14 +1,41 @@
-{ pkgs, llmAgents, ... }:
+{ config, lib, pkgs, llmAgents, aiNerv, ... }:
 
 let
   agents = llmAgents.packages.${pkgs.stdenv.hostPlatform.system};
+  nerv = aiNerv;
 in
 {
-  # Packages come from llm-agents' own nixpkgs so they match cache.numtide.com.
-  environment.systemPackages = [
-    agents.pi
-    agents.opencode
-    agents.codex
-    agents.claude-code
-  ];
+  options.bresilla.programs.agents.enable = lib.mkEnableOption "coding agents" // {
+    default = true;
+  };
+
+  # llm-agents come from its own nixpkgs so they match cache.numtide.com;
+  # nerv tools are ai-nerv's pinned static builds fetched by the updater.
+  config = lib.mkIf config.bresilla.programs.agents.enable {
+    # nerv tools are null until the updater has fetched their pins.
+    environment.systemPackages = builtins.filter (p: p != null) [
+      agents.pi
+      agents.maki
+      agents.prime-agent
+      agents.opencode2
+      agents.codex
+      agents.grok
+      agents.muse-code
+      agents.claude-code
+      agents.antigravity-cli
+
+      agents.tokscale
+      agents.beads
+      agents.voxtype
+      pkgs.ollama
+
+      nerv.magi
+      nerv.casper
+      nerv.melchior
+      nerv.balthasar
+    ];
+
+    # The shared Ollama server, reachable over the VPN only.
+    environment.sessionVariables.OLLAMA_HOST = lib.mkDefault "100.68.139.145:11434";
+  };
 }

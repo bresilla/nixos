@@ -1,10 +1,7 @@
 {
   imports = [
-    ./system.nix
-    ./hardware.nix
-    ./udev.nix
-    ./network
-    ./desktop.nix
+    ./system
+    ./services
     ./programs
     ./users
   ];

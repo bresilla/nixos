@@ -1,0 +1,7 @@
+{
+  "name": "Beelink ME mini (Intel N150, 4x 2 TB NVMe)",
+  "profile": "server",
+  "system": "x86_64-linux",
+  "install": "disko",
+  "boot": "uefi"
+}

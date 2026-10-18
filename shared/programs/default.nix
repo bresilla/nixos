@@ -17,6 +17,9 @@ in
     ./desktop.nix
     ./flatpak.nix
     ./appimage.nix
+    ./isaacsim.nix
+    ./steam-arm64.nix
+    ./decky.nix
   ];
 
   options.bresilla.programs.essential = {
@@ -26,6 +29,9 @@ in
     packages = lib.mkOption {
       type = lib.types.listOf lib.types.package;
       default = with pkgs; [
+        # Both provide cc and c++; Clang's win, GCC keeps gcc and g++.
+        (lib.hiPrio clang)
+        gcc
         curl
         fd
         fish
@@ -55,6 +61,7 @@ in
       type = lib.types.listOf lib.types.package;
       default = with pkgs; [
         btop
+        efibootmgr
         ethtool
         evtest
         lsb-release

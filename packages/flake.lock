@@ -1,6 +1,62 @@
 {
   "nodes": {
+    "gaze": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1791779334,
+        "narHash": "sha256-oN7xPph2jABJ96Lb/9CoBn6Wz47gVMxfuPdkIncjXVA=",
+        "owner": "GunduLabs",
+        "repo": "gaze",
+        "rev": "a353489eafe5e267b93adec148f8e6f294563d4a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "GunduLabs",
+        "ref": "v0.3.10",
+        "repo": "gaze",
+        "type": "github"
+      }
+    },
+    "hypr-rdp": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1792181623,
+        "narHash": "sha256-/7iEF7dl0VB2AkNf29hs2CksZLEFqASNQ5gJo63VxhE=",
+        "owner": "bresilla",
+        "repo": "hypr-rdp",
+        "rev": "c1c8ff359e47505b520d1fbdaf561983a090a5bc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bresilla",
+        "repo": "hypr-rdp",
+        "rev": "c1c8ff359e47505b520d1fbdaf561983a090a5bc",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
+      "locked": {
+        "lastModified": 1791956154,
+        "narHash": "sha256-jBYGPi4udQ9uo4KQp9m2J0546nJVQitG15gvZSaVVAs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "55bfb4d7437bd4e09ab7cba58a43bd68eb310044",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
       "locked": {
         "lastModified": 1791426274,
         "narHash": "sha256-MWhktfFtFE8Jl7bf9Pkp7TR5MSdYCjCswSo0Gkb4ywc=",
@@ -18,7 +74,9 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "gaze": "gaze",
+        "hypr-rdp": "hypr-rdp",
+        "nixpkgs": "nixpkgs_2"
       }
     }
   },

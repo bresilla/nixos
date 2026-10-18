@@ -38,15 +38,26 @@ local function main()
   local repo = arg[1]
   if not repo or not oslo.fs.exists(repo .. "/flake.nix") then die("Launch this through install.sh") end
   local caches = oslo.json.decode(assert(oslo.fs.read(repo .. "/shared/caches.json")))
-  local roles = {"laptop", "server", "phone", "iot"}
+  local roles = {"laptop", "workstation", "server", "phone", "handheld", "iot"}
   local function valid_role(role)
     for _, name in ipairs(roles) do if role == name then return true end end
     return false
   end
-  local function nix(command, ...)
-    local argv = {"nix", "--extra-experimental-features", "nix-command flakes", "--accept-flake-config", command}
+  -- The flake's caches are only offered where the system lacks some of them.
+  local system_conf = oslo.fs.read("/etc/nix/nix.conf") or ""
+  local accept_flake_config = false
+  for _, cache in pairs(caches) do
+    -- Decoded objects also carry Oslo's string __json marker.
+    if type(cache) == "table" and not system_conf:find(cache.url, 1, true) then accept_flake_config = true end
+  end
+  local function nix_argv(...)
+    local argv = {"nix", "--extra-experimental-features", "nix-command flakes"}
+    if accept_flake_config then table.insert(argv, "--accept-flake-config") end
     for _, value in ipairs({...}) do table.insert(argv, value) end
-    return run(argv, true)
+    return argv
+  end
+  local function nix(...)
+    return run(nix_argv(...), true)
   end
   local function root(argv, capture)
     if run({"id", "-u"}, true) ~= "0" then table.insert(argv, 1, "sudo") end
@@ -54,122 +65,60 @@ local function main()
   end
   local function refresh_inputs()
     print("Refreshing shared software inputs to their latest upstream revisions...")
-    run({"nix", "--extra-experimental-features", "nix-command flakes", "--accept-flake-config",
-      "flake", "update", "--refresh", "--flake", "path:" .. repo})
+    run(nix_argv("flake", "update", "--refresh", "--flake", "path:" .. repo))
   end
   local function copy_if_present(name)
     if oslo.fs.exists("/etc/nixos/" .. name) then
       run({"cp", "-a", "--", "/etc/nixos/" .. name, repo .. "/" .. name})
     end
   end
-  local update = oslo.env.get("NIXOS_INSTALL_ACTION") ~= "install"
-    and oslo.fs.exists("/etc/nixos/flake.nix") and oslo.fs.exists("/etc/nixos/user.nix")
+  -- /etc/nixos holds only this machine's identity; the code is the staged repo.
+  local update = oslo.env.get("NIXOS_INSTALL_ACTION") ~= "install" and oslo.fs.exists("/etc/nixos/user.nix")
   print(update and "Updating the installed machine." or "Installing a new machine.")
   local role, device, info
-  local function resolve_dotfiles(url)
-    if not url:match("^https://[%w.-]+[:%d]*/[^%s]+$") or url:find("[@?#\\]") or url:find("%c") then
-      die("Enter an HTTPS Git URL without credentials, query parameters or fragments.")
-    end
-    local expression = "let source = builtins.fetchTree { type = \"git\"; url = " .. quoted(url)
-      .. "; shallow = true; }; in { path = source.outPath; rev = source.rev; narHash = source.narHash; }"
-    local tree = oslo.json.decode(nix("eval", "--refresh", "--impure", "--json", "--expr", expression))
-    if not oslo.run{"test", "-f", tree.path .. "/nix/home.nix"}.ok
-      or not oslo.run{"test", "-d", tree.path .. "/.config"}.ok then
-      die("The repository must contain nix/home.nix and a .config directory.")
-    end
-    write(repo .. "/dotfiles.nix", "{\n  url = " .. quoted(url) .. ";\n  rev = " .. quoted(tree.rev)
-      .. ";\n  narHash = " .. quoted(tree.narHash) .. ";\n}\n")
-    print("Dotfiles repository: " .. url)
-  end
-  local function select_dotfiles()
-    if update and oslo.fs.exists(repo .. "/dotfiles.nix") then
-      local url = nix("eval", "--raw", "--file", repo .. "/dotfiles.nix", "--apply", "settings: settings.url")
-      print("Updating the saved dotfiles repository...")
-      resolve_dotfiles(url)
-      return
-    end
-    local suggestion = "https://github.com/bresilla/dot.git"
-    print("Dotfiles must be a public HTTPS Git repository with nix/home.nix and a .config directory.")
-    print("The Home Manager module must evaluate for the selected user and link to their ~/.dot checkout.")
-    local work = repo .. "/.dotfiles-input"
-    run({"mkdir", "-p", work .. "/config/oslo"})
-    write(work .. "/config/oslo/init.lua", "dofile(" .. string.format("%q", repo .. "/shared/installer/input.lua") .. ")\n")
-    while true do
-      run({"rm", "-f", "--", work .. "/answer"})
-      -- The child owns the terminal; Bash restores our foreground group afterward.
-      local prompt = oslo.run{"bash", "-c", "set -m; \"$@\"", "installer-input",
-        "env", "XDG_CONFIG_HOME=" .. work .. "/config", "XDG_DATA_HOME=" .. work .. "/data",
-        "OSLO_PROFILE=installer-input", "OSLO_DEFAULT_MODE=sh", "RPS1=", "RPROMPT=",
-        "INSTALL_INPUT_SUGGESTION=" .. suggestion, "INSTALL_INPUT_RESULT=" .. work .. "/answer",
-        assert(oslo.env.get("OSLO_BIN"), "Launch this through install.sh"), "--noprofile", "-i"}
-      if not prompt.ok then die("Cancelled; no disks were changed") end
-      local answer = oslo.fs.read(work .. "/answer")
-      if not answer then die("Cancelled; no disks were changed") end
-      local url = answer:match("^%s*(.-)%s*$")
-      print("Checking dotfiles repository...")
-      local ok, message = pcall(resolve_dotfiles, url)
-      if ok then run({"rm", "-rf", "--", work}); return end
-      print(tostring(message))
-      suggestion = url
-    end
-  end
-  local function preserve_phone_hardware()
-    copy_if_present("boot-hardware.json")
-    if not oslo.fs.exists(repo .. "/boot-hardware.json") then
-      print("Recording the installed FP6 kernel, modules and firmware for reuse...")
-      local expression = assert(oslo.fs.read(repo .. "/devices/fp6/development/export-hardware.nix"))
-      local hardware = oslo.json.decode(nix("eval", "--offline", "--no-write-lock-file", "--json",
-        "path:/etc/nixos#nixosConfigurations." .. device .. ".config", "--apply", expression))
-      if run({"uname", "-r"}, true) ~= hardware.modDirVersion then
-        die("Boot the installed FP6 kernel before recording its hardware for updates.")
-      end
-      hardware.configText = run({"gzip", "-cd", "/proc/config.gz"}, true)
-      write(repo .. "/boot-hardware.json", oslo.json.encode(hardware) .. "\n")
-    end
-    local hardware = oslo.json.decode(assert(oslo.fs.read(repo .. "/boot-hardware.json")))
-    if run({"readlink", "-f", "/run/current-system/kernel"}, true) ~= hardware.kernel .. "/Image" then
-      die("Saved FP6 hardware does not match the installed system; refusing to replace its kernel.")
-    end
-    print("Reusing installed FP6 kernel " .. hardware.version .. "; no kernel compilation.")
-  end
 
   if update then
-    if not oslo.fs.exists("/etc/nixos/flake.nix") or not oslo.fs.exists("/etc/nixos/user.nix") then
-      die("No installed configuration found in /etc/nixos. Choose Install from the live system.")
+    if not oslo.fs.exists("/etc/nixos/user.nix") then
+      die("No machine identity found in /etc/nixos. Choose Install from the live system.")
     end
-    for _, name in ipairs({"user.nix", "dotfiles.nix", "machine.nix", "hardware.nix", "disko.nix"}) do copy_if_present(name) end
+    for _, name in ipairs({"user.nix", "machine.nix", "hardware.nix", "disko.nix"}) do copy_if_present(name) end
     if oslo.fs.exists(repo .. "/machine.nix") then
       local machine = oslo.json.decode(nix("eval", "--json", "--file", repo .. "/machine.nix"))
       role, device = machine.profile, machine.device
       if type(device) ~= "string" or not device:match("^[a-z0-9][a-z0-9_-]*$") then die("Invalid saved device name") end
+      -- Device folders were renamed after their hardware; saved identities follow.
+      local renamed = {fp6 = "fairphone-fp6", odin3 = "ayn-odin3", t480 = "lenovo-t480", xps = "dell-xps15",
+        tron = "custom-z790", hive = "minisforum-hm90", nest = "beelink-memini"}
+      if renamed[device] then
+        device = renamed[device]
+        write(repo .. "/machine.nix", "{ profile = " .. quoted(role) .. "; device = " .. quoted(device) .. "; }\n")
+      end
       if not oslo.fs.exists(repo .. "/devices/" .. device .. "/device.json") then
         run({"cp", "-a", "--", "/etc/nixos/devices/" .. device, repo .. "/devices/" .. device})
       end
       info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/" .. device .. "/device.json")))
     elseif oslo.run{"sh", "-c", "test -r /proc/device-tree/compatible && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -Fxq fairphone,fp6"}.ok then
       -- Import the account from the initial standalone FP6 installation.
-      role, device = "phone", "fp6"
+      role, device = "phone", "fairphone-fp6"
       local username = nix("eval", "--raw", "--file", "/etc/nixos/user.nix", "--apply",
         "module: module.bresilla.phone.user.name or module.bresilla.user.name")
       write(repo .. "/user.nix", "{ bresilla.user.name = " .. quoted(username) .. "; }\n")
-      write(repo .. "/machine.nix", '{ profile = "phone"; device = "fp6"; }\n')
-      info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/fp6/device.json")))
+      write(repo .. "/machine.nix", '{ profile = "phone"; device = "fairphone-fp6"; }\n')
+      info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/fairphone-fp6/device.json")))
     else
-      local is_t480 = oslo.run{"cmp", "-s", "/etc/nixos/disko.nix", repo .. "/devices/t480/disko.nix"}.ok
+      local is_t480 = oslo.run{"cmp", "-s", "/etc/nixos/disko.nix", repo .. "/devices/lenovo-t480/disko.nix"}.ok
       role = arg[2] or (is_t480 and "laptop") or choose("Installed profile", roles)
       -- Preserve older installations' root-level Disko/hardware files.
       if not oslo.fs.exists(repo .. "/disko.nix") and not oslo.fs.exists(repo .. "/hardware.nix") then
         die("This installation needs a device selection or its existing hardware/disko.nix.")
       end
       if role == "laptop" and is_t480 then
-        device = "t480"
-        info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/t480/device.json")))
-        write(repo .. "/machine.nix", '{ profile = "laptop"; device = "t480"; }\n')
+        device = "lenovo-t480"
+        info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/lenovo-t480/device.json")))
+        write(repo .. "/machine.nix", '{ profile = "laptop"; device = "lenovo-t480"; }\n')
       end
     end
     if not valid_role(role) then die("Unknown profile") end
-    if info and info.install == "fp6" then preserve_phone_hardware() end
-    select_dotfiles()
     refresh_inputs()
     local config = "path:" .. repo .. "#nixosConfigurations." .. role .. ".config"
     local platform = nix("eval", "--raw", config .. ".nixpkgs.hostPlatform.system")
@@ -179,19 +128,19 @@ local function main()
     local boot
     if info and info.install == "fp6" then
       boot = nix("build", "--no-link", "--print-out-paths", config .. ".system.build.fp6BootImage")
-      root({"bash", repo .. "/devices/fp6/update-boot.sh", "--check", boot})
+      root({"bash", repo .. "/devices/fairphone-fp6/update-boot.sh", "--check", boot})
     end
     root({prepare})
     root({"nixos-rebuild", "switch", "--flake", "path:" .. repo .. "#" .. role,
       "--option", "accept-flake-config", "true"})
-    if boot then root({"bash", repo .. "/devices/fp6/update-boot.sh", boot}) end
-    root({"bash", repo .. "/shared/installer/save-checkout.sh", repo, "/etc/nixos"})
-    print("Updated #" .. role .. ". Configuration: /etc/nixos.")
+    if boot then root({"bash", repo .. "/devices/fairphone-fp6/update-boot.sh", boot}) end
+    root({"bash", repo .. "/shared/installer/save-identity.sh", repo, "/etc/nixos", device or ""})
+    print("Updated #" .. role .. ". Identity: /etc/nixos.")
     return
   end
 
   if oslo.run{"sh", "-c", "test -r /proc/device-tree/compatible && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -Fxq fairphone,fp6"}.ok then
-    die("Use Update on the installed FP6. First installation uses the image/Fastboot steps in devices/fp6/README.md.")
+    die("Use Update on the installed FP6. First installation uses the image/Fastboot steps in devices/fairphone-fp6/README.md.")
   end
   if oslo.run{"mountpoint", "-q", "/mnt"}.ok then die("Unmount /mnt before starting a new installation") end
   local catalog, choices = {}, {}
@@ -214,15 +163,20 @@ local function main()
     if arg[2] and arg[2] ~= role then die("That saved device uses #" .. role) end
     if info.install == "fp6" then
       print("The FP6 uses Android boot images and its existing bootloader, not the live-USB Disko path.")
-      run({"cat", repo .. "/devices/fp6/README.md"})
+      run({"cat", repo .. "/devices/fairphone-fp6/README.md"})
       print("On an already installed FP6, this installer updates the saved configuration automatically.")
+      return
+    end
+    if info.install == "image" then
+      print("This device installs from a prebuilt drive image, not the live-USB Disko path.")
+      run({"cat", repo .. "/devices/" .. device .. "/README.md"})
       return
     end
     if info.install ~= "disko" then die("Unsupported installation method") end
     layout = repo .. "/devices/" .. device .. "/disko.nix"
   else
     role = arg[2] or choose("Profile", roles)
-    if not valid_role(role) then die("Choose laptop, server, phone or iot") end
+    if not valid_role(role) then die("Choose laptop, workstation, server, phone, handheld or iot") end
     device = input("Device name", nil, function(value)
       return value:match("^[a-z0-9][a-z0-9_-]*$") and not oslo.fs.exists(repo .. "/devices/" .. value),
         "Choose a new name using lowercase letters, digits, hyphens and underscores"
@@ -271,7 +225,6 @@ local function main()
     return #value <= 32 and value:match("^[a-z_][a-z0-9_-]*$") and value ~= "root", "Choose a valid non-root username"
   end)
   write(repo .. "/user.nix", "{ bresilla.user.name = " .. quoted(username) .. "; }\n")
-  select_dotfiles()
   refresh_inputs()
   local flake = "path:" .. repo .. "#nixosConfigurations." .. role .. ".config"
   local paths = nix("eval", "--raw", flake .. ".disko.devices.disk", "--apply",
@@ -298,8 +251,12 @@ local function main()
   local expected = table.concat(targets, " ")
   print("\nInstall #" .. role .. " for " .. username .. " using " .. layout)
   print("ALL DATA ON THESE DISKS WILL BE ERASED: " .. expected)
-  local confirmation = ui.input{prompt = "Type '" .. expected .. "' to erase and install: ", required = true}
-  if confirmation ~= expected then die("Cancelled; no disks were changed") end
+  -- Erasure needs three separate yes answers; any no cancels.
+  for attempt = 1, 3 do
+    if ui.confirm{question = "Erase these disks and install? (" .. attempt .. "/3)", default = false} ~= true then
+      die("Cancelled; no disks were changed")
+    end
+  end
   -- Recheck immediately before erasure; a disk might have been mounted during the prompts.
   if oslo.run{"mountpoint", "-q", "/mnt"}.ok then die("Unmount /mnt before installing") end
   for _, disk in ipairs(targets) do
@@ -324,20 +281,20 @@ local function main()
       end
     end
   end
-  root({"mkdir", "-p", "/mnt/etc/nixos"})
-  root({"cp", "-a", "--no-preserve=ownership", repo .. "/.", "/mnt/etc/nixos/"})
-  root({"nixos-install", "--root", "/mnt", "--flake", "path:/mnt/etc/nixos#" .. role,
+  root({"bash", repo .. "/shared/installer/save-identity.sh", repo, "/mnt/etc/nixos", device})
+  root({"nixos-install", "--root", "/mnt", "--flake", "path:" .. repo .. "#" .. role,
     "--option", "accept-flake-config", "true",
     "--option", "extra-substituters", caches.termworks.url,
     "--option", "extra-trusted-public-keys", caches.termworks.key})
   root({prepare, "/mnt"})
   print("Set the password for " .. username .. ":")
   root({"nixos-enter", "--root", "/mnt", "--", "passwd", username})
-  if role == "laptop" or role == "phone" then
+  -- Only systems with Morf's pattern unlock enabled ship morf-pattern.
+  if oslo.fs.exists("/mnt/nix/var/nix/profiles/system/sw/bin/morf-pattern") then
     print("Set an optional unlock pattern for login and the lock screen:")
     root({"nixos-enter", "--root", "/mnt", "--", "morf-pattern", "setup", username})
   end
-  print("Installed #" .. role .. ". Configuration: /etc/nixos. Reboot when ready.")
+  print("Installed #" .. role .. ". Identity: /etc/nixos. Reboot when ready.")
 end
 local ok, message = pcall(main)
 if not ok then

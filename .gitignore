@@ -3,16 +3,16 @@
 /disko.nix
 /hardware.nix
 /user.nix
-/dotfiles.nix
 /flake.lock
 
 /machine.nix
 /boot-hardware.json
 /cache-binaries.json
-/devices/fp6/development/flake.lock
+/devices/fairphone-fp6/development/flake.lock
 # Pinned on purpose: CI and every machine must agree on these store paths.
 !/packages/flake.lock
 /result-*
 
 __pycache__/
 *.pyc
+/configs/assets/nix/access-tokens.conf

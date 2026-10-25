@@ -26,17 +26,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1792181623,
-        "narHash": "sha256-/7iEF7dl0VB2AkNf29hs2CksZLEFqASNQ5gJo63VxhE=",
+        "lastModified": 1792761660,
+        "narHash": "sha256-jTAHjk502WGNbyVsCx3UHsPLgzLMZHTcdSdSvqzgN7A=",
         "owner": "bresilla",
         "repo": "hypr-rdp",
-        "rev": "c1c8ff359e47505b520d1fbdaf561983a090a5bc",
+        "rev": "6a28d51b6dcd2be38e10b0785e9c08ee338d6548",
         "type": "github"
       },
       "original": {
         "owner": "bresilla",
         "repo": "hypr-rdp",
-        "rev": "c1c8ff359e47505b520d1fbdaf561983a090a5bc",
+        "rev": "6a28d51b6dcd2be38e10b0785e9c08ee338d6548",
         "type": "github"
       }
     },

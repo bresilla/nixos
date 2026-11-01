@@ -2,19 +2,8 @@
 
 let
   cfg = config.bresilla.programs.desktop;
-  # The cursor Hyprland is told to use; nixpkgs does not package it.
-  breezex-cursor = pkgs.stdenvNoCC.mkDerivation {
-    pname = "breezex-cursor";
-    version = "2.0.1";
-    src = pkgs.fetchurl {
-      url = "https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Black.tar.xz";
-      hash = "sha256-dzt1UjdIFzQJ7mIoQbD3Sx6AYXpcWz3LtTp6w9BswjM=";
-    };
-    installPhase = ''
-      mkdir -p $out/share/icons/BreezeX-Black
-      cp -r . $out/share/icons/BreezeX-Black
-    '';
-  };
+  # The cursor Hyprland is told to use; built by packages/ and pinned.
+  inherit (bresilla) breezex-cursor;
 in
 {
   options.bresilla.programs.desktop = {
@@ -30,7 +19,7 @@ in
         brightnessctl
         ddcutil
         ffmpeg
-        (bresilla.freerdp or freerdp)
+        bresilla.freerdp
         fzy
         grim
         hyprlock
@@ -64,8 +53,8 @@ in
         yaru-theme
         zathura
       ]
-      # Only machines serving the remote session; the bresilla cache pins it for x86_64 only.
-      ++ lib.optional (config.bresilla.system.remote.rdp.enable && (bresilla.hypr-rdp or null) != null) bresilla.hypr-rdp;
+      # Only machines serving the remote session.
+      ++ lib.optional config.bresilla.system.remote.rdp.enable bresilla.hypr-rdp;
       description = "Non-essential desktop/session utilities installed only when the desktop feature is enabled.";
     };
   };

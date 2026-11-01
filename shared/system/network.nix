@@ -8,12 +8,27 @@
 let
   cfg = config.bresilla.features;
   modemPackage =
-    # Upstream main from packages/, cached on bresilla.cachix.org, until
+    # Upstream main from packages/, cached on cache.bresilla.com, until
     # nixpkgs ships 1.26 with XMM7360 RPC support and recent QRTR fixes.
     if lib.versionAtLeast pkgs.modemmanager.version "1.25.95" then
       pkgs.modemmanager
     else
-      bresilla.modemmanager or (pkgs.callPackage ../../packages/modemmanager.nix { });
+      bresilla.modemmanager;
+  # A NetworkManager profile taking DHCP from a device's usb-signaller tethering.
+  tethering = id: interface: {
+    connection = {
+      inherit id;
+      type = "ethernet";
+      interface-name = interface;
+      autoconnect = "true";
+    };
+    ethernet = { };
+    ipv4 = {
+      method = "auto";
+      route-metric = 650;
+    };
+    ipv6.method = "link-local";
+  };
 in
 {
   options.bresilla.features.network = {
@@ -60,6 +75,11 @@ in
     })
 
     (lib.mkIf cfg.network.wireNames.enable {
+      # Thunderbolt networking is ether on a PCI path too; it keeps its own name.
+      systemd.network.links."09-thunderbolt" = {
+        matchConfig.Driver = "thunderbolt-net";
+        linkConfig.Name = "thunderbolt0";
+      };
       systemd.network.links."10-wire" = {
         matchConfig.Type = "ether";
         # Physical NICs only: ZeroTier taps and libvirt bridges are ether too.
@@ -102,7 +122,36 @@ in
         ipv4.method = "shared";
         ipv6.method = "link-local";
       };
-      networking.firewall.trustedInterfaces = [ "fair0" "odin0" ];
+      systemd.network.links."05-tb321fu-usb" = {
+        matchConfig.MACAddress = "02:00:00:00:04:02";
+        linkConfig.Name = "lego0";
+      };
+      networking.networkmanager.ensureProfiles.profiles.tb321fu-usb = {
+        connection = {
+          id = "tb321fu-usb";
+          type = "ethernet";
+          interface-name = "lego0";
+          autoconnect = "true";
+        };
+        ethernet = { };
+        ipv4.method = "shared";
+        ipv6.method = "link-local";
+      };
+      # usb-signaller's gadgets get random MACs, so they are told apart by the USB
+      # strings: the product names the mode, the serial is the device tree's model.
+      services.udev.extraRules = ''
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*fp6*", ATTRS{product}=="*(developer)", NAME="fair0"
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*fp6*", ATTRS{product}=="*(tethering)", NAME="fairt0"
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*odin3*", ATTRS{product}=="*(developer)", NAME="odin0"
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*odin3*", ATTRS{product}=="*(tethering)", NAME="odint0"
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*[tT][bB]321[fF][uU]*", ATTRS{product}=="*(developer)", NAME="lego0"
+        SUBSYSTEM=="net", ACTION=="add", ATTRS{serial}=="*[tT][bB]321[fF][uU]*", ATTRS{product}=="*(tethering)", NAME="legot0"
+      '';
+      # In tethering mode the device shares its own connection; Wi-Fi still ranks first.
+      networking.networkmanager.ensureProfiles.profiles.fp6-tethering = tethering "fp6-tethering" "fairt0";
+      networking.networkmanager.ensureProfiles.profiles.odin3-tethering = tethering "odin3-tethering" "odint0";
+      networking.networkmanager.ensureProfiles.profiles.tb321fu-tethering = tethering "tb321fu-tethering" "legot0";
+      networking.firewall.trustedInterfaces = [ "fair0" "fairt0" "odin0" "odint0" "lego0" "legot0" ];
     })
 
     (lib.mkIf cfg.network.bluetooth.enable {

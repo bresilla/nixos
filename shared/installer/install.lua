@@ -43,16 +43,9 @@ local function main()
     for _, name in ipairs(roles) do if role == name then return true end end
     return false
   end
-  -- The flake's caches are only offered where the system lacks some of them.
-  local system_conf = oslo.fs.read("/etc/nix/nix.conf") or ""
-  local accept_flake_config = false
-  for _, cache in pairs(caches) do
-    -- Decoded objects also carry Oslo's string __json marker.
-    if type(cache) == "table" and not system_conf:find(cache.url, 1, true) then accept_flake_config = true end
-  end
+  -- This repo's own flake; without the flag a changed cache list stops at nix's y/N prompt.
   local function nix_argv(...)
-    local argv = {"nix", "--extra-experimental-features", "nix-command flakes"}
-    if accept_flake_config then table.insert(argv, "--accept-flake-config") end
+    local argv = {"nix", "--extra-experimental-features", "nix-command flakes", "--accept-flake-config"}
     for _, value in ipairs({...}) do table.insert(argv, value) end
     return argv
   end
@@ -106,7 +99,7 @@ local function main()
       write(repo .. "/machine.nix", '{ profile = "phone"; device = "fairphone-fp6"; }\n')
       info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/fairphone-fp6/device.json")))
     else
-      local is_t480 = oslo.run{"cmp", "-s", "/etc/nixos/disko.nix", repo .. "/devices/lenovo-t480/disko.nix"}.ok
+      local is_t480 = oslo.run{"cmp", "-s", "/etc/nixos/disko.nix", repo .. "/devices/lenovo-t480/storage.nix"}.ok
       role = arg[2] or (is_t480 and "laptop") or choose("Installed profile", roles)
       -- Preserve older installations' root-level Disko/hardware files.
       if not oslo.fs.exists(repo .. "/disko.nix") and not oslo.fs.exists(repo .. "/hardware.nix") then
@@ -119,6 +112,9 @@ local function main()
       end
     end
     if not valid_role(role) then die("Unknown profile") end
+    local fp6 = info and info.install == "fp6"
+    -- A failed update leaves the GPU awake; the next update or a reboot resets it.
+    if fp6 then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/gpu-awake.sh", "on"}) end
     refresh_inputs()
     local config = "path:" .. repo .. "#nixosConfigurations." .. role .. ".config"
     local platform = nix("eval", "--raw", config .. ".nixpkgs.hostPlatform.system")
@@ -128,7 +124,7 @@ local function main()
     local boot
     if info and info.install == "fp6" then
       boot = nix("build", "--no-link", "--print-out-paths", config .. ".system.build.fp6BootImage")
-      root({"bash", repo .. "/devices/fairphone-fp6/update-boot.sh", "--check", boot})
+      root({"bash", repo .. "/device-recipes/fairphone-fp6/software/update-boot.sh", "--check", boot})
     end
     root({prepare})
     -- The shell is a user service a rebuild only reloads: one the rebuild
@@ -136,30 +132,37 @@ local function main()
     -- is the one on screen.
     local function shell_paths()
       local out = {}
-      for _, path in ipairs({"/etc/systemd/user/morf.service", "/etc/xdg/morf/default"}) do
+      for _, path in ipairs({"/etc/systemd/user/eva.service", "/etc/systemd/user/morf.service"}) do
         local result = oslo.run{"readlink", "-f", path, capture_out = true}
         out[#out + 1] = result.ok and result.out or ""
       end
       return table.concat(out, "\n")
     end
+    local query = nix_argv("eval", "--raw", config .. ".programs.eva", "--apply",
+      "eva: if eva.enable then eva.user else \"\"")
+    query.capture_out = true
+    local eva = oslo.run(query)
+    local user = eva.ok and eva.out or ""
+    local function user_systemctl(...)
+      local command = {"systemctl", "--user", "--machine=" .. user .. "@", ...}
+      if run({"id", "-u"}, true) ~= "0" then table.insert(command, 1, "sudo") end
+      return oslo.run(command).ok
+    end
+    -- Whether the shell is on screen before the switch, under either unit name:
+    -- a switch stops the unit it renames, so the shell is started by its new name.
+    local shell_running = user ~= "" and (user_systemctl("is-active", "--quiet", "eva.service")
+      or user_systemctl("is-active", "--quiet", "morf.service"))
     local shell_before = shell_paths()
     root({"nixos-rebuild", "switch", "--flake", "path:" .. repo .. "#" .. role,
       "--option", "accept-flake-config", "true"})
-    if shell_paths() ~= shell_before then
-      local query = nix_argv("eval", "--raw", config .. ".programs.eva", "--apply",
-        "eva: if eva.enable then eva.user else \"\"")
-      query.capture_out = true
-      local eva = oslo.run(query)
-      local user = eva.ok and eva.out or ""
-      if user ~= "" then
-        local restart = {"systemctl", "--user", "--machine=" .. user .. "@", "try-restart", "morf.service"}
-        if run({"id", "-u"}, true) ~= "0" then table.insert(restart, 1, "sudo") end
-        if oslo.run(restart).ok then print("Restarted the shell for " .. user .. ".")
-        else print("The shell changed; restart it with: systemctl --user restart morf.service") end
-      end
+    if shell_running and shell_paths() ~= shell_before then
+      if user_systemctl("is-active", "--quiet", "morf.service") then user_systemctl("stop", "morf.service") end
+      if user_systemctl("restart", "eva.service") then print("Restarted the shell for " .. user .. ".")
+      else print("The shell changed; restart it with: systemctl --user restart eva.service") end
     end
-    if boot then root({"bash", repo .. "/devices/fairphone-fp6/update-boot.sh", boot}) end
+    if boot then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/update-boot.sh", boot}) end
     root({"bash", repo .. "/shared/installer/save-identity.sh", repo, "/etc/nixos", device or ""})
+    if fp6 then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/gpu-awake.sh", "auto"}) end
     print("Updated #" .. role .. ". Identity: /etc/nixos.")
     return
   end
@@ -198,7 +201,7 @@ local function main()
       return
     end
     if info.install ~= "disko" then die("Unsupported installation method") end
-    layout = repo .. "/devices/" .. device .. "/disko.nix"
+    layout = repo .. "/devices/" .. device .. "/storage.nix"
   else
     role = arg[2] or choose("Profile", roles)
     if not valid_role(role) then die("Choose laptop, workstation, server, phone, handheld or iot") end
@@ -222,7 +225,7 @@ local function main()
     layout = arg[3]
     if not layout then
       if choose("Disko layout", {"Use an existing Disko file", "Create a Disko file"}) == "Create a Disko file" then
-        layout = directory .. "/disko.nix"
+        layout = directory .. "/storage.nix"
         run({"bash", repo .. "/discio.sh", layout})
       else
         layout = ui.file{start = oslo.sys.pwd()}
@@ -230,13 +233,13 @@ local function main()
       end
     end
     if not oslo.run{"test", "-f", layout}.ok then die("Disko file not found") end
-    if layout ~= directory .. "/disko.nix" then run({"cp", "--", layout, directory .. "/disko.nix"}) end
-    layout = directory .. "/disko.nix"
+    if layout ~= directory .. "/storage.nix" then run({"cp", "--", layout, directory .. "/storage.nix"}) end
+    layout = directory .. "/storage.nix"
     local platform = ({x86_64 = "x86_64-linux", aarch64 = "aarch64-linux"})[run({"uname", "-m"}, true)]
     if not platform then die("Unsupported CPU architecture") end
     info = {name = device, profile = role, system = platform, install = "disko", boot = generated and "uefi" or "custom"}
     write(directory .. "/device.json", oslo.json.encode(info) .. "\n")
-    write(directory .. "/default.nix", '{ imports = [ ./hardware.nix ./disko.nix'
+    write(directory .. "/default.nix", '{ imports = [ ./hardware.nix ./storage.nix'
       .. (generated and ' ../shared/uefi.nix' or '') .. ' ]; }\n')
   end
   if info.boot == "uefi" and not oslo.fs.exists("/sys/firmware/efi") then die("Boot the live environment in UEFI mode for this device") end
@@ -314,11 +317,6 @@ local function main()
   root({prepare, "/mnt"})
   print("Set the password for " .. username .. ":")
   root({"nixos-enter", "--root", "/mnt", "--", "passwd", username})
-  -- Only systems with Morf's pattern unlock enabled ship morf-pattern.
-  if oslo.fs.exists("/mnt/nix/var/nix/profiles/system/sw/bin/morf-pattern") then
-    print("Set an optional unlock pattern for login and the lock screen:")
-    root({"nixos-enter", "--root", "/mnt", "--", "morf-pattern", "setup", username})
-  end
   print("Installed #" .. role .. ". Identity: /etc/nixos. Reboot when ready.")
 end
 local ok, message = pcall(main)

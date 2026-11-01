@@ -10,7 +10,7 @@ let
         pinName = "${name}-${system}";
         matches = builtins.filter (pin: pin.name == pinName) pins;
         path = (builtins.head matches).lastRevision.storePath;
-        packagePattern = if name == "morf-library" then "morf-[^/]+-library" else "${name}-[^/]+";
+        packagePattern = "${name}-[^/]+";
       in
         if builtins.length matches != 1 then
           (if system == host then throw "Missing or ambiguous Cachix pin: ${pinName}" else [ ])
@@ -32,13 +32,26 @@ let
           then throw "Invalid store path for Cachix pin: ${pin.name}" else path;
       }) pins;
     in builtins.listToAttrs named;
+  # packages/pins.json, written by the packages workflow: { <system> = { <name> = <path>; }; }.
+  fromFile = system: file:
+    let pins = if builtins.pathExists file
+      then (builtins.fromJSON (builtins.readFile file)).${system} or { } else { };
+    in builtins.mapAttrs (name: path:
+      # A script package (the wifiman CLI) has no version in its name.
+      if builtins.match "/nix/store/[a-z0-9]{32}-${name}(-[^/]+)?" path == null
+      then throw "Invalid store path for pin: ${name}-${system}" else path) pins;
 in builtins.listToAttrs (map (system: {
   name = system;
   value = {
     termworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")
-      [ "oslo" "hexe" "drop" "pixy" "lule" "geto" "trek" "wing" "goku" ];
-    paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "morf" "morf-library" ];
-    bresilla = resolveAll system (builtins.getEnv "CACHIX_BRESILLA_PINS");
-    ai-nerv = resolveAll system (builtins.getEnv "CACHIX_AI_NERV_PINS");
+      [ "oslo" "hexe" "drop" "pixy" "lule" "geto" "trek" "wing" "goku" "midy" ];
+    paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "morf" "eva" ];
+    bresilla = fromFile system (builtins.getEnv "BRESILLA_PINS");
+    firmwares = fromFile system (builtins.getEnv "FIRMWARE_PINS");
+    # The shared pin list holds every project; keep ai-nerv's own, any that exist.
+    ai-nerv = builtins.intersectAttrs
+      (builtins.listToAttrs (map (name: { inherit name; value = null; })
+        [ "balthasar" "casper" "magi" "melchior" ]))
+      (resolveAll system (builtins.getEnv "CACHIX_AI_NERV_PINS"));
   };
 }) systems)

@@ -2,7 +2,7 @@
 
 let
   cfg = config.bresilla.programs.steamArm64;
-  steamosManager = bresilla."steamos-manager" or null;
+  steamosManager = bresilla.steamos-manager;
   # Valve's ARM64 client channel and runtime, as Armada OS pins them.
   channel = "steamdeck_publicbeta";
   manifest = "steam_client_${channel}_linuxarm64";
@@ -11,32 +11,8 @@ let
     sha256 = "d0e21db9538bcbdfa51b46f0acbba8a3dcbd6e5f345ae410a6b89d9b90b7d09e";
   };
 
-  # Windows games: Wine ARM64EC with FEX, with Armada's DXVK feature probe.
-  protonName = "proton-cachyos-11.0-arm64";
-  proton = pkgs.stdenvNoCC.mkDerivation {
-    pname = "proton-cachyos-arm64";
-    version = "11.0-20261005-slr";
-    src = pkgs.fetchurl {
-      url = "https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-11.0-20261005-slr/proton-cachyos-11.0-20261005-slr-arm64.tar.xz";
-      hash = "sha256-5ZtkbnPeSvIf8vbHlbKOe2yIkhSzxtr45lpWY0zQbDc=";
-    };
-    nativeBuildInputs = [ pkgs.perl ];
-    dontConfigure = true;
-    dontBuild = true;
-    dontFixup = true;
-    installPhase = ''
-      tool=$out/share/steam/compatibilitytools.d/${protonName}
-      mkdir -p "$tool"
-      cp -r . "$tool"
-      substituteInPlace "$tool/proton" \
-        --replace-fail "MODERN_DXVK_FEATURES = ['descriptorIndexing']" \
-          "MODERN_DXVK_FEATURES = ['descriptorIndexing', 'storageBuffer8BitAccess']"
-      perl -0pi \
-        -e 's/("display_name"\s+)"[^"]+"/$1"Proton 11.0 CachyOS (ARM64)"/;' \
-        -e 's/("compat_tools"\s*\{\s*)"[^"]+"/$1"${protonName}"/' \
-        "$tool/compatibilitytool.vdf"
-    '';
-  };
+  # Windows games: built by packages/ and pinned, so machines only download it.
+  proton = bresilla.proton-cachyos-arm64;
 
   # Seeds ~/.local/share/Steam on first start, as Armada's bootstrap does;
   # afterwards Steam updates itself.
@@ -126,7 +102,7 @@ let
       press() { steam -ifrunning "steam://$1" > /dev/null 2>&1 || true; }
 
       exec 3< <(evtest "$device" 2> /dev/null)
-      state=idle pressed=0
+      state=idle pressed=0 awake=$EPOCHSECONDS
       while true; do
         status=0
         if [[ $state == held ]]; then
@@ -139,13 +115,78 @@ let
           IFS= read -r -u 3 -t "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))" line || status=$?
           (( status > 128 )) && continue
         else
-          IFS= read -r -u 3 line || status=$?
+          IFS= read -r -u 3 -t 1 line || status=$?
+          if (( status > 128 )); then awake=$EPOCHSECONDS; continue; fi
         fi
         (( status == 0 )) || exit 1
         case "$state:$line" in
           held:*"(KEY_POWER), value 0"*) press shortpowerpress; state=idle ;;
           draining:*"(KEY_POWER), value 0"*) state=idle ;;
-          idle:*"(KEY_POWER), value 1"*) pressed=$(date +%s%3N); state=held ;;
+          idle:*"(KEY_POWER), value 1"*)
+            # Frozen through suspend, the press that woke the device arrives
+            # late; acting on it would put the device straight back to sleep.
+            if (( EPOCHSECONDS - awake <= 2 )); then pressed=$(date +%s%3N); state=held; fi ;;
+        esac
+      done
+    '';
+  };
+
+  # Holding (or tapping) a gamepad button opens fullscreen Steam in the desktop, or
+  # switches a running Steam to its gamepad UI.
+  gamepadHold = pkgs.writeShellApplication {
+    name = "steam-gamepad-hold";
+    runtimeInputs = with pkgs; [ coreutils evtest procps util-linux ];
+    text = ''
+      device=/dev/input/$1
+      hold_ms=$((${toString cfg.gamepadLaunch.holdSeconds} * 1000))
+      button=${cfg.gamepadLaunch.button}
+      launch() {
+        echo "Opening Steam"
+        if pgrep -u "$(id -u)" -f steamrtarm64/steam >/dev/null; then
+          ${lib.getExe steam} -ifrunning steam://open/bigpicture >/dev/null 2>&1 || true
+        else
+          setsid -f ${lib.getExe steam} -gamepadui -fullscreen >/dev/null 2>&1
+        fi
+      }
+
+      taps=${toString cfg.gamepadLaunch.taps}
+      tapped=()
+      # Counts quick presses instead, for buttons that report no hold.
+      tap() {
+        local now
+        now=$(date +%s%3N)
+        tapped+=("$now")
+        while (( ''${#tapped[@]} > 0 && now - tapped[0] > 1500 )); do tapped=("''${tapped[@]:1}"); done
+        if (( ''${#tapped[@]} >= taps )); then
+          launch
+          tapped=()
+        fi
+      }
+
+      exec 3< <(evtest "$device" 2>/dev/null)
+      state=idle pressed=0
+      while true; do
+        status=0
+        if [[ $state == held ]]; then
+          left=$((hold_ms - ($(date +%s%3N) - pressed)))
+          if (( left <= 0 )); then
+            launch
+            state=draining
+            continue
+          fi
+          IFS= read -r -u 3 -t "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))" line || status=$?
+          (( status > 128 )) && continue
+        else
+          IFS= read -r -u 3 line || status=$?
+        fi
+        # The gamepad was unplugged.
+        (( status == 0 )) || exit 0
+        case "$state:$line" in
+          held:*"($button), value 0"*|draining:*"($button), value 0"*) state=idle ;;
+          idle:*"($button), value 1"*)
+            echo "$button pressed"
+            if (( taps > 0 )); then tap; else pressed=$(date +%s%3N); state=held; fi
+            ;;
         esac
       done
     '';
@@ -383,6 +424,24 @@ in
 {
   options.bresilla.programs.steamArm64 = {
     enable = lib.mkEnableOption "Valve's ARM64 Steam client with Proton CachyOS, as on Armada OS";
+    gamepadLaunch = {
+      enable = lib.mkEnableOption "opening fullscreen Steam by holding a gamepad button";
+      button = lib.mkOption {
+        type = lib.types.str;
+        default = "BTN_MODE";
+        description = "The evdev button to hold, as evtest names it.";
+      };
+      holdSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 5;
+        description = "How long the button is held before Steam opens.";
+      };
+      taps = lib.mkOption {
+        type = lib.types.ints.unsigned;
+        default = 0;
+        description = "Quick presses within 1.5 s that open Steam instead of a hold; 0 uses the hold.";
+      };
+    };
     session = {
       enable = lib.mkEnableOption "a selectable fullscreen Steam gaming session";
       autoLogin = lib.mkOption {
@@ -420,6 +479,18 @@ in
       hardware.graphics.enable = true;
       hardware.steam-hardware.enable = true;
     }
+    # udev starts one watcher per plugged gamepad in the user's manager; it ends on unplug.
+    (lib.mkIf cfg.gamepadLaunch.enable {
+      services.udev.extraRules = ''
+        ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="steam-gamepad-hold@%k.service"
+      '';
+      systemd.user.services."steam-gamepad-hold@" = {
+        description = "Fullscreen Steam on a held gamepad button (%I)";
+        bindsTo = [ "dev-input-%i.device" ];
+        after = [ "dev-input-%i.device" "graphical-session.target" ];
+        serviceConfig.ExecStart = "${lib.getExe gamepadHold} %I";
+      };
+    })
     (lib.mkIf cfg.session.enable {
       programs.gamescope.enable = lib.mkIf (cfg.session.backend == "drm") true;
       programs.hyprland.enable = lib.mkIf (cfg.session.backend == "hyprland") true;
@@ -436,7 +507,7 @@ in
     })
     # Steam enables its power menu and system settings only when SteamOS's
     # manager answers; packages/ builds Armada's version on Cachix.
-    (lib.mkIf (cfg.session.enable && cfg.session.backend == "drm" && steamosManager != null) {
+    (lib.mkIf (cfg.session.enable && cfg.session.backend == "drm") {
       environment.systemPackages = [ steamosManager ];
       systemd.packages = [ steamosManager ];
       services.dbus.packages = [ steamosManager ];

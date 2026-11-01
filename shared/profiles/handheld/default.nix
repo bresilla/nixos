@@ -30,20 +30,20 @@
     bresilla.features.network.cellular.enable = false;
 
     programs.eva.enable = true;
-    programs.eva.pattern.enable = false;
-    programs.eva.usePackagedShell = true;
     programs.eva.phone.enable = true;
     programs.eva.phone.gestureDriver = "native";
     # Morf keys settings by the theme's store path; keep one file across updates.
-    systemd.user.services.morf.environment.EVA_SETTINGS = lib.mkDefault "%h/.local/state/morf/eva.json";
-    # The settings from before eva was named, carried over once.
-    systemd.user.services.morf.preStart = ''
-      if [ ! -e "$HOME/.local/state/morf/eva.json" ] && [ -e "$HOME/.local/state/morf/caelestia.json" ]; then
-        cp -p "$HOME/.local/state/morf/caelestia.json" "$HOME/.local/state/morf/eva.json"
-      fi
+    systemd.user.services.eva.environment.EVA_SETTINGS = lib.mkDefault "%h/.local/state/eva/eva.json";
+    # The settings from before eva was named or had its own state folder, carried over once.
+    systemd.user.services.eva.preStart = ''
+      for old in "$HOME/.local/state/morf/eva.json" "$HOME/.local/state/morf/caelestia.json"; do
+        if [ ! -e "$HOME/.local/state/eva/eva.json" ] && [ -e "$old" ]; then
+          mkdir -p "$HOME/.local/state/eva" && cp -p "$old" "$HOME/.local/state/eva/eva.json"
+        fi
+      done
     '';
     # Apps started from Morf inherit its PATH; a login's one lets them find setuid sudo.
-    systemd.user.services.morf.environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
+    systemd.user.services.eva.environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
       "/run/wrappers/bin"
       "/etc/profiles/per-user/${config.bresilla.user.name}/bin"
       "/nix/var/nix/profiles/default/bin"
@@ -74,6 +74,7 @@
     bresilla.services.netbird.routingFeatures = lib.mkDefault "client";
     bresilla.features.system.uinput.enable = lib.mkDefault true;
     bresilla.features.system.fingerprint.enable = lib.mkDefault true;
+    bresilla.features.system.usbSignaller.enable = lib.mkDefault true;
     services.accounts-daemon.enable = lib.mkDefault true;
     services.udisks2.enable = lib.mkDefault true;
     services.upower.enable = lib.mkDefault true;
@@ -85,7 +86,7 @@
     # Steam. packages/ builds the release with the AYN Odin 3 profile on Cachix.
     services.inputplumber = {
       enable = true;
-      package = (bresilla.inputplumber or pkgs.inputplumber) // {
+      package = bresilla.inputplumber // {
         meta.mainProgram = "inputplumber";
       };
     };

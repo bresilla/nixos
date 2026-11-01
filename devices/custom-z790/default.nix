@@ -10,8 +10,9 @@ let
 in
 {
   imports = [
-    ./hardware.nix
-    ./disko.nix
+    ../../device-recipes/custom-z790/software/hardware.nix
+    ../shared/uefi.nix
+    ./storage.nix
   ];
   networking.hostName = "tron";
   bresilla.nix.serveBuilds = true;

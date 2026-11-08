@@ -1,13 +1,10 @@
-"""Cache page over Attic: public caches for everyone; signed-in accounts manage them.
+"""Cache page over Attic: people sign in with id.bresilla.com; its cache admins manage caches.
 
 GET /-/pins answers like app.cachix.org/api/v1/cache/<name>/pin; CI sets a pin
 with PUT /-/pins/<name> (body: the store path) and the pin token.
-Accounts live in their own database: `cache-ui-user add|remove|list [name]` on nest.
 """
 
 import base64
-import getpass
-import hashlib
 import hmac
 import html
 import json
@@ -18,13 +15,11 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -34,25 +29,28 @@ UI_DB = env("CACHE_UI_DB", "")
 URL = env("CACHE_URL", "").rstrip("/")
 PINS = env("CACHE_PINS_FILE", "")
 PIN_TOKEN = env("CACHE_PIN_TOKEN", "")
+# Signs the CSRF field of proxy-signed-in visitors; new on every start.
+PROXY_CSRF_KEY = secrets.token_bytes(32)
 API = env("CACHE_API", "http://127.0.0.1:8081")
 ATTICADM = shlex.split(env("CACHE_ATTICADM", ""))
 GC = shlex.split(env("CACHE_GC", ""))
-DEVICES_PINS = "https://raw.githubusercontent.com/bresilla/devices/main/pins.json"
-# Caches whose pins CI commits to a repo: (repo, pins file, groups in that file).
-REPO_PINS = {
-    "packages": ("bresilla/nixos", "https://raw.githubusercontent.com/bresilla/nixos/main/packages/pins.json",
-                 ("x86_64-linux", "aarch64-linux")),
-    "firmwares": ("bresilla/devices", DEVICES_PINS, ("aarch64-linux",)),
-    "kernels": ("bresilla/devices", DEVICES_PINS, ("kernels",)),
-}
+# Pins the old GitHub CI still commits, mirrored here until it is retired:
+# (file, groups in it, whether names get the group as suffix). A pin set through
+# the API is never overwritten by these.
+LEGACY_PINS = (
+    ("https://raw.githubusercontent.com/bresilla/nixos/main/packages/pins.json", ("x86_64-linux", "aarch64-linux"), True),
+    ("https://raw.githubusercontent.com/bresilla/devices/main/pins.json", ("aarch64-linux", "kernels"), False),
+)
 # The only caches cleanup touches, as in attic-gc.
 PRUNED = ("bresilla", "packages")
-repo_pins_seen = {}
 PIN_NAME = re.compile(r"[A-Za-z0-9._+-]{1,100}")
 CACHE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
 USER_NAME = re.compile(r"[a-z0-9_-]{1,32}")
 STORE_PATH = re.compile(r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+?=-]+")
-SESSION_DAYS = 14
+SIGN_OUT = "/oauth2/sign_out?rd=https%3A%2F%2Fid.bresilla.com%2Fui%2Flogout"
+ADMINS_ONLY = "only cache admins on id.bresilla.com may do that"
+# Who is looking at the page being made, admin or not; nobody when signed out.
+VIEW = threading.local()
 pins_lock = threading.Lock()
 gc_state = {"running": False, "last": "not run since the page started"}
 
@@ -64,16 +62,18 @@ html { min-height: 100%; overscroll-behavior: none;
   background: color-mix(in srgb, var(--accent) var(--tint), var(--bg)); }
 body { margin: 0; min-height: 100vh; font: 14px/1.5 "Goku", monospace; color: var(--fg);
   background: color-mix(in srgb, var(--accent) var(--tint), var(--bg)); }
-header { display: flex; align-items: center; gap: 12px; padding: 10px 20px;
+header { display: flex; align-items: center; gap: 5px; padding: 0 10px; min-height: 49px; font-size: 14px;
   background: color-mix(in srgb, var(--accent) calc(var(--tint) * 2.5), var(--bg));
   border-bottom: 2px solid var(--accent); }
-header svg { width: 30px; height: 30px; color: var(--fg); }
-header a { color: inherit; text-decoration: none; font-size: 18px; }
-header nav { display: flex; gap: 4px; margin-left: 18px; }
-header nav a { font-size: 14px; padding: 6px 12px; border-radius: 6px; color: var(--mute); }
+header svg { width: 30px; height: 30px; color: var(--fg); padding: 3px 13px; }
+header a { color: inherit; text-decoration: none; font-size: 14px; }
+header nav { display: flex; gap: 5px; margin-left: 5px; }
+header nav a { display: flex; align-items: center; min-height: 36px; box-sizing: border-box; font-size: 14px; padding: 3px 13px; border-radius: 4px; color: var(--mute); }
 header nav a.on, header nav a:hover { color: var(--fg); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 header .who { margin-left: auto; display: flex; gap: 10px; align-items: center; }
 header .who a, header .who button { font-size: 14px; }
+header .who a.item { display: flex; align-items: center; min-height: 36px; box-sizing: border-box; padding: 3px 13px; border-radius: 4px; }
+header .who a.item:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 main { max-width: 1100px; margin: 0 auto; padding: 32px 24px 64px; }
 h1 { font-size: 28px; font-weight: normal; margin: 0; display: flex; gap: 12px; align-items: center; }
 h1 svg { width: 22px; height: 22px; color: var(--accent); }
@@ -150,6 +150,16 @@ const reload = performance.getEntriesByType("navigation")[0]?.type === "reload";
 let hue = localStorage.getItem("accent-hue");
 if (reload || hue === null) { hue = Math.floor(Math.random() * 360); localStorage.setItem("accent-hue", hue); }
 document.documentElement.style.setProperty("--accent", `hsl(${hue} 65% 50%)`);
+// The favicon is the header logo in the same colour, as on gitea.
+document.addEventListener("DOMContentLoaded", () => {
+  const mark = document.querySelector("header svg");
+  if (!mark) return;
+  const link = document.createElement("link");
+  link.rel = "icon";
+  link.type = "image/svg+xml";
+  link.href = "data:image/svg+xml," + encodeURIComponent(mark.outerHTML.replaceAll("currentColor", `hsl(${hue} 65% 50%)`));
+  document.head.append(link);
+});
 document.addEventListener("click", (event) => {
   const id = event.target.dataset?.copy;
   if (!id) return;
@@ -208,68 +218,15 @@ def write(sql, args=()):
         return db.execute(sql, args).rowcount
 
 
-# Accounts and sessions, separate from Attic's database.
+# The page's own records, separate from Attic's database: issued Attic tokens,
+# never the tokens themselves. The accounts it once kept are gone with id.bresilla.com.
 
 def ui_db():
     db = sqlite3.connect(UI_DB, timeout=10)
-    db.execute("CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt BLOB, hash BLOB, created TEXT)")
-    db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user TEXT, csrf TEXT, expires REAL)")
-    # A record of issued Attic tokens; the tokens themselves are never stored.
     db.execute("CREATE TABLE IF NOT EXISTS tokens (cache TEXT, sub TEXT, access TEXT, validity TEXT, created TEXT, by TEXT)")
+    db.execute("DROP TABLE IF EXISTS users")
+    db.execute("DROP TABLE IF EXISTS sessions")
     return db
-
-
-def password_hash(password, salt):
-    return hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-
-
-def check_login(name, password):
-    with ui_db() as db:
-        row = db.execute("SELECT salt, hash FROM users WHERE name = ?", (name,)).fetchone()
-    # Hash even for unknown names, so timing doesn't tell which names exist.
-    salt, stored = row or (b"\0" * 16, b"\0" * 32)
-    return row is not None and hmac.compare_digest(password_hash(password, salt), stored)
-
-
-def new_session(name):
-    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(16)
-    with ui_db() as db:
-        db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
-        db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (token, name, csrf, time.time() + SESSION_DAYS * 86400))
-    return token
-
-
-def session(token):
-    if not token:
-        return None
-    with ui_db() as db:
-        row = db.execute("SELECT user, csrf FROM sessions WHERE token = ? AND expires > ?", (token, time.time())).fetchone()
-    return {"user": row[0], "csrf": row[1], "token": token} if row else None
-
-
-def users_cli(args):
-    action, name = (args + [None, None])[:2]
-    with ui_db() as db:
-        if action == "list":
-            for (user,) in db.execute("SELECT name FROM users ORDER BY name"):
-                print(user)
-        elif action == "add" and name and USER_NAME.fullmatch(name):
-            password = getpass.getpass(f"new password for {name} (at least 8 characters): ")
-            again = getpass.getpass("same password again: ")
-            if password != again:
-                sys.exit("the two passwords differ; nothing saved")
-            if len(password) < 8:
-                sys.exit(f"too short: {len(password)} characters, at least 8; nothing saved")
-            salt = secrets.token_bytes(16)
-            db.execute("INSERT OR REPLACE INTO users VALUES (?, ?, ?, ?)",
-                       (name, salt, password_hash(password, salt), datetime.now(timezone.utc).isoformat()))
-            print(f"{name}: saved")
-        elif action == "remove" and name:
-            db.execute("DELETE FROM users WHERE name = ?", (name,))
-            db.execute("DELETE FROM sessions WHERE user = ?", (name,))
-            print(f"{name}: removed")
-        else:
-            sys.exit("usage: cache-ui-user add|remove <name> | list   (names: a-z 0-9 _ -)")
 
 
 # Attic itself: an admin token minted per action, its API, garbage collection.
@@ -310,7 +267,8 @@ def start_gc():
         threading.Thread(target=run_gc, daemon=True).start()
 
 
-# Pins: the API's own file, plus the repo's packages/pins.json on main.
+# Pins: all in this cache's own file, each with where it came from: "api" (CI or
+# this page) or "github" (mirrored from LEGACY_PINS until the old CI is retired).
 
 def read_pins():
     try:
@@ -330,34 +288,42 @@ def save_pins(change):
         os.replace(tmp, PINS)
 
 
-def set_pin(name, path):
-    save_pins(lambda p: p.update({name: {"storePath": path, "updated": datetime.now(timezone.utc).isoformat()}}))
+def set_pin(name, path, source="api"):
+    save_pins(lambda p: p.update({name: {"storePath": path, "source": source,
+                                         "updated": datetime.now(timezone.utc).isoformat()}}))
 
 
-def repo_pins(cache):
-    # { <group> = { <name> = <path>; }; }, as CI commits it; a minute old at most.
-    repo, url, groups = REPO_PINS[cache]
-    fetched, pins = repo_pins_seen.get(cache, (0, None))
-    if pins is None or time.time() - fetched > 60:
+def mirror_legacy_pins():
+    """Copies the GitHub pins files in, never over a pin the API has set."""
+    found = {}
+    for url, groups, suffix in LEGACY_PINS:
         with urllib.request.urlopen(url, timeout=15) as response:
-            main = json.load(response)
-        pins = {(f"{n}-{group}" if len(groups) > 1 else n): p
-                for group, entries in main.items() if group in groups for n, p in entries.items()}
-        repo_pins_seen[cache] = (time.time(), pins)
-    return pins
+            for group, entries in json.load(response).items():
+                if group in groups:
+                    found.update({(f"{n}-{group}" if suffix else n): p for n, p in entries.items()})
+
+    def change(pins):
+        now = datetime.now(timezone.utc).isoformat()
+        for name, path in found.items():
+            old = pins.get(name)
+            if old is None or (old.get("source") == "github" and old["storePath"] != path):
+                pins[name] = {"storePath": path, "source": "github", "updated": now}
+    save_pins(change)
+
+
+def mirror_loop():
+    while True:
+        try:
+            mirror_legacy_pins()
+        except (OSError, ValueError) as err:
+            print(f"pins mirror: {err}", flush=True)
+        time.sleep(300)
 
 
 def cache_pins(cache):
     # Every pin that names a path in this cache, as (name, details), sorted by name.
-    if cache in REPO_PINS:
-        try:
-            pins = {n: {"storePath": p} for n, p in repo_pins(cache).items()}
-        except (OSError, ValueError):
-            pins = {}
-    else:
-        pins = read_pins()
     found = []
-    for n, p in sorted(pins.items()):
+    for n, p in sorted(read_pins().items()):
         pushed = query("SELECT o.created_at FROM object o JOIN cache c ON c.id = o.cache_id "
                        "WHERE c.name = ? AND o.store_path = ?", (cache, p["storePath"]))
         if pushed:
@@ -366,10 +332,7 @@ def cache_pins(cache):
 
 
 def pinned_paths(cache):
-    # The pins that protect a cache. Fails closed: without the repo's pins this raises,
-    # so nothing in a repo-pinned cache counts as unpinned.
-    if cache in REPO_PINS:
-        return set(repo_pins(cache).values())
+    # The pins that protect a cache; a pin only keeps what its own cache holds.
     return {p["storePath"] for p in read_pins().values()}
 
 
@@ -377,15 +340,10 @@ def systems():
     # Attic records no system; pin names say it, and dependencies take it from
     # the pinned package that references them.
     found = {}
-    if env("CACHE_PINS"):
-        with open(env("CACHE_PINS")) as f:
-            for system, pins in json.load(f).items():
-                for path in pins.values():
-                    found[os.path.basename(path)] = system
-    for name, pin in read_pins().items():
-        for system in ("x86_64-linux", "aarch64-linux"):
+    for name, p in read_pins().items():
+        for system in ("x86_64-linux", "aarch64-linux", "riscv64-linux"):
             if name.endswith(f"-{system}"):
-                found[os.path.basename(pin["storePath"])] = system
+                found[os.path.basename(p["storePath"])] = system
     for path, refs in query('SELECT store_path, "references" FROM object'):
         system = found.get(os.path.basename(path))
         for ref in json.loads(refs or "[]") if system else []:
@@ -430,11 +388,9 @@ e = html.escape
 def layout(title, body, who, flash="", nav="caches"):
     links = [("caches", "/", "Caches")] + ([("settings", "/-/settings", "Settings")] if who else [])
     nav_html = "".join(f'<a href="{href}" class="{"on" if key == nav else ""}">{label}</a>' for key, href, label in links)
-    if who:
-        right = (f'<span class=mute>{e(who["user"])}</span><form class=inline method=post action="/-/logout">'
-                 f'{csrf_field(who)}<button class="ghost small">Sign out</button></form>')
-    else:
-        right = '<a href="/-/login"><button class=small>Sign in</button></a>'
+    name, here = getattr(VIEW, "name", None), getattr(VIEW, "path", "/")
+    right = (f'<span class=mute>{e(name)}</span><a href="{SIGN_OUT}" class=item>Sign out</a>' if name
+             else f'<a href="/oauth2/start?rd={quote(here)}" class=item>Sign in</a>')
     note = f'<div class=flash>{e(flash)}</div>' if flash else ""
     return f"""<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1"><title>{e(title)}</title>
@@ -501,7 +457,15 @@ def dashboard(who, flash):
     return layout("caches", f'<div class=pagehead><h1>Caches</h1>{new}</div>{listing}', who, flash, "caches")
 
 
-def general_settings(who, flash):
+def general_settings(who, flash, token=""):
+    with ui_db() as db:
+        issued = db.execute("SELECT sub, access, validity, created, by FROM tokens WHERE cache = '*' ORDER BY created DESC"
+                            ).fetchall()
+    issued_rows = "".join(f'<tr><td>{e(s)}</td><td>{e(a)}</td><td>{e(v)}</td><td class=mute>{e(when(c))}</td>'
+                          f'<td class=mute>{e(b)}</td></tr>' for s, a, v, c, b in issued) \
+        or '<tr><td colspan=5 class=mute>none issued from this page yet</td></tr>'
+    shown = ('<div class=flash>Copy it now: it is not stored and will not be shown again.</div>'
+             + copy_block("token", token)) if token else ""
     stored = query("SELECT COALESCE(SUM(file_size), 0) FROM chunk WHERE state = 'V'")[0][0]
     disk = shutil.disk_usage(os.path.dirname(DB))
     prune = ", ".join(f"/{name}" for name in PRUNED)
@@ -516,8 +480,23 @@ def general_settings(who, flash):
             f'<button class=ghost>1. Delete unpinned builds</button></form>'
             f'<form class=row method=post action="/-/gc">{csrf_field(who)}<input type=hidden name=back value="/-/settings">'
             f'<button class=ghost>2. Free deleted data</button></form></div></section>'
-            f'<section class=set><h3>accounts</h3><div><p class=mute>Accounts for this page are managed on the server: '
-            f'<code>sudo cache-ui-user add|remove|list</code>.</p></div></section>')
+            f'<section class=set><h3>auth tokens, all caches</h3><div>{shown}'
+            f'<p class=mute>One token for every cache, including ones made later; a cache\'s own settings make tokens '
+            f'for that cache alone, which is safer when one cache is enough.</p>'
+            f'<form class=row method=post action="/-/token">{csrf_field(who)}'
+            f'<input name=sub placeholder="who it is for, e.g. ci" required>'
+            f'<select name=access><option value=pull>pull</option><option value=push>pull and push</option></select>'
+            f'<select name=validity><option>30d</option><option selected>1y</option><option>5y</option></select>'
+            f'<button>generate</button></form>'
+            f'<table><tr><th>name</th><th>access</th><th>valid for</th><th>issued</th><th>by</th></tr>{issued_rows}</table>'
+            f'</div></section>'
+            f'<section class=set><h3>pin token</h3><div><p class=mute>What CI sends to set pins (PUT /-/pins/&lt;name&gt;); '
+            f'build.bresilla.com needs it in its Settings.</p>'
+            + (copy_block("pintoken", PIN_TOKEN) if PIN_TOKEN else '<p class=mute>not set on this server</p>') +
+            f'</div></section>'
+            f'<section class=set><h3>accounts</h3><div><p class=mute>People sign in with '
+            f'<a href="https://id.bresilla.com">id.bresilla.com</a>; the cache_users group may sign in, '
+            f'cache_admins may change things.</p></div></section>')
     return layout("settings", body, who, flash, "settings")
 
 
@@ -598,22 +577,21 @@ def paths_page(who, cache, search, page, flash):
 
 def pins_page(who, cache, flash):
     name = cache[0]
-    editable = name not in REPO_PINS
     rows = "".join(
         f'<tr><td>{e(n)}</td><td class=mute title="{e(p["storePath"])}">{e(p["storePath"].removeprefix("/nix/store/"))}</td>'
-        f'<td class=mute>{e(when(p.get("updated")))}</td>'
+        f'<td class=mute>{e(when(p.get("updated")))}</td><td class=mute>{e("GitHub" if p.get("source") == "github" else "CI")}</td>'
         + (f'<td class=num><form class=inline method=post action="/-/cache/{quote(name)}/unpin">{csrf_field(who)}'
            f'<input type=hidden name=pin value="{e(n)}"><button class="danger small">unpin</button></form></td>'
-           if who and editable else "")
-        + "</tr>" for n, p in cache_pins(name)) or '<tr><td colspan=4 class=empty>no pins</td></tr>'
-    source = (f'These are set by CI in {e(REPO_PINS[name][0])}, so they change there, not here.'
-              if name in REPO_PINS else f'Machines read them at <code>{e(URL)}/-/pins</code>.')
+           if who else "")
+        + "</tr>" for n, p in cache_pins(name)) or '<tr><td colspan=5 class=empty>no pins</td></tr>'
     kept = ('Nothing in this cache is ever pruned.' if name not in PRUNED
             else 'Pinned paths, and what they depend on, are kept by cleanup; everything else older than a day goes.')
     body = (cache_head(who, cache, "pins") +
-            f'<p class=mute>A pin is a stable name for the newest build of something. {kept} {source}</p>'
-            f'<table><tr><th>name</th><th>store path</th><th>updated</th>{"<th></th>" if who and editable else ""}</tr>{rows}</table>')
-    if who and editable:
+            f'<p class=mute>A pin is a stable name for the newest build of something. {kept} CI sets them through '
+            f'the pin API; ones marked GitHub are still mirrored from an old pins.json until that CI is retired. '
+            f'Machines read them at <code>{e(URL)}/-/pins</code>.</p>'
+            f'<table><tr><th>name</th><th>store path</th><th>updated</th><th>from</th>{"<th></th>" if who else ""}</tr>{rows}</table>')
+    if who:
         body += (f'<h2>set a pin</h2><form class=row method=post action="/-/cache/{quote(name)}/pin">{csrf_field(who)}'
                  f'<input name=pin placeholder="name" required><input name=path placeholder="/nix/store/..." required style="flex:1">'
                  f'<button>pin</button></form>')
@@ -664,13 +642,6 @@ def settings_page(who, cache, flash, token=""):
     return layout(f"{name} · settings", body, who, flash)
 
 
-def login_page(flash=""):
-    return layout("sign in", '<div class=pagehead><h1>Sign in</h1></div><form method=post action="/-/login" class=card style="max-width:360px">'
-                  '<p><input class=wide name=user placeholder=user autocomplete=username required autofocus></p>'
-                  '<p><input class=wide type=password name=password placeholder=password autocomplete=current-password required></p>'
-                  '<button>sign in</button></form>', None, flash, "")
-
-
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, kind="text/html; charset=utf-8", headers=()):
         body = body.encode() if isinstance(body, str) else body
@@ -688,8 +659,20 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(303, "", headers=[("Location", target), *headers])
 
     def who(self):
-        cookie = SimpleCookie(self.headers.get("Cookie", ""))
-        return session(cookie["cache_session"].value if "cache_session" in cookie else "")
+        # Signed in through id.bresilla.com: the login proxy in front passes the name
+        # and the cache_role claim; only admins may change things. Machine paths reach
+        # this page without the proxy, and Caddy strips these headers on them.
+        name = self.headers.get("X-Forwarded-Preferred-Username") or self.headers.get("X-Forwarded-User")
+        VIEW.name, VIEW.path = name or None, self.path
+        if not name or "admin" not in self.headers.get("X-Forwarded-Groups", "").split(","):
+            return None
+        return {"user": name, "csrf": hmac.new(PROXY_CSRF_KEY, name.encode(), "sha256").hexdigest()}
+
+    def need_admin(self):
+        # Signed out: to id.bresilla.com and back here. Signed in, not an admin: say so.
+        if not getattr(VIEW, "name", None):
+            return self.redirect(f"/oauth2/start?rd={quote(self.path)}")
+        return self.redirect("/", ADMINS_ONLY)
 
     def form(self):
         length = min(int(self.headers.get("Content-Length", "0")), 65536)
@@ -717,18 +700,26 @@ class Handler(BaseHTTPRequestHandler):
         args = {k: v[0] for k, v in parse_qs(url.query).items()}
         flash = args.get("msg", "")
         if url.path == "/-/pins":
-            pins = [{"name": n, "lastRevision": {"storePath": p["storePath"]}} for n, p in sorted(read_pins().items())]
-            return self.reply(200, json.dumps(pins), "application/json")
+            # Cachix's shape, plus the caches each pinned path is in, which tells
+            # machines a kernel pin from a firmware or package one.
+            pins = read_pins()
+            held = {}
+            paths = sorted({p["storePath"] for p in pins.values()})
+            for cache, path in query("SELECT c.name, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id "
+                                     f"WHERE c.deleted_at IS NULL AND o.store_path IN ({','.join('?' * len(paths))})",
+                                     tuple(paths)) if paths else []:
+                held.setdefault(path, []).append(cache)
+            body = [{"name": n, "lastRevision": {"storePath": p["storePath"]},
+                     "caches": sorted(held.get(p["storePath"], []))} for n, p in sorted(pins.items())]
+            return self.reply(200, json.dumps(body), "application/json")
         try:
             who = self.who()
-            if url.path == "/-/login":
-                return self.reply(200, login_page(flash))
             if url.path in ("/", "/-/"):
                 return self.reply(200, dashboard(who, flash))
             if url.path == "/-/new":
-                return self.reply(200, new_cache_page(who, flash)) if who else self.redirect("/-/login", "sign in first")
+                return self.reply(200, new_cache_page(who, flash)) if who else self.need_admin()
             if url.path == "/-/settings":
-                return self.reply(200, general_settings(who, flash)) if who else self.redirect("/-/login", "sign in first")
+                return self.reply(200, general_settings(who, flash)) if who else self.need_admin()
             name, _, tab = url.path.removeprefix("/-/cache/").partition("/")
             cache = find_cache(who, name) if url.path.startswith("/-/cache/") and CACHE_NAME.fullmatch(name) else None
             if cache and tab == "":
@@ -741,29 +732,16 @@ class Handler(BaseHTTPRequestHandler):
             if cache and tab == "pins":
                 return self.reply(200, pins_page(who, cache, flash))
             if cache and tab == "settings":
-                return self.reply(200, settings_page(who, cache, flash)) if who else self.redirect("/-/login", "sign in first")
+                return self.reply(200, settings_page(who, cache, flash)) if who else self.need_admin()
             self.reply(404, layout("not found", '<div class="card empty">not found</div>', who))
         except sqlite3.Error as err:
             self.reply(503, f"database not ready: {html.escape(str(err))}", "text/plain")
 
     def do_POST(self):
         path, form = urlparse(self.path).path, self.form()
-        if path == "/-/login":
-            user = form.get("user", "")
-            if USER_NAME.fullmatch(user) and check_login(user, form.get("password", "")):
-                secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-                cookie = (f"cache_session={new_session(user)}; Path=/; HttpOnly; SameSite=Strict; "
-                          f"Max-Age={SESSION_DAYS * 86400}{secure}")
-                return self.redirect("/", f"signed in as {user}", [("Set-Cookie", cookie)])
-            time.sleep(1)
-            return self.redirect("/-/login", "wrong user or password")
         who = self.who()
         if not who or not hmac.compare_digest(form.get("csrf", ""), who["csrf"]):
-            return self.redirect("/-/login", "sign in first")
-        if path == "/-/logout":
-            with ui_db() as db:
-                db.execute("DELETE FROM sessions WHERE token = ?", (who["token"],))
-            return self.redirect("/", "signed out", [("Set-Cookie", "cache_session=; Path=/; Max-Age=0")])
+            return self.redirect("/", ADMINS_ONLY)
         try:
             self.manage(path, form, who)
         except (urllib.error.URLError, subprocess.CalledProcessError, sqlite3.Error, OSError, ValueError) as err:
@@ -774,6 +752,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/-/clean":
             deleted = sum(cleanup(name) for name in PRUNED)
             return self.redirect("/-/settings", f"deleted {deleted} unpinned build(s); free their data next")
+        if path == "/-/token":
+            sub, access, validity = form.get("sub", ""), form.get("access"), form.get("validity")
+            if not USER_NAME.fullmatch(sub) or validity not in ("30d", "1y", "5y") or access not in ("pull", "push"):
+                return self.redirect("/-/settings", "token names are a-z, 0-9, _ and -")
+            token = make_token(sub, validity, ["--pull=*"] + (["--push=*"] if access == "push" else []))
+            with ui_db() as db:
+                db.execute("INSERT INTO tokens VALUES (?, ?, ?, ?, ?, ?)",
+                           ("*", sub, "pull and push" if access == "push" else "pull", validity,
+                            datetime.now(timezone.utc).isoformat(), who["user"]))
+            return self.reply(200, general_settings(who, f"token for {sub}, all caches", token),
+                              headers=[("Cache-Control", "no-store")])
         if path == "/-/gc":
             start_gc()
             back = form.get("back", "/")
@@ -856,8 +845,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["user"]:
-        users_cli(sys.argv[2:])
-    else:
-        host, port = env("CACHE_LISTEN", "127.0.0.1:8082").rsplit(":", 1)
-        ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
+    host, port = env("CACHE_LISTEN", "127.0.0.1:8082").rsplit(":", 1)
+    threading.Thread(target=mirror_loop, daemon=True).start()
+    ThreadingHTTPServer((host, int(port)), Handler).serve_forever()

@@ -41,7 +41,7 @@ in
     port = lib.mkOption {
       type = lib.types.port;
       default = 3389;
-      description = "RDP port; the firewall only admits it on trusted VPN interfaces.";
+      description = "RDP port; the firewall only admits it on the VPN interfaces.";
     };
     autoStart = lib.mkEnableOption "starting the remote session at boot and restarting it when it ends";
   };
@@ -62,13 +62,16 @@ in
   {
     programs.ssh.extraConfig = ''
       Host git.bresilla.com
-        User git
+        User gitea
         ProxyCommand ${pkgs.cloudflared}/bin/cloudflared access ssh --hostname ssh-git.bresilla.com
     '';
   }
 
   (lib.mkIf cfg.enable {
     environment.systemPackages = [ command ];
+    # RDP only from the VPNs, never the LAN.
+    networking.firewall.interfaces.netbird0.allowedTCPPorts = [ cfg.port ];
+    networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ cfg.port ];
 
     # A real logind session on its own console, so Hyprland gets the GPU.
     systemd.services.hypr-remote = {
@@ -106,7 +109,8 @@ in
         RestartSec = 5;
         UtmpIdentifier = tty;
         UtmpMode = "user";
-        ExecStart = "${pkgs.uwsm}/bin/uwsm start -e -D Hyprland hyprland.desktop";
+        # eva's own session, as at the login screen: its config starts eva itself.
+        ExecStart = "${config.programs.hyprland.package}/bin/start-hyprland -- --config /etc/xdg/hypr/session.lua";
       };
     };
 

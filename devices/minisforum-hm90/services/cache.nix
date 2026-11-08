@@ -24,7 +24,7 @@ in {
 
   # CI's way in, through UDP 51821 forwarded on the router. One peer per repo and
   # architecture, as runners sharing a key would knock each other off.
-  networking.wireguard.interfaces.wg-ci = {
+  networking.wireguard.interfaces.cicd0 = {
     ips = [ "${wireguard}/24" ];
     listenPort = wireguardPort;
     privateKeyFile = "/var/lib/wireguard/wg-ci.key";
@@ -36,17 +36,21 @@ in {
       { name = "devices-arm"; publicKey = "ia5pBIzX+XB2udTfFwCSu6upi6Pz5J5QUteLijqzsks="; allowedIPs = [ "10.77.0.5/32" ]; }
       { name = "goku-x86"; publicKey = "PyjUf+2jwFxygcfpNkC1E5QQWkqI6zlCKFGiCwC1FQY="; allowedIPs = [ "10.77.0.6/32" ]; }
       { name = "goku-arm"; publicKey = "dA5XQpmDKLYjABiWAvwHiE5clJ89Y1sM9YJLUA8b+Xk="; allowedIPs = [ "10.77.0.7/32" ]; }
+      # Builders the ci container sends builds to; they dial in and keep it open.
+      { name = "tron"; publicKey = "7Yr8T3105aQjFHzwEtTIbu+on2kya4o2vmcTWVbpID8="; allowedIPs = [ "10.77.0.8/32" ]; }
+      { name = "lama"; publicKey = "olm4qwS4dvleVzEpaL8hdgkJ90tAFpbAFliLCHSkr2o="; allowedIPs = [ "10.77.0.9/32" ]; }
     ];
   };
   networking.firewall.allowedUDPPorts = [ wireguardPort ];
   # Peers reach the cache and nothing else on hive or the LAN.
-  networking.firewall.interfaces.wg-ci.allowedTCPPorts = [ 8080 ];
-  networking.nftables.tables.wg-ci = {
+  networking.firewall.interfaces.cicd0.allowedTCPPorts = [ 8080 ];
+  networking.nftables.tables.cicd0 = {
     family = "inet";
     content = ''
       chain forward {
         type filter hook forward priority filter;
-        iifname "wg-ci" drop
+        iifname "cicd0" ct state established,related accept
+        iifname "cicd0" drop
       }
     '';
   };
@@ -64,6 +68,7 @@ in {
   };
 
   # Machines push over NetBird: `attic` logins, and tron's builds.
+  networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 8080 ];
   systemd.sockets.cache-netbird = {
     wantedBy = [ "sockets.target" ];
     listenStreams = [ "${netbird}:8080" ];
@@ -77,13 +82,8 @@ in {
 
   # Outbound only (pins on GitHub); nothing outside hive can open a connection to it.
   networking.nat = { enable = true; internalInterfaces = [ "ve-cache" ]; externalInterface = "enp4s0"; };
-
-  # Account management from hive: `sudo cache-ui-user add <name>`, `remove <name>`, `list`.
-  environment.systemPackages = [
-    (pkgs.writeShellScriptBin "cache-ui-user" ''
-      exec ${pkgs.nixos-container}/bin/nixos-container run cache -- cache-ui-user "$@"
-    '')
-  ];
+  # Hive sets this link from outside, so the container needs no network control.
+  hive.containerNet.cache = { host = hostAddress; local = address; };
 
   containers.cache = {
     autoStart = true;
@@ -91,12 +91,19 @@ in {
     # Maps the container's own files on the fly instead of rewriting their owners.
     extraFlags = [ "--private-users-ownership=auto" ];
     privateNetwork = true;
-    inherit hostAddress;
-    localAddress = address;
     bindMounts."/srv/attic" = { hostPath = "/mnt/nest/attic"; isReadOnly = false; };
     config = {
       imports = [ ../../../shared/services/server/cache ];
-      bresilla.services.cache = { url = "https://cache.bresilla.com"; proxy = hostAddress; inherit uid; };
+      bresilla.services.cache = {
+        url = "https://cache.bresilla.com"; proxy = hostAddress; inherit uid;
+        # Sign in with id.bresilla.com; hive puts the login secrets here.
+        login = {
+          issuer = "https://id.bresilla.com/oauth2/openid/cache";
+          client = "cache";
+          envFile = "/var/lib/oidc/proxy.env";
+          adminClaim = "cache_role";
+        };
+      };
     };
   };
 }

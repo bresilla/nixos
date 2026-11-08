@@ -15,12 +15,14 @@ in {
 
   # Public through the Cloudflare tunnel: the web UI, and SSH for clients running cloudflared.
   services.cloudflared.tunnels."12c748bd-aa30-49a8-a0d4-2bb7f21267de".ingress = {
-    "git.bresilla.com" = "http://${address}:3000";
+    "git.bresilla.com" = "http://${address}:80";
     "ssh-git.bresilla.com" = "ssh://${address}:2222";
   };
 
   # Outbound only (mirrors, webhooks); nothing outside hive can open a connection to it.
   networking.nat = { enable = true; internalInterfaces = [ "ve-gitea" ]; externalInterface = "enp4s0"; };
+  # Hive sets this link from outside, so the container needs no network control.
+  hive.containerNet.gitea = { host = "10.231.0.1"; local = address; };
 
   containers.gitea = {
     autoStart = true;
@@ -28,12 +30,20 @@ in {
     # Maps the container's own files on the fly instead of rewriting their owners.
     extraFlags = [ "--private-users-ownership=auto" ];
     privateNetwork = true;
-    hostAddress = "10.231.0.1";
-    localAddress = address;
     bindMounts."/srv/gitea" = { hostPath = "/mnt/nest/gitea"; isReadOnly = false; };
     config = {
       imports = [ ../../../shared/services/server/gitea ];
-      bresilla.services.gitea = { domain = "git.bresilla.com"; appName = "bresilla"; inherit uid; };
+      bresilla.services.gitea = {
+        domain = "git.bresilla.com"; appName = "bresilla"; inherit uid; proxy = "10.231.0.1";
+        # Sign in with id.bresilla.com; hive puts the secret here.
+        login = {
+          name = "id";
+          discovery = "https://id.bresilla.com/oauth2/openid/gitea/.well-known/openid-configuration";
+          client = "gitea";
+          secretFile = "/var/lib/oidc/gitea";
+          adminClaim = "git_role";
+        };
+      };
     };
   };
 }

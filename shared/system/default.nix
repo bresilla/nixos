@@ -22,6 +22,9 @@ in
     ./remote.nix
     ./builders.nix
     ./usb-signaller.nix
+    ./charge-limit.nix
+    ./patty
+    ./u2f
   ];
 
   options.bresilla.features.system.virtualisation.enable =
@@ -80,6 +83,13 @@ in
 
       security.protectKernelImage = lib.mkDefault true;
       security.sudo.wheelNeedsPassword = lib.mkDefault true;
+      # The password prompt names the machine, so a remote one is never mistaken for
+      # this one; machine and user drawn like the shell prompt, then the question.
+      security.sudo.extraConfig = let
+        sgr = code: "${builtins.fromJSON ''"\u001b"''}[${code}m";
+      in ''
+        Defaults passprompt="${sgr "3;97;48;5;237"} %h ${sgr "23;30;41"} %p ${sgr "0"} password for ${sgr "30;48;2;204;36;29"} sudo ${sgr "0"}: ", passprompt_override
+      '';
       # The updater only; "" forbids arguments.
       security.sudo.extraRules = [
         {

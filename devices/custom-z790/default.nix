@@ -16,6 +16,7 @@ in
   ];
   networking.hostName = "tron";
   bresilla.nix.serveBuilds = true;
+  bresilla.nix.ciBuilder = { enable = true; tunnel = "10.77.0.8"; };
   fileSystems."/home/bresilla/data/code" = doc "code";
   fileSystems."/home/bresilla/data/data" = doc "data";
 }

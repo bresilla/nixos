@@ -10,6 +10,8 @@ let
   tronHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID4Nhv+W7uVPTu7It9ZGeMdJvMuAl/kwoSV5uXqYUBKD";
 in
 {
+  imports = [ ../ci-builder/module.nix ];
+
   options.bresilla.nix = {
     serveBuilds = lib.mkEnableOption "building for the ARM devices, over SSH as nix-ssh";
     buildOnTron = lib.mkEnableOption "sending x86_64 builds (cross-compiled kernels) to tron";

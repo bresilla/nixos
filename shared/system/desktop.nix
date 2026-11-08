@@ -65,6 +65,17 @@ in
 
     (lib.mkIf (cfg.enable && cfg.environment == "hyprland") {
       programs.hyprland.enable = true;
+      # One Hyprland at login: eva's plain session, which starts eva itself (eva 0.3.5).
+      programs.hyprland.withUWSM = false;
+      # uwsm's module was what linked the session files for the greeter; now this does.
+      # Hyprland's own package still ships a uwsm entry, which stays off the list.
+      environment.pathsToLink = [ "/share/wayland-sessions" ];
+      environment.extraSetup = ''
+        rm -f "$out/share/wayland-sessions/hyprland-uwsm.desktop"
+      '';
+      # Morf marks its welcome as seen under each eva build's own state folder, so
+      # every update would show it again; Settings still has it.
+      systemd.user.services.eva.environment.EVA_WELCOME = "0";
       environment.sessionVariables = {
         XDG_CURRENT_DESKTOP = "Hyprland";
         XDG_SESSION_DESKTOP = "Hyprland";
@@ -83,7 +94,7 @@ in
         {
           settings."org/gnome/desktop/interface" = {
             color-scheme = "prefer-dark";
-            gtk-theme = "Yaru-dark";
+            gtk-theme = "Adwaita-dark";
           };
         }
       ];

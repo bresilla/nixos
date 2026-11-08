@@ -19,12 +19,37 @@ let
       [ "/bin/atticadm " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "/bin/atticadm -f " cmd)
     "cache-ui: could not derive an atticadm command from atticd's ExecStart"; cmd;
+  # The same confinement atticd ships with, for the units around it.
+  sandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    ProtectProc = "invisible";
+    ProtectClock = true;
+    ProtectHostname = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    CapabilityBoundingSet = "";
+    AmbientCapabilities = "";
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" "~@privileged" ];
+    UMask = "0077";
+  };
   uiEnv = {
     CACHE_DB = "${dir}/server.db";
     CACHE_UI_DB = "${dir}/ui.db";
     CACHE_URL = cfg.url;
     CACHE_LOGO = "${../../../../configs/assets/bresilla.svg}";
-    CACHE_PINS = "${../../../../packages/pins.json}";
     CACHE_PINS_FILE = "${dir}/pins.json";
     CACHE_LISTEN = "127.0.0.1:8082";
     CACHE_API = "http://127.0.0.1:8081";
@@ -45,17 +70,21 @@ in {
       type = lib.types.int;
       description = "Fixed atticd user, so files on shared storage keep their owner.";
     };
+    login = lib.mkOption {
+      default = null;
+      description = "Sign-in to the page through an OpenID Connect provider, by a login proxy.";
+      type = lib.types.nullOr (lib.types.submodule {
+        options = {
+          issuer = lib.mkOption { type = lib.types.str; };
+          client = lib.mkOption { type = lib.types.str; };
+          envFile = lib.mkOption { type = lib.types.str; description = "OAUTH2_PROXY_CLIENT_SECRET and _COOKIE_SECRET."; };
+          adminClaim = lib.mkOption { type = lib.types.str; description = "Claim whose value \"admin\" lets a user change things."; };
+        };
+      });
+    };
   };
 
   config = {
-    # Accounts for the cache page: `sudo cache-ui-user add <name>`, `remove <name>`, `list`.
-    environment.systemPackages = [
-      (pkgs.writeShellScriptBin "cache-ui-user" ''
-        exec ${pkgs.util-linux}/bin/runuser -u atticd -- \
-          ${pkgs.coreutils}/bin/env CACHE_UI_DB=${uiEnv.CACHE_UI_DB} ${pkgs.python3}/bin/python3 ${./ui.py} user "$@"
-      '')
-    ];
-
     # Attic binary cache; the signing secret lives only in the container's
     # /var/lib/atticd.env, never in git.
     services.atticd = {
@@ -89,15 +118,20 @@ in {
     # Nightly database, pins and secrets copy next to the chunks; 14 days kept.
     systemd.services.attic-backup = {
       # As atticd, the only user that may write there; it owns the secrets too.
-      serviceConfig = { Type = "oneshot"; User = "atticd"; Group = "atticd"; };
+      serviceConfig = sandbox // {
+        Type = "oneshot";
+        User = "atticd";
+        Group = "atticd";
+        ReadWritePaths = [ dir "/srv/attic/backups" ];
+      };
       path = [ pkgs.sqlite pkgs.findutils pkgs.coreutils ];
       script = ''
         out=/srv/attic/backups/$(date +%F)
         install -d -m 0700 "$out"
         sqlite3 ${dir}/server.db ".backup '$out/server.db'"
         sqlite3 ${dir}/ui.db ".backup '$out/ui.db'"
-        cp ${dir}/pins.json /var/lib/atticd.env "$out/"
-        cp /var/lib/cache-ui.env "$out/" 2>/dev/null || true
+        cp -f ${dir}/pins.json /var/lib/atticd.env "$out/"
+        cp -f /var/lib/cache-ui.env "$out/" 2>/dev/null || true
         find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
       '';
     };
@@ -116,8 +150,8 @@ in {
       startAt = "daily";
       unitConfig.RequiresMountsFor = [ storage ];
       environment.RUST_LOG = "info";
-      path = [ pkgs.sqlite pkgs.curl pkgs.jq ];
-      serviceConfig = {
+      path = [ pkgs.sqlite pkgs.jq ];
+      serviceConfig = sandbox // {
         Type = "oneshot";
         User = "atticd";
         Group = "atticd";
@@ -125,18 +159,14 @@ in {
         ReadWritePaths = [ dir storage ];
       };
       script = ''
-        # The pins on main, not the copy built into this system: that one is stale
-        # whenever CI has pushed since this machine last updated.
-        pins=$(mktemp)
-        trap 'rm -f "$pins"' EXIT
-        if curl -fsS --max-time 30 -o "$pins" \
-            https://raw.githubusercontent.com/bresilla/nixos/main/packages/pins.json \
-          && jq -e 'type == "object" and ([.[][]] | length) > 0' "$pins" > /dev/null; then
-          sqlite3 ${dir}/server.db <<SQL
-        -- packages/pins.json holds /packages; the pins API (termworks, paneworks, ai-nerv) /bresilla
+        # Every pin lives in the cache UI's own pins file; never prune on an empty one.
+        if jq -e 'type == "object" and length > 0' ${dir}/pins.json > /dev/null 2>&1; then
+          # attic may hold the database a moment while it restarts with a switch
+          sqlite3 -cmd ".timeout 30000" ${dir}/server.db <<SQL
+        -- every pin, for each pruned cache; a pin only keeps what its own cache holds
         CREATE TEMP TABLE pinned AS
-          SELECT 'packages' AS cache, p.value AS path FROM json_each(readfile('$pins')) s, json_each(s.value) p;
-        INSERT INTO pinned SELECT 'bresilla', value ->> 'storePath' FROM json_each(readfile('${dir}/pins.json'));
+          SELECT c.value AS cache, p.value ->> 'storePath' AS path
+          FROM json_each('["bresilla","packages"]') c, json_each(readfile('${dir}/pins.json')) p;
         -- pinned builds and their whole closure within the same cache
         CREATE TEMP TABLE kept AS
           WITH RECURSIVE k(cache_id, path) AS (
@@ -155,18 +185,18 @@ in {
             -- never on a pins file that matches nothing in this cache
             AND EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id)
             AND NOT EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id AND path = o.store_path)
-            -- CI pushes before it commits the pins; spare anything that fresh
+            -- CI pushes before it pins; spare anything that fresh
             AND julianday(replace(substr(o.created_at, 1, 19), 'T', ' ')) < julianday('now', '-1 day');
         SELECT 'unpinned, deleting: ' || substr(store_path, 12) FROM doomed;
         DELETE FROM object WHERE id IN (SELECT id FROM doomed);
         SQL
         else
-          echo "pins on main unavailable; skipping the unpinned cleanup"
+          echo "no pins; skipping the unpinned cleanup"
         fi
 
         for pass in $(seq 1 200); do
           ${gcOnce}
-          left=$(sqlite3 ${dir}/server.db "SELECT COUNT(*) FROM chunk WHERE state = 'D'")
+          left=$(sqlite3 -cmd ".timeout 30000" ${dir}/server.db "SELECT COUNT(*) FROM chunk WHERE state = 'D'")
           echo "pass $pass: $left deleted chunks left"
           [ "$left" -eq 0 ] && break
         done
@@ -180,19 +210,19 @@ in {
       after = [ "atticd.service" ];
       unitConfig.RequiresMountsFor = [ storage ];
       environment = uiEnv;
-      serviceConfig = {
+      serviceConfig = sandbox // {
         ExecStart = "${pkgs.python3}/bin/python3 ${./ui.py}";
         # The pin token, and Attic's signing key for minting tokens.
         EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/atticd.env" ];
         User = "atticd";
         Group = "atticd";
         Restart = "on-failure";
-        ProtectSystem = "strict";
         ReadWritePaths = [ dir storage ];
-        PrivateTmp = true;
-        NoNewPrivileges = true;
       };
     };
+
+    # Port 8080 needs no capabilities; the packaged unit grants two.
+    systemd.services.caddy.serviceConfig = sandbox // { ProtectSystem = lib.mkForce "strict"; };
 
     # One port for both: the page at / and /-/, everything else is Attic itself.
     services.caddy = {
@@ -203,17 +233,89 @@ in {
           trusted_proxies static ${cfg.proxy}/32
         }
       '';
-      virtualHosts."http://:8080".extraConfig = ''
-        handle / {
-          reverse_proxy 127.0.0.1:8082
+      # The page is open to everyone. Each request first asks the login proxy whether
+      # someone is signed in; if so, their name and role go along, and nobody can
+      # send those headers themselves. Pins stay open to machines and CI (their own
+      # token guards changes), with no one's name on them.
+      virtualHosts."http://:8080".extraConfig = let
+        strip = ''
+          request_header -X-Forwarded-User
+          request_header -X-Forwarded-Preferred-Username
+          request_header -X-Forwarded-Groups
+          request_header -X-Forwarded-Email
+        '';
+        # Signed out, the empty handle_response lets the request go on without a name.
+        who = lib.optionalString (cfg.login != null) ''
+          forward_auth 127.0.0.1:4180 {
+            uri /oauth2/auth
+            copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+            handle_response {
+            }
+          }
+        '';
+      in ''
+        ${import ../headers.nix}
+        handle /-/pins* {
+          route {
+            ${strip}
+            reverse_proxy 127.0.0.1:8082
+          }
         }
-        handle /-/* {
-          reverse_proxy 127.0.0.1:8082
+        handle /oauth2/* {
+          reverse_proxy 127.0.0.1:4180
+        }
+        @page {
+          path / /-/*
+          not path /-/pins*
+        }
+        handle @page {
+          route {
+            ${strip}
+            ${who}
+            reverse_proxy 127.0.0.1:8082
+          }
         }
         handle {
           reverse_proxy 127.0.0.1:8081
         }
       '';
+    };
+
+    # It looks the provider up at start, so names must resolve; it keeps trying.
+    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      after = [ "network-online.target" "resolvconf.service" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig.RestartSec = 10;
+    };
+
+    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      enable = true;
+      provider = "oidc";
+      clientID = cfg.login.client;
+      keyFile = cfg.login.envFile;
+      oidcIssuerUrl = cfg.login.issuer;
+      redirectURL = "${cfg.url}/oauth2/callback";
+      httpAddress = "http://127.0.0.1:4180";
+      upstream = [ "http://127.0.0.1:8082" ];
+      email.domains = [ "*" ];
+      reverseProxy = true;
+      trustedProxyIP = [ "127.0.0.1" ];
+      scope = "openid email profile";
+      cookie = { name = "_cache_login"; secure = true; expire = "336h0m0s"; };
+      approvalPrompt = "auto";
+      passBasicAuth = false;
+      extraConfig = {
+        # Straight to id.bresilla.com, no page of its own in between.
+        skip-provider-button = true;
+        # Signing out ends the session on the provider too, on its own domain.
+        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
+        code-challenge-method = "S256";
+        oidc-groups-claim = cfg.login.adminClaim;
+        # Answers "who is this?" for the page, which is open to everyone.
+        set-xauthrequest = true;
+        insecure-oidc-allow-unverified-email = true;
+      };
     };
 
     system.stateVersion = "26.05";

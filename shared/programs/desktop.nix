@@ -23,7 +23,7 @@ in
         fzy
         grim
         hyprlock
-        hyprpaper
+        (bresilla.hyprpaper or hyprpaper)
         hyprpicker
         imv
         jq
@@ -50,7 +50,6 @@ in
         wev
         wf-recorder
         wl-clipboard
-        yaru-theme
         zathura
       ]
       # Only machines serving the remote session.

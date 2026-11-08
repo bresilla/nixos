@@ -20,7 +20,7 @@
 
 
   outputs =
-    { nixpkgs, hypr-rdp, gaze, ... }:
+    { self, nixpkgs, hypr-rdp, gaze, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -39,6 +39,8 @@
         {
           freerdp = pkgs.callPackage ./compiled/freerdp.nix { };
           inputplumber = pkgs.callPackage ./compiled/inputplumber.nix { };
+          iptsd = pkgs.callPackage ./compiled/iptsd { };
+          hyprpaper = pkgs.callPackage ./compiled/hyprpaper { };
           usb-signaller = pkgs.callPackage ./compiled/usb-signaller.nix { };
           steamos-manager = pkgs.callPackage ./compiled/steamos-manager.nix { };
           modemmanager = pkgs.callPackage ./compiled/modemmanager.nix { };
@@ -65,5 +67,8 @@
           iio-sensor-proxy = pkgs.callPackage ./compiled/iio-sensor-proxy { };
         }
       );
+
+      # build.bresilla.com builds every package on each push (see ../nixbot.toml).
+      checks = self.packages;
     };
 }

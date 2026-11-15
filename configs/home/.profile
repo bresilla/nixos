@@ -28,7 +28,8 @@ export HELIX_RUNTIME=$HOME/.local/share/helix
 
 #---------------------------         LOC & TERM          --------------------------
 export COLORTERM=truecolor
-export BROWSER=app.zen_browser.zen
+# By full path: the desktop shell does not have the flatpak exports on PATH.
+export BROWSER=/var/lib/flatpak/exports/bin/app.zen_browser.zen
 export NVIM_LOG_FILE=/dev/null
 export EDITOR=hx
 # export TERMINAL=kitty
@@ -96,8 +97,8 @@ export LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
 # export XDG_DATA_PATH=/home/$USER/.local/share
 export XDG_CACHE_HOME=/home/$USER/.cache
 export XDG_CACHE_PATH=/home/$USER/.cache
-export GNUPGHOME="$XDG_DATA_HOME"/gnupg
-export PASSWORD_STORE_DIR="$XDG_DATA_HOME"/pass
+export GNUPGHOME="$HOME/.gnupg"
+export PASSWORD_STORE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pass"
 export GRAVEYARD=/tmp/graveyard-$USER
 
 #---------------------------     HOME_CLEANUP          --------------------------

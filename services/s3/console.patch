@@ -1,0 +1,128 @@
+diff --git a/app/(auth)/layout.tsx b/app/(auth)/layout.tsx
+index 7a1b651..3ffbe12 100644
+--- a/app/(auth)/layout.tsx
++++ b/app/(auth)/layout.tsx
+@@ -1,7 +1,12 @@
++import { SiteHeader } from "@/components/site-header"
++
+ export default function AuthLayout({ children }: { children: React.ReactNode }) {
+   return (
+-    <main id="main-content" tabIndex={-1} className="min-h-dvh min-w-0">
+-      {children}
+-    </main>
++    <>
++      <SiteHeader />
++      <main id="main-content" tabIndex={-1} className="site-auth min-w-0">
++        {children}
++      </main>
++    </>
+   )
+ }
+diff --git a/app/(dashboard)/layout.tsx b/app/(dashboard)/layout.tsx
+index e412353..bb861c9 100644
+--- a/app/(dashboard)/layout.tsx
++++ b/app/(dashboard)/layout.tsx
+@@ -2,6 +2,7 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
+ import { AppSidebar } from "@/components/app-sidebar"
+ import { AppTopNav } from "@/components/app-top-nav"
+ import { DashboardAuthGuard } from "@/components/dashboard-auth-guard"
++import { SiteHeader } from "@/components/site-header"
+ import { ApiProvider } from "@/contexts/api-context"
+ import { S3Provider } from "@/contexts/s3-context"
+ import { TaskProvider } from "@/contexts/task-context"
+@@ -14,7 +15,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
+         <TaskProvider>
+           <PermissionsProvider>
+             <DashboardAuthGuard>
+-              <SidebarProvider defaultOpen style={{ "--sidebar-width": "14rem" } as React.CSSProperties}>
++              <SiteHeader signedIn />
++              <SidebarProvider
++                defaultOpen
++                className="site-body"
++                style={{ "--sidebar-width": "14rem" } as React.CSSProperties}
++              >
+                 <AppSidebar />
+                 <SidebarInset className="min-w-0 bg-muted/20">
+                   <div className="flex flex-1 flex-col">
+diff --git a/app/layout.tsx b/app/layout.tsx
+index dbff503..3cfbcc2 100644
+--- a/app/layout.tsx
++++ b/app/layout.tsx
+@@ -41,6 +41,9 @@ export default function RootLayout({
+ }>) {
+   return (
+     <html lang="en" suppressHydrationWarning className={`${archivo.variable} ${geist.variable} ${geistMono.variable}`}>
++      <head>
++        <script src="/rustfs/console/bresilla.js" />
++      </head>
+       <body className="console-ui bg-background font-sans antialiased overscroll-none">
+         <ThemeProvider>
+           <I18nProvider>
+diff --git a/components/auth/login-form.tsx b/components/auth/login-form.tsx
+index 1d9a659..635ad15 100644
+--- a/components/auth/login-form.tsx
++++ b/components/auth/login-form.tsx
+@@ -109,6 +109,31 @@ export function LoginForm({
+   const theme = getThemeManifest()
+   const website = withUtm(theme.links.website ?? "https://www.rustfs.com", "login-form")
+ 
++  // With a sign-in provider set, it is the only way in: no key or STS form at all.
++  if (!secondFactor && oidcProviders && oidcProviders.length > 0 && onOidcLogin) {
++    return (
++      <div className="site-login">
++        <div className="site-login-card">
++          <div className="space-y-7">
++            <h1>{t("Sign in")}</h1>
++            <div className="grid gap-2">
++              {oidcProviders.map((provider) => (
++                <Button
++                  key={provider.provider_id}
++                  type="button"
++                  className="w-full justify-center"
++                  onClick={() => onOidcLogin(provider.provider_id)}
++                >
++                  {t("Sign in with {name}", { name: provider.display_name })}
++                </Button>
++              ))}
++            </div>
++          </div>
++        </div>
++      </div>
++    )
++  }
++
+   return (
+     <div className="auth-shell min-h-dvh bg-background">
+       <div className="grid min-h-dvh w-full lg:grid-cols-[1.05fr_1fr]">
+diff --git a/config/navs.ts b/config/navs.ts
+index cfcba72..82c0099 100644
+--- a/config/navs.ts
++++ b/config/navs.ts
+@@ -1,7 +1,4 @@
+ import type { NavItem } from "@/types/app-config"
+-import { getThemeManifest } from "@/lib/theme/manifest"
+-
+-const theme = getThemeManifest()
+ 
+ // icons: https://icones.js.org/collection/ri
+ export default [
+@@ -121,19 +118,4 @@ export default [
+     to: "/settings",
+     icon: "ri:settings-line",
+   },
+-  {
+-    label: "Resources",
+-    type: "divider",
+-  },
+-  {
+-    label: "License",
+-    to: "/license",
+-    icon: "ri:copyright-line",
+-  },
+-  {
+-    label: "Documentation",
+-    to: theme.links.documentation ?? "https://docs.rustfs.com/?ref=console",
+-    target: "_blank",
+-    icon: "ri:file-list-3-line",
+-  },
+ ] as NavItem[]

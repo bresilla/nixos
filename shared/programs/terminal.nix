@@ -1,11 +1,12 @@
-{ config, lib, pkgs, pkgsUnstable, ... }:
+{ config, lib, pkgs, pkgsUnstable, bresilla, ... }:
 
 let
   desktop = config.bresilla.features.desktop;
 in
 {
   config = lib.mkIf config.bresilla.programs.essential.enable {
-    environment.systemPackages = with pkgs; [
+    # Only what builds for this system: riscv64 lacks some (bun, deno, …).
+    environment.systemPackages = builtins.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) (with pkgs; [
       # Shell and files
       argc
       asciinema
@@ -106,7 +107,6 @@ in
       typst
 
       # System inspection
-      cpufetch
       pik
       systemd-manager-tui
 
@@ -124,6 +124,10 @@ in
       pkgs.hyprdynamicmonitors
       pkgs.hyprsome
       pkgsUnstable.hyprscratch
-    ];
+    ])
+    # cpufetch picks its x86 sources from the build machine, so it cannot cross-build for RISC-V.
+    ++ lib.optional (!pkgs.stdenv.hostPlatform.isRiscV) pkgs.cpufetch
+    # Radicle, where its cache has a build for this system.
+    ++ lib.optional ((bresilla.radicle or null) != null) bresilla.radicle;
   };
 }

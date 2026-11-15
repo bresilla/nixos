@@ -44,6 +44,7 @@
   bresilla.features.desktop.audio.enable = lib.mkDefault true;
   bresilla.features.desktop.audio.jack.enable = lib.mkDefault true;
   bresilla.features.desktop.flatpak.enable = lib.mkDefault true;
+  environment.systemPackages = [ pkgs.chromium ];
   # The last three come from Flathub for x86_64 only, so ARM laptops skip them.
   bresilla.programs.flatpak.apps = [
     "com.github.tchx84.Flatseal"
@@ -88,6 +89,7 @@
   bresilla.services.netbird.routingFeatures = lib.mkDefault "client";
   bresilla.services.vpnClients.mullvad.enable = lib.mkDefault true;
   bresilla.services.spotifyd.enable = lib.mkDefault true;
+  bresilla.services.lan-mouse.enable = lib.mkDefault true;
   bresilla.services.wifiman.enable = lib.mkDefault true;
   bresilla.features.system.uinput.enable = lib.mkDefault true;
   bresilla.features.system.laptopPower.enable = lib.mkDefault true;

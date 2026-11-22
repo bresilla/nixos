@@ -1,29 +1,33 @@
 { config, lib, pkgs, ... }:
 let
+  mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.cache;
   # atticd inside; 524288 + 3001 = 527289 owns the chunk files on nest.
   uid = 3001;
-  idBase = 524288;
+  idBase = config.bresilla.server.idBase;
   hostAddress = "10.231.1.1";
   address = "10.231.1.2";
-  netbird = "100.68.233.203";
+  netbird = config.bresilla.server.overlay.address;
   wireguard = "10.77.0.1";
   wireguardPort = 51821;
+  devices = ../../devices;
+  builders = lib.mapAttrs (host: _: lib.importJSON (devices + "/${host}/ci-builder.json"))
+    (lib.filterAttrs (host: t: t == "directory" && builtins.pathExists (devices + "/${host}/ci-builder.json")) (builtins.readDir devices));
 in {
   options.bresilla.server.cache.enable = lib.mkEnableOption "the binary cache, cache.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "cache" ];
     bresilla.server.keep.cache = [ "/var/lib/wireguard/wg-ci.key" "/var/lib/nixos-containers/cache/var/lib/atticd.env" "/var/lib/nixos-containers/cache/var/lib/cache-ui.env" ];
+    bresilla.server.keepTo.cache = "${mnt}/cache/config";
     # Chunks live on nest; databases, pins and secrets stay in the container on hive's mirror.
-    fileSystems."/mnt/nest/attic" = {
-      device = "nest.link:/data/attic";
-      fsType = "nfs4";
-      options = [ "_netdev" "nofail" "noatime" ];
-    };
+    bresilla.server.shares."cache" = "cache";
+    # The chunks are their own share, which btrbk leaves out; mounted inside the cache's
+    # data/, so the container's /srv/attic carries it along.
+    bresilla.server.shares."cache/data/storage" = "cache-chunks";
     # Never start on an empty mount point, or chunks would land on hive.
-    systemd.services."container@cache".unitConfig.RequiresMountsFor = [ "/mnt/nest/attic" ];
+    systemd.services."container@cache".unitConfig.RequiresMountsFor = [ "${mnt}/cache" "${mnt}/cache/data/storage" ];
 
-    services.cloudflared.tunnels."12c748bd-aa30-49a8-a0d4-2bb7f21267de".ingress = {
+    bresilla.server.tunnel.ingress = {
       "cache.bresilla.com" = "http://${address}:8080";
     };
 
@@ -41,10 +45,10 @@ in {
         { name = "devices-arm"; publicKey = "ia5pBIzX+XB2udTfFwCSu6upi6Pz5J5QUteLijqzsks="; allowedIPs = [ "10.77.0.5/32" ]; }
         { name = "goku-x86"; publicKey = "PyjUf+2jwFxygcfpNkC1E5QQWkqI6zlCKFGiCwC1FQY="; allowedIPs = [ "10.77.0.6/32" ]; }
         { name = "goku-arm"; publicKey = "dA5XQpmDKLYjABiWAvwHiE5clJ89Y1sM9YJLUA8b+Xk="; allowedIPs = [ "10.77.0.7/32" ]; }
-        # Builders the ci container sends builds to; they dial in and keep it open.
-        { name = "tron"; publicKey = "7Yr8T3105aQjFHzwEtTIbu+on2kya4o2vmcTWVbpID8="; allowedIPs = [ "10.77.0.8/32" ]; }
-        { name = "lama"; publicKey = "olm4qwS4dvleVzEpaL8hdgkJ90tAFpbAFliLCHSkr2o="; allowedIPs = [ "10.77.0.9/32" ]; }
-      ];
+      ]
+      # Builders the ci container sends builds to (devices/<host>/ci-builder.json); they
+      # dial in and keep it open.
+      ++ lib.mapAttrsToList (name: b: { inherit name; inherit (b) publicKey; allowedIPs = [ "${b.address}/32" ]; }) builders;
     };
     networking.firewall.allowedUDPPorts = [ wireguardPort ];
     # Peers reach the cache and nothing else on hive or the LAN.
@@ -86,17 +90,16 @@ in {
     };
 
     # Outbound only (pins on GitHub); nothing outside hive can open a connection to it.
-    networking.nat = { enable = true; internalInterfaces = [ "ve-cache" ]; externalInterface = "enp4s0"; };
+    networking.nat = { enable = true; internalInterfaces = [ "ve-cache" ]; };
     # Hive sets this link from outside, so the container needs no network control.
     bresilla.server.containerNet.cache = { host = hostAddress; local = address; };
 
     containers.cache = {
       autoStart = true;
-      privateUsers = idBase;
       # Maps the container's own files on the fly instead of rewriting their owners.
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/attic" = { hostPath = "/mnt/nest/attic"; isReadOnly = false; };
+      bindMounts."/srv/attic" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
         imports = [ ./. ];
         bresilla.services.cache = {

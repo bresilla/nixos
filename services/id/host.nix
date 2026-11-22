@@ -1,5 +1,6 @@
 { config, lib, pkgs, ... }:
 let
+  mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.id;
   address = "10.231.3.2";
   sites = {
@@ -9,6 +10,7 @@ let
     s3 = { name = "s3"; landing = "https://s3.bresilla.com"; callback = "https://s3.bresilla.com/rustfs/admin/v3/oidc/callback/default"; group = "s3"; };
     vault = { name = "vault"; landing = "https://vault.bresilla.com"; callback = "https://vault.bresilla.com/identity/connect/oidc-signin"; group = "vault"; };
     net = { name = "net"; landing = "https://net.bresilla.com"; callback = "https://net.bresilla.com/oauth2/callback"; group = "net"; };
+    status = { name = "status"; landing = "https://status.bresilla.com"; callback = "https://status.bresilla.com/oauth2/callback"; group = "status"; };
   };
   root = c: "/var/lib/nixos-containers/${c}/var/lib/oidc";
 in {
@@ -16,10 +18,11 @@ in {
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "id" ];
     bresilla.server.keep.logins = [ "/var/lib/oidc-secrets" ];
+    bresilla.server.keepTo.logins = "${mnt}/id/config";
     # Public through the Cloudflare tunnel: the one login for git, cache and build.
-    services.cloudflared.tunnels."12c748bd-aa30-49a8-a0d4-2bb7f21267de".ingress."id.bresilla.com" = "http://${address}:80";
+    bresilla.server.tunnel.ingress."id.bresilla.com" = "http://${address}:80";
 
-    networking.nat = { enable = true; internalInterfaces = [ "ve-id" ]; externalInterface = "enp4s0"; };
+    networking.nat = { enable = true; internalInterfaces = [ "ve-id" ]; };
     # Hive sets this link from outside, so the container needs no network control.
     bresilla.server.containerNet.id = { host = "10.231.3.1"; local = address; };
 
@@ -28,23 +31,23 @@ in {
     # secret for their login proxy). Copied in before any of these containers starts.
     systemd.services.oidc-secrets = {
       description = "Login secrets for id.bresilla.com and its sites";
-      before = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "innernet" ];
-      requiredBy = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "innernet" ];
+      before = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "innernet" "status" ];
+      requiredBy = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "innernet" "status" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ pkgs.openssl pkgs.coreutils ];
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 "$d"
-        for s in gitea cache build s3 vault net cache-cookie build-cookie net-cookie; do
+        for s in gitea cache build s3 vault net status cache-cookie build-cookie net-cookie status-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
-        for s in gitea cache build s3 vault net; do install -D -m 0600 "$d/$s" "${root "id"}/$s"; done
+        for s in gitea cache build s3 vault net status; do install -D -m 0600 "$d/$s" "${root "id"}/$s"; done
         install -D -m 0600 "$d/gitea" "${root "gitea"}/gitea"
         install -d -m 0700 "${root "s3"}"
         (umask 077; printf 'RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=%s\n' "$(< "$d/s3")" > "${root "s3"}/s3.env")
         install -d -m 0700 "${root "vault"}"
         (umask 077; printf 'SSO_CLIENT_SECRET=%s\n' "$(< "$d/vault")" > "${root "vault"}/vault.env")
-        for pair in cache:cache ci:build innernet:net; do
+        for pair in cache:cache ci:build innernet:net status:status; do
           c=''${pair%%:*} s=''${pair#*:}
           install -d -m 0700 "/var/lib/nixos-containers/$c/var/lib/oidc"
           (umask 077; printf 'OAUTH2_PROXY_CLIENT_SECRET=%s\nOAUTH2_PROXY_COOKIE_SECRET=%s\n' \
@@ -54,27 +57,22 @@ in {
     };
 
     # Kanidm's nightly backups (03:00 UTC, inside the container) are copied to nest and
-    # kept there for 30 days. The container itself never needs nest, so signing in
-    # keeps working when nest is down; only that night's copy is missed.
-    fileSystems."/mnt/nest/id" = {
-      device = "nest.link:/data/id";
-      fsType = "nfs4";
-      options = [ "_netdev" "nofail" "noatime" ];
-    };
+    # kept there for 3 days. Signing in never depends on nest.
+    bresilla.server.shares."id" = "id";
     systemd.services.id-backup = {
       description = "Copy id.bresilla.com's backups to nest";
-      unitConfig.RequiresMountsFor = [ "/mnt/nest/id" ];
+      unitConfig.RequiresMountsFor = [ "${mnt}/id" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.coreutils pkgs.findutils ];
       script = ''
         src=/var/lib/nixos-containers/id/var/lib/kanidm/backups
-        dst=/mnt/nest/id/kanidm
+        dst=${mnt}/id/data/kanidm
         install -d -m 0700 "$dst"
         for f in "$src"/*; do
           [ -f "$f" ] || continue
           [ -e "$dst/$(basename "$f")" ] || cp --preserve=timestamps "$f" "$dst/"
         done
-        find "$dst" -maxdepth 1 -type f -mtime +30 -delete
+        find "$dst" -maxdepth 1 -type f -mtime +3 -delete
       '';
     };
     systemd.timers.id-backup = {
@@ -92,7 +90,6 @@ in {
 
     containers.id = {
       autoStart = true;
-      privateUsers = 524288;
       # Maps the container's own files on the fly instead of rewriting their owners.
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;

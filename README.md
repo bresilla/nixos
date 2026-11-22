@@ -9,6 +9,7 @@ shared/
   profiles/          # device-type profiles: which features each role gets
     laptop/
     workstation/     # always plugged in, serving its desktop over RDP
+    handheld/        # gaming handhelds: InputPlumber, Steam
     phone/           # also the phone's window gestures
     server/
     iot/
@@ -38,7 +39,7 @@ configs/
   assets/            # ~/.config/<app> folders, linked from ~/.dot
   home/              # files linked into ~
   run_me.sh          # links them outside NixOS
-tests/               # installer and device checks
+tests/               # hypr-layouts.lua: the adaptive Hyprland layout
 ```
 
 [eva](https://github.com/bresilla/eva) owns the desktop, greeter, lockscreen,
@@ -66,14 +67,52 @@ subprofile selects cellular support for laptop and phone.
 | Profile | Purpose |
 | --- | --- |
 | `#laptop` | Desktop, shared tools, biometrics and ModemManager |
+| `#workstation` | Always plugged in: the desktop over RDP, local Ollama, builds for the ARM devices |
+| `#handheld` | Gaming handhelds: InputPlumber, Steam |
 | `#server` | Shared tools and server services |
 | `#phone` | Same graphical base as laptop, with separate phone-specific settings |
 | `#iot` | Shared apps, dotfiles and SSH for ARM64 boards |
 
-Saved device targets are `#t480`, `#xps` and `#fp6`. By default `#laptop` uses `t480`
-and `#phone` uses `fp6`; `machine.nix` selects another device for a profile.
-Pi 5, Pi 4 and Radxa can share `#iot`, but each needs its own hardware, kernel,
-firmware and boot configuration. No board-specific support is assumed.
+Saved devices are the folders in `devices/`, by hostname (`#core`, `#hive`, `#fair`, …),
+each naming its role and hardware recipe in `device.json`. By default `#laptop` uses
+`nova` and `#phone` uses `fair`; `machine.nix` selects another device for a profile.
+
+## The servers
+
+| Machine | Role |
+| --- | --- |
+| hive | every service, each in its own NixOS container (`services/`) |
+| nest | storage only: the shares hive mounts over NFS, snapshots, dump's manager |
+| tron | workstation, x86_64 builder, CI builder, first dump target |
+
+**Networks.** NetBird joins every machine (`<host>.netbird`); a host-side guard lets
+in only what each machine's firewall opens there. hive and nest share a cable
+(`devices/nest/link.json`, `hive.link`, `nest.link`). CI builders dial hive over the
+`cicd0` WireGuard (`10.77.0.x`); innernet runs `skynet0`. Public sites go out through
+the Cloudflare tunnel; vault, cert, status and net only over NetBird.
+
+| Directory | Container | Address | Share on nest | Nightly copy |
+| --- | --- | --- | --- | --- |
+| `services/gitea` | gitea | git.bresilla.com | `@git` | 03:00, 3 days |
+| `services/cache` | cache | cache.bresilla.com | `@cache`, `@cache-chunks` | 03:30, 3 days |
+| `services/ci` | ci | build.bresilla.com | `@build` | 03:40 UTC, 3 days |
+| `services/id` | id | id.bresilla.com | `@id` | 03:20 UTC, 3 days |
+| `services/s3` | s3 | s3.bresilla.com | `@s3` | snapshots only |
+| `services/vault` | vault | vault.bresilla.com | `@vault` | 04:10 UTC, 3 days |
+| `services/ca` | ca | cert.bresilla.com | | |
+| `services/net` | innernet | net.bresilla.com | `@net` | on change, 04:30 UTC, 3 days |
+| `services/status` | status | status.bresilla.com | | |
+
+**Backups.** Each service's nightly copy lands in its share → btrbk snapshots every
+share hourly on nest (48 h, then 7 days) → dump pushes the 05:30 UTC snapshot to every
+target listed on the status page (tron's disk; restic targets online). Secrets go out
+only encrypted to the two YubiKeys (`shared/users/recipients.nix`): `services/keep`
+into each share's `config/` and gopass.
+
+**Updates.** CI (build.bresilla.com, muros) builds `packages/` and pins each result in
+cache.bresilla.com; bresilla/devices does the same for kernels, firmware and the
+`device-recipes` bundle. `nixos-update` takes this repository, the pins and the recipes
+together, so a machine downloads and never compiles.
 
 ## Update an installed machine
 
@@ -87,7 +126,7 @@ sudo nixos-update
 Or build a checkout, local edits included:
 
 ```sh
-~/nixos/install.sh
+~/.dot/install.sh
 ```
 
 Or fetch the online updater:
@@ -141,12 +180,10 @@ These root files are gitignored and are the only files kept in `/etc/nixos`:
 { bresilla.user.name = "yourname"; }
 ```
 
-
 ## Checks
 
-Run from the repository root; these tests do not install or format anything:
+Run from the repository root; nothing is installed or changed:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
-oslo --norc tests/installer.lua "$PWD"
+oslo --norc tests/hypr-layouts.lua
 ```

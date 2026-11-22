@@ -1,11 +1,14 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
+let
+  link = lib.importJSON ../nest/link.json;
+in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ./storage.nix ../../services ../shared/uefi.nix ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../shared/uefi.nix ];
   networking.hostName = "hive";
 
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {
-    tunnel.enable = true;
+    tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
     gitea.enable = true;
     cache.enable = true;
     ci.enable = true;
@@ -14,14 +17,17 @@
     vault.enable = true;
     ca.enable = true;
     net.enable = true;
+    status.enable = true;
     kernelModules = ./modules.txt;
+    uplink = "enp4s0";
+    storage.host = "nest.link";
+    overlay.address = "100.68.233.203";
     # The two YubiKeys gopass encrypts to: hive's own secrets go out only this way.
-    recipients = [
-      "age1yubikey1q03sjfgkj7l25va4uhh87gtm5dj3a5f27497ghyrpdzzqe8uagjf5ehtkjf"
-      "age1yubikey1qdj8xer5fmxh6nxnenpfkw20l0ekmr9nzhfe2xpcsrdctv7u63pj2r62rzc"
-    ];
+    recipients = import ../../shared/users/recipients.nix;
   };
-  boot.swraid.mdadmConf = "MAILADDR root";
+
+  # dump's hub, on the cable to nest; the status page edits its target list.
+  bresilla.dump.hub = { enable = true; address = link.hive; manager = link.nest; };
 
   # md0 can assemble just before switch-root, which kills udev's activation of
   # "data" and nothing retries it. Activate it again from the real system.
@@ -49,7 +55,7 @@
   networking.networkmanager.ensureProfiles.profiles.nest-link = {
     connection = { id = "nest-link"; type = "ethernet"; autoconnect-priority = 10; };
     ethernet.mac-address = "1c:83:41:31:2b:56";
-    ipv4 = { method = "manual"; address1 = "10.99.0.1/24"; never-default = true; };
+    ipv4 = { method = "manual"; address1 = "${link.hive}/${toString link.prefix}"; never-default = true; };
     ipv6.method = "disabled";
   };
 }

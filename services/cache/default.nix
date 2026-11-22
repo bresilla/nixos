@@ -116,9 +116,9 @@ in {
       unitConfig.RequiresMountsFor = [ storage ];
     };
 
-    # Nightly database, pins and secrets copy next to the chunks; 14 days kept.
+    # Nightly database and pins copy next to the chunks; 3 days kept, snapshots keep more.
     systemd.services.attic-backup = {
-      # As atticd, the only user that may write there; it owns the secrets too.
+      # As atticd, the only user that may write there. Its secrets go out through keep, encrypted.
       serviceConfig = sandbox // {
         Type = "oneshot";
         User = "atticd";
@@ -131,9 +131,8 @@ in {
         install -d -m 0700 "$out"
         sqlite3 ${dir}/server.db ".backup '$out/server.db'"
         sqlite3 ${dir}/ui.db ".backup '$out/ui.db'"
-        cp -f ${dir}/pins.json /var/lib/atticd.env "$out/"
-        cp -f /var/lib/cache-ui.env "$out/" 2>/dev/null || true
-        find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+        cp -f ${dir}/pins.json "$out/"
+        find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
     systemd.timers.attic-backup = {
@@ -281,6 +280,14 @@ in {
             ${strip}
             ${who}
             reverse_proxy 127.0.0.1:8082
+          }
+        }
+        # Over the tunnel visitors used HTTPS, so Attic hands out https endpoints there;
+        # NetBird clients ask for :8080 and keep their direct plain endpoint.
+        @tunnel header Host ${lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url)}
+        handle @tunnel {
+          reverse_proxy 127.0.0.1:8081 {
+            header_up X-Forwarded-Proto https
           }
         }
         handle {

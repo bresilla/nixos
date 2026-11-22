@@ -108,7 +108,7 @@ return function(ctx)
                 active_border = active_border,
                 inactive_border = inactive_border,
             },
-            layout = "dwindle",
+            layout = "lua:adaptive_columns",
             allow_tearing = false,
             -- Drag any window's edge to resize it; the grab reaches a little past the border.
             resize_on_border = true,
@@ -143,6 +143,9 @@ return function(ctx)
         },
 
         misc = {
+            -- New windows open on the workspace in view: apps started through systemd
+            -- (flatpaks such as Zen) would otherwise trace back to workspace 1.
+            initial_workspace_tracking = 0,
             force_default_wallpaper = 0,
             focus_on_activate = false,
             disable_scale_notification = true,

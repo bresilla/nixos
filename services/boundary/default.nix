@@ -13,6 +13,7 @@ let
     vault = { MemoryMax = "1G"; TasksMax = 512; };
     innernet = { MemoryMax = "512M"; TasksMax = 256; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
+    status = { MemoryMax = "512M"; TasksMax = 256; };
   };
   names = lib.attrNames limits;
   # Containers that run their own Nix daemon, for CI: a throwaway writable store
@@ -99,9 +100,24 @@ in {
     default = [ ];
     description = "The containers the enabled services run; each service adds its own.";
   };
-  options.bresilla.server.kernelModules = lib.mkOption {
-    type = lib.types.path;
-    description = "The machine's own module list (lsmod), all loaded at boot as none may load later.";
+  options.bresilla.server.uplink = lib.mkOption {
+    type = lib.types.str;
+    description = "The server's interface to the internet, which the containers are NATed through.";
+  };
+  options.bresilla.server.storage = {
+    host = lib.mkOption { type = lib.types.str; description = "The storage machine serving the shares over NFS."; };
+    root = lib.mkOption { type = lib.types.str; default = "/data"; description = "Where its exports sit."; };
+    mount = lib.mkOption { type = lib.types.str; default = "/mnt/nest"; description = "Where they are mounted here."; };
+  };
+  options.bresilla.server.shares = lib.mkOption {
+    type = lib.types.attrsOf lib.types.str;
+    default = { };
+    description = "Each mount point under storage.mount and the export it mounts.";
+  };
+  options.bresilla.server.idBase = lib.mkOption {
+    type = lib.types.int;
+    default = 524288;
+    description = "Host uid of every container's root; uid n inside is idBase + n here and on nest's shares.";
   };
   options.bresilla.server.containerNet = lib.mkOption {
     description = "Each container's link to the server: the server's address and the container's.";
@@ -123,8 +139,20 @@ in {
   };
 
   config = {
+    assertions = [{
+      assertion = lib.all (n: lib.elem n names) config.bresilla.server.containers;
+      message = "every container needs its limits in services/boundary, which also confine it";
+    }];
+    fileSystems = let s = config.bresilla.server.storage; in lib.mapAttrs' (path: export:
+      lib.nameValuePair "${s.mount}/${path}" {
+        device = "${s.host}:${s.root}/${export}";
+        fsType = "nfs4";
+        options = [ "_netdev" "nofail" "noatime" ];
+      }) config.bresilla.server.shares;
+    networking.nat.externalInterface = lib.mkIf (config.bresilla.server.containers != [ ]) config.bresilla.server.uplink;
     # Capabilities no service inside needs, and no gaining privileges through setuid.
     containers = lib.mapAttrs (name: _: {
+      privateUsers = config.bresilla.server.idBase;
       # Nothing in a container hands its static nameservers to resolvconf.
       config = { config, ... }: {
         imports = lib.optional (lib.elem name ownNix) ownNixConfig;
@@ -199,11 +227,6 @@ in {
       "phonet" "qrtr" "rds" "rds_tcp" "rose" "rxrpc" "sctp" "smc" "tipc" "x25"
     ];
 
-    # No module loads after boot. The machine's list is what it uses (lsmod), loaded up
-    # front so containers and firewall reloads still find theirs; add to it for new needs.
-    security.lockKernelModules = true;
-    boot.kernelModules = lib.filter (m: m != "") (lib.splitString "\n" (builtins.readFile config.bresilla.server.kernelModules));
-
     # Containers reach the internet only: not hive, the LAN, nest, the VPNs or each other.
     networking.nftables.tables.containers = {
       family = "inet";
@@ -222,8 +245,9 @@ in {
           type filter hook forward priority filter; policy accept;
           iifname "ve-*" ct state established,related accept
           iifname "ve-*" meta nfproto ipv6 drop
+          # Builders sit at whatever address the builders page has, but never nest or a container.
           ${lib.concatMapStrings (n: ''
-            iifname "ve-${n}" tcp dport 22 accept
+            iifname "ve-${n}" ip daddr != { 10.99.0.0/24, 10.231.0.0/16 } tcp dport 22 accept
           '') ownNix}
           # CI pushes its results straight to the cache container.
           iifname "ve-ci" ip daddr 10.231.1.2 tcp dport 8080 accept
@@ -233,11 +257,18 @@ in {
           # The same for net.bresilla.com.
           iifname "ve-innernet" ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.7.2 tcp dport 443 accept
+          # The same for status.bresilla.com.
+          iifname "ve-status" ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "ve-ca" ip daddr 10.231.8.2 tcp dport 443 accept
           # VPN servers answer their peers on the LAN from their own ports.
           ${lib.concatStrings (lib.mapAttrsToList (n: net: lib.optionalString (net.lanUdpPorts != [ ]) ''
             iifname "ve-${n}" udp sport { ${lib.concatMapStringsSep ", " toString net.lanUdpPorts} } accept
           '') nets)}
           iifname "ve-*" ip daddr @private4 drop
+          # From outside, only port forwards come in; hive's own proxies are not forwarded.
+          oifname "ve-*" ct state established,related accept
+          oifname "ve-*" ct status dnat accept
+          oifname "ve-*" drop
         }
         # CI containers reach builders as hive: over cicd0, NetBird or the LAN
         # (the LAN through networking.nat), at whatever address the builders page has.

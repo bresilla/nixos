@@ -4,9 +4,10 @@
 # Rebuilding one on another machine needs only its two copies in gopass (README.md).
 { config, lib, pkgs, ... }:
 let
+  mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.net;
   # Each network is its own interface of the same name, on its own port; 51821 is
-  # CI's (cache.nix), so never one of these.
+  # CI's (services/cache/host.nix), so never one of these.
   networks = {
     skynet0 = {
       cidr = "10.20.0.0/16";
@@ -35,19 +36,19 @@ in {
     networking.nat = {
       enable = true;
       internalInterfaces = [ "ve-innernet" ];
-      externalInterface = "enp4s0";
       forwardPorts = map (port: { sourcePort = port; destination = "${address}:${toString port}"; proto = "udp"; }) ports;
     };
     # innernet makes and changes its interfaces itself, so this container alone keeps
     # network control, over its own namespace.
     bresilla.server.containerNet.innernet = { host = hostAddress; local = address; netAdmin = true; lanUdpPorts = ports; };
 
-    # Each new encrypted copy goes out for gopass and, by date, to nest (id.nix's
-    # mount, beside the vault's) for 30 days.
+    # Each new encrypted copy goes out for gopass and to net's share on nest: the
+    # database by date for 3 days in data/, the server key as it is now in config/.
+    bresilla.server.shares."net" = "net";
     systemd.services = lib.mapAttrs' (net: _: lib.nameValuePair "net-backup-copy-${net}" {
       description = "Copy ${net}'s encrypted key and database out of its container";
       serviceConfig = { Type = "oneshot"; Nice = 10; };
-      path = [ pkgs.coreutils pkgs.findutils pkgs.util-linux ];
+      path = [ pkgs.coreutils pkgs.findutils pkgs.util-linux pkgs.diffutils ];
       script = ''
         [ -d ${inside net} ] || exit 0
         install -d -m 0755 /var/lib/net-backup ${outside net}
@@ -55,11 +56,17 @@ in {
           [ -f "$f" ] || continue
           cmp -s "$f" "${outside net}/$(basename "$f")" || install -m 0644 "$f" "${outside net}/$(basename "$f")"
         done
-        mountpoint -q /mnt/nest/id || exit 0
-        dst=/mnt/nest/id/net/${net}/$(date -u +%F)
+        mountpoint -q ${mnt}/net || { echo "nest's net share is not mounted" >&2; exit 1; }
+        if [ -f ${outside net}/server.age ]; then
+          install -d -m 0700 ${mnt}/net/config/${net}
+          cmp -s ${outside net}/server.age ${mnt}/net/config/${net}/server.age ||
+            install -m 0600 ${outside net}/server.age ${mnt}/net/config/${net}/server.age
+        fi
+        [ -f ${outside net}/db.age ] || exit 0
+        dst=${mnt}/net/data/${net}/$(date -u +%F)
         install -d -m 0700 "$dst"
-        cp --preserve=timestamps ${outside net}/*.age "$dst"/ 2>/dev/null || true
-        find /mnt/nest/id/net/${net} -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+        cp --preserve=timestamps ${outside net}/db.age "$dst"/
+        find ${mnt}/net/data/${net} -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     }) networks;
     systemd.paths = lib.mapAttrs' (net: _: lib.nameValuePair "net-backup-copy-${net}" {
@@ -74,7 +81,6 @@ in {
     # Not "net": a running container's name resolves locally, and would swallow all of .net.
     containers.innernet = {
       autoStart = true;
-      privateUsers = 524288;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
@@ -88,7 +94,9 @@ in {
             envFile = "/var/lib/oidc/proxy.env";
             adminClaim = "net_role";
           };
-          caChecker = "10.231.6.2";
+          # The CA, and hive for the status page: hive reaches containers from its
+          # link-local address, which only its end of this link can have.
+          checkers = [ "10.231.6.2" "169.254.0.0/16" ];
           ca = lib.mkIf caReady {
             name = "cert.bresilla.com";
             address = "10.231.6.2";
@@ -96,10 +104,7 @@ in {
             root = pki + "/bresilla-root.crt";
           };
           # The same two YubiKeys gopass encrypts to.
-          backup.recipients = [
-            "age1yubikey1q03sjfgkj7l25va4uhh87gtm5dj3a5f27497ghyrpdzzqe8uagjf5ehtkjf"
-            "age1yubikey1qdj8xer5fmxh6nxnenpfkw20l0ekmr9nzhfe2xpcsrdctv7u63pj2r62rzc"
-          ];
+          backup.recipients = config.bresilla.server.recipients;
         };
       };
     };

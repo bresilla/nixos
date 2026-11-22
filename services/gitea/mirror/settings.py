@@ -156,9 +156,6 @@ class Handler(BaseHTTPRequestHandler):
             row = self.owner_checked(p[1])
             if row:
                 self.reply(200, {"owner": row[0], "org": row[1] == 1, "namespace": namespace_of(row[0])})
-        elif p == ["me"]:
-            login = signed_in_as(self.cookie())
-            self.reply(200 if login else 403, {"login": login})
         else:
             self.reply(404, {"error": "not found"})
 
@@ -222,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             checked = ({"read": probe["read"], "write": probe["write"], "modes": probe["modes"],
                         "reason": probe["reason"], "at": probe["at"]} if probe else (current or {}).get("probe"))
             if not checked or mode not in checked.get("modes", []):
-                return self.reply(400, {"error": f"{mode} is not possible there: {(checked or {}).get('reason', 'check the URL first')}"})
+                return self.reply(400, {"error": f"{mode} is not possible there: {(checked or {}).get('reason', 'press Check again first')}"})
             if current:
                 current.update(mode=mode, probe=checked)
             else:

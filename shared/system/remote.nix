@@ -60,6 +60,7 @@ let
 in
 {
   options.bresilla.system.remote.ssh.enable = lib.mkEnableOption "the OpenSSH server";
+  options.bresilla.system.remote.headless = lib.mkEnableOption "the desktop only as the remote session, started over SSH with `sudo hypr-remote start`";
 
   options.bresilla.system.remote.rdp = {
     enable = lib.mkEnableOption "an on-demand Hyprland session served over RDP";
@@ -86,6 +87,23 @@ in
     };
   }
 
+  (lib.mkIf config.bresilla.system.remote.headless {
+    services.greetd.enable = lib.mkForce false;
+    # Morf still adds wants to greetd.service; masking it keeps that stub from starting.
+    systemd.services.greetd.enable = false;
+    systemd.defaultUnit = lib.mkForce "multi-user.target";
+    # Morf still gives the greeter a home; without greetd it needs to be a system user.
+    users.users.greeter = {
+      isSystemUser = true;
+      group = "greeter";
+    };
+    users.groups.greeter = { };
+    bresilla.system.remote.rdp = {
+      enable = lib.mkDefault true;
+      autoStart = lib.mkDefault false;
+    };
+  })
+
   # Repeated failed logins get the address banned, except on the overlay and the links.
   (lib.mkIf ssh.enable {
     services.openssh.enable = true;
@@ -100,6 +118,63 @@ in
         ProxyCommand ${pkgs.cloudflared}/bin/cloudflared access ssh --hostname ssh-git.bresilla.com
     '';
   }
+
+  # Programs from an SSH session shown on this desktop, only when asked: a session to one of
+  # our machines carries this desktop's waypipe socket along, and `way APP` there opens APP
+  # here. Nothing else in the session changes; the socket is only used by way.
+  {
+    programs.ssh.extraConfig = ''
+      Host *.netbird *.zerotier
+        RemoteForward /tmp/waypipe-%r.sock ''${XDG_RUNTIME_DIR}/waypipe-client.sock
+    '';
+    # A second session to the same machine takes the socket over instead of failing to bind.
+    services.openssh.settings.StreamLocalBindUnlink = "yes";
+    environment.systemPackages = [
+      (pkgs.writeShellApplication {
+        name = "way";
+        runtimeInputs = [ pkgs.waypipe ];
+        text = ''
+          sock="/tmp/waypipe-$USER.sock"
+          if [ ! -S "$sock" ]; then
+            echo "way: this session has no desktop to show on; ssh in from a machine with one" >&2
+            exit 1
+          fi
+          # Leading --options go to waypipe, the rest is the program. Buffers go without the GPU
+          # unless --gpu: a GPU's buffers rarely import on another vendor's (NVIDIA to Intel).
+          opts=() gpu=""
+          while [ $# -gt 0 ] && [ "''${1#--}" != "$1" ]; do
+            if [ "$1" = --gpu ]; then gpu=yes; else opts+=("$1"); fi
+            shift
+          done
+          [ -n "$gpu" ] || opts+=(--no-gpu)
+          if [ $# -eq 0 ]; then
+            echo "usage: way [WAYPIPE-OPTIONS] PROGRAM [ARGS...]" >&2
+            exit 2
+          fi
+          # mpv's GPU outputs crash without the GPU; its own shared-memory output does not.
+          if [ -z "$gpu" ] && [ "$(basename "$1")" = mpv ]; then
+            set -- "$1" --vo=wlshm "''${@:2}"
+          fi
+          exec waypipe "''${opts[@]}" --socket "$sock" server -- "$@"
+        '';
+      })
+    ];
+  }
+
+  # The desktop's end: waypipe listening for way, for as long as the session runs.
+  (lib.mkIf config.bresilla.features.desktop.enable {
+    systemd.user.services.waypipe-client = {
+      description = "waypipe client: programs started with way over SSH, shown here";
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      wantedBy = [ "graphical-session.target" ];
+      serviceConfig = {
+        ExecStartPre = "${pkgs.coreutils}/bin/rm -f %t/waypipe-client.sock";
+        ExecStart = "${pkgs.waypipe}/bin/waypipe --socket %t/waypipe-client.sock client";
+        Restart = "on-failure";
+      };
+    };
+  })
 
   (lib.mkIf cfg.enable {
     environment.systemPackages = [ command ];

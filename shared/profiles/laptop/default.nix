@@ -8,15 +8,15 @@
     suspendTimeout = 0;
   };
 
-  # A new Lule wallpaper, and colors from it, every three minutes of the session.
+  # A new Lule wallpaper, and colors from it, every ten minutes of the session.
   home-manager.users.${config.bresilla.user.name}.systemd.user.timers.lule-wallpaper = {
     Unit = {
-      Description = "New Lule wallpaper every three minutes";
+      Description = "New Lule wallpaper every ten minutes";
       PartOf = [ "graphical-session.target" ];
     };
     Timer = {
-      OnActiveSec = "3min";
-      OnUnitActiveSec = "3min";
+      OnActiveSec = "10min";
+      OnUnitActiveSec = "10min";
     };
     Install.WantedBy = [ "graphical-session.target" ];
   };
@@ -27,33 +27,18 @@
   bresilla.features.desktop.audio.jack.enable = lib.mkDefault true;
   bresilla.features.desktop.flatpak.enable = lib.mkDefault true;
   environment.systemPackages = [ pkgs.chromium ];
-  # The last three come from Flathub for x86_64 only, so ARM laptops skip them.
+  # Edge, Spotify, Steam Link and Blender are on Flathub for x86_64 only.
+  bresilla.programs.flatpak.everyday.enable = true;
   bresilla.programs.flatpak.apps = [
-    "com.github.tchx84.Flatseal"
-    "org.mozilla.firefox"
-    "app.zen_browser.zen"
-    "org.chromium.Chromium"
-    "net.lockbook.Lockbook"
-    "com.anydesk.Anydesk"
-    "com.rustdesk.RustDesk"
-    "com.freerdp.FreeRDP"
-    "com.moonlight_stream.Moonlight"
-    "org.zotero.Zotero"
     "org.libreoffice.LibreOffice"
+    "org.inkscape.Inkscape"
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isx86_64 [
     "com.microsoft.EdgeDev"
     "com.spotify.Client"
     "com.valvesoftware.SteamLink"
     "org.blender.Blender"
   ];
-  xdg.mime.defaultApplications = lib.genAttrs [
-    "text/html"
-    "application/xhtml+xml"
-    "x-scheme-handler/http"
-    "x-scheme-handler/https"
-    "x-scheme-handler/about"
-    "x-scheme-handler/unknown"
-  ] (_: "app.zen_browser.zen.desktop");
+  bresilla.programs.flatpak.defaultBrowser = "app.zen_browser.zen";
 
   bresilla.features.network.cellular.enable = lib.mkDefault true;
   bresilla.features.network.bluetooth.enable = lib.mkDefault true;
@@ -66,6 +51,16 @@
   bresilla.services.tunnels.mullvad.enable = lib.mkDefault true;
   bresilla.services.tunnels.tor.enable = lib.mkDefault true;
   bresilla.services.tunnels.teleport.enable = lib.mkDefault true;
+  bresilla.services.tunnels.uni.enable = lib.mkDefault true;
+  # WUR: its gateway and login, the home drive at /wur/M and the DFS root at /wur/W.
+  bresilla.services.tunnels.uni.gateway = lib.mkDefault "mol02.wur.nl:443";
+  # mol02's own certificate (GEANT-issued, until 2027-04-21); it sends no intermediate.
+  bresilla.services.tunnels.uni.trustedCert = lib.mkDefault "618efffab6d07799f7eadb419ec2882e5d2edefaf87e7d820151537744be0afc";
+  bresilla.services.tunnels.uni.credentials = lib.mkDefault "/wur/access.creds";
+  bresilla.services.tunnels.uni.drives = lib.mkDefault {
+    M = { remote = ":smb,host=fs01mixedsmb.wurnet.nl:DBL-STANDARD_HOMEDIR$/@user@"; port = 8101; path = "/wur/M"; };
+    W = { remote = ":smb,host=wurnet.nl:dfs-root"; port = 8102; path = "/wur/W"; };
+  };
   bresilla.services.spotifyd.enable = lib.mkDefault true;
   bresilla.services.lan-mouse.enable = lib.mkDefault true;
   bresilla.services.wifiman.enable = lib.mkDefault true;

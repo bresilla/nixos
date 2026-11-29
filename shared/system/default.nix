@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, pkgsUnstable, ... }:
 let
   cfg = config.bresilla.features.system;
   caches = builtins.attrValues (builtins.fromJSON (builtins.readFile ../caches.json));
@@ -52,6 +52,9 @@ in
         "flakes"
       ];
       nix.settings.auto-optimise-store = true;
+      # 26.05 has no build of deno in any cache (its V8 fails); unstable has the same version,
+      # built. yt-dlp and the shell tools take it from there.
+      nixpkgs.overlays = [ (_final: _prev: { deno = pkgsUnstable.deno; }) ];
       # Builds made on one machine are copied unsigned to others, which needs trust.
       nix.settings.trusted-users = [ "root" "@wheel" ];
       # A GitHub token, kept out of the repository, lifts the API rate limit.

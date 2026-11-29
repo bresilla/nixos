@@ -111,7 +111,6 @@ in {
         # The mirror add-on replaces gitea's own push and pull mirrors.
         mirror.ENABLED = false;
         server = {
-          DOMAIN = cfg.domain;
           ROOT_URL = "https://${cfg.domain}/";
           # Only Caddy reaches it; the tunnel comes in there.
           HTTP_ADDR = "127.0.0.1";

@@ -59,6 +59,12 @@ in
   };
 
   config = lib.mkIf (cfg.enable && config.bresilla.features.desktop.enable) {
+    # eva's clipboard watcher execs `sh`, which its unit's PATH lacks.
+    systemd.user.services.eva-clipboard = lib.mkIf (config.programs.eva.enable or false) {
+      path = [ pkgs.bash ];
+    };
+    # Screen recording for `capture video`, with the helper that may read the screen directly.
+    programs.gpu-screen-recorder.enable = true;
     environment.systemPackages = cfg.packages;
     fonts.packages = with pkgs; [
       nerd-fonts.iosevka-term

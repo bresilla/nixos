@@ -3,7 +3,7 @@ let
   link = lib.importJSON ../nest/link.json;
 in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../shared/uefi.nix ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ];
   networking.hostName = "hive";
 
   # The services hive hosts (services/), and the modules its own hardware uses.
@@ -18,10 +18,12 @@ in
     ca.enable = true;
     net.enable = true;
     status.enable = true;
+    search.enable = true;
+    work.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";
-    overlay.address = "100.68.233.203";
+    overlay.address = (lib.importJSON ./device.json).netbird;
     # The two YubiKeys gopass encrypts to: hive's own secrets go out only this way.
     recipients = import ../../shared/users/recipients.nix;
   };

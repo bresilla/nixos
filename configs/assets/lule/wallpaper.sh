@@ -43,12 +43,13 @@ if [[ -f "$LULE_A/theme" ]]; then
     saved_theme="$(cat "$LULE_A/theme")"
     case "$saved_theme" in dark|light) theme="$saved_theme" ;; esac
 fi
+# Generating, the new colours and the new wallpaper each land on their own, apart:
+# together they overload core's iGPU (every terminal and eva repaint, a 4K image per screen).
+[[ "$mode" == generate ]] && sleep "${LULE_APPLY_DELAY:-25}"
 lule create --image="$image" --theme="$theme" -- set
 # Morf paints its own wallpaper over Hyprpaper; it shows what is published to it.
-# The new colours settle first: every terminal and eva repainting at once with a new
-# 4K wallpaper on each screen is what froze the desktop for seconds.
 if [[ "$mode" == generate ]] && command -v eva-wallpaper >/dev/null 2>&1; then
-    sleep "${LULE_WALLPAPER_DELAY:-4}"
+    sleep "${LULE_WALLPAPER_DELAY:-25}"
     eva-wallpaper publish --image "$image" > /dev/null
 fi
 echo "Lule wallpaper: $image"

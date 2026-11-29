@@ -16,6 +16,8 @@
     ./ca/host.nix
     ./net/host.nix
     ./status/host.nix
+    ./search/host.nix
+    ./work/host.nix
     ./overlay.nix
   ];
 }

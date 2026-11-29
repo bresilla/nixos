@@ -106,23 +106,23 @@ index cfcba72..82c0099 100644
  
  // icons: https://icones.js.org/collection/ri
  export default [
-@@ -121,19 +118,4 @@ export default [
+@@ -113,18 +110,6 @@
      to: "/settings",
      icon: "ri:settings-line",
    },
--  {
--    label: "Resources",
--    type: "divider",
--  },
 -  {
 -    label: "License",
 -    to: "/license",
 -    icon: "ri:copyright-line",
 -  },
+ ] as NavItem[]
+ 
+-export const footerNavs: NavItem[] = [
 -  {
 -    label: "Documentation",
 -    to: theme.links.documentation ?? "https://docs.rustfs.com/?ref=console",
 -    target: "_blank",
 -    icon: "ri:file-list-3-line",
 -  },
- ] as NavItem[]
+-]
++export const footerNavs: NavItem[] = []

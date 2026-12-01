@@ -1,16 +1,15 @@
-"""work.bresilla.com: projects, and each project's tasks and plans, in the sites' own style.
+"""work.bresilla.com: projects, tasks, plans, docs, agents, skills, rules, and templates.
 
-Projects are registered here (by the work CLI or on the page); each lists its remotes, and a
-remote on git.bresilla.com brings its version, issues and pull requests, build.bresilla.com
-its builds. Every task and plan belongs to one project and is numbered within it. They live
-in SQLite. Pages sit behind the login proxy, which puts the name in a header; /api answers
-the CLI with a token made on the settings page.
+Backed by a pure Files + Git vault (no SQLite at runtime). The vault is cloned/initialized at
+WORK_VAULT and synced with WORK_VAULT_REMOTE when configured; local server secrets (API tokens,
+gitea token) live in WORK_SECRETS outside git.
 """
 
 import base64
 import contextlib
 import email.parser
 import email.policy
+import hmac
 import io
 import hashlib
 import html
@@ -20,7 +19,6 @@ import os
 import re
 import secrets
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -39,117 +37,407 @@ env = os.environ.get
 LISTEN = env("WORK_LISTEN", "127.0.0.1:8098")
 DOMAIN = env("WORK_DOMAIN", "work.bresilla.com")
 DATABASE = env("WORK_DATABASE", "/var/lib/work/work.db")
+VAULT = env("WORK_VAULT") or os.path.join(os.path.dirname(DATABASE), "vault")
+VAULT_REMOTE = env("WORK_VAULT_REMOTE", "")
+SECRETS_FILE = env("WORK_SECRETS") or os.path.join(os.path.dirname(VAULT), "secrets.json")
+WEBHOOK_SECRET = env("WORK_WEBHOOK_SECRET", "")
 GITEA = env("WORK_GITEA", "https://git.bresilla.com")
 MUROS = env("WORK_MUROS", "https://build.bresilla.com")
 SITE = "work"
 STATES = [("todo", "To do"), ("doing", "Doing"), ("done", "Done")]
 STATE_NAMES = dict(STATES)
 PRIORITIES = {0: "low", 1: "normal", 2: "high"}
-LINKS = [("projects", "/", "Projects"), ("tasks", "/tasks", "Tasks"), ("agents", "/agents", "Agents"), ("rules", "/rules", "Rules"),
-         ("templates", "/templates", "Templates"), ("skills", "/skills", "Skills"), ("search", "/search", "Search"),
+LINKS = [("projects", "/", "Projects"), ("tasks", "/tasks", "Tasks"), ("agents", "/agents", "Agents"),
+         ("templates", "/templates", "Templates"), ("search", "/search", "Search"),
          ("settings", "/settings", "Settings")]
 e = html.escape
 
+VAULT_LOCK = threading.RLock()
+_VAULT_GEN = 0
+_VAULT_CACHE = {"key": None, "projects": None}
 
 
-# --- Storage. -------------------------------------------------------------------------
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS projects (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, namespace TEXT NOT NULL DEFAULT '',
-  description TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
-  remotes TEXT NOT NULL DEFAULT '[]', created TEXT NOT NULL, updated TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS plans (
-  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, number INTEGER NOT NULL,
-  title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open',
-  created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE (project, number));
-CREATE TABLE IF NOT EXISTS tasks (
-  id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, number INTEGER NOT NULL,
-  plan INTEGER REFERENCES plans(id) ON DELETE SET NULL, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
-  state TEXT NOT NULL DEFAULT 'todo', priority INTEGER NOT NULL DEFAULT 1, due TEXT NOT NULL DEFAULT '',
-  created TEXT NOT NULL, updated TEXT NOT NULL, done_at TEXT NOT NULL DEFAULT '', UNIQUE (project, number));
-CREATE TABLE IF NOT EXISTS tokens (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, used TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS bundles (
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created TEXT NOT NULL,
-  updated TEXT NOT NULL, UNIQUE (kind, name));
-CREATE TABLE IF NOT EXISTS bundle_files (
-  id INTEGER PRIMARY KEY, bundle INTEGER NOT NULL REFERENCES bundles(id) ON DELETE CASCADE, path TEXT NOT NULL,
-  data BLOB NOT NULL, mode INTEGER NOT NULL DEFAULT 420, updated TEXT NOT NULL, UNIQUE (bundle, path));
-"""
-
+# --- Pure Files + Git Vault storage. --------------------------------------------------
 
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-@contextlib.contextmanager
-def db():
-    connection = sqlite3.connect(DATABASE, timeout=30)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
+def _vault_env():
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+
+def _vault_git(args, cwd=None, timeout=30):
+    target = cwd or VAULT
+    return subprocess.run(["git", "-C", target, *args], env=_vault_env(),
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def _vault_has_remote():
+    if not os.path.isdir(os.path.join(VAULT, ".git")):
+        return False
+    return _vault_git(["remote", "get-url", "origin"], timeout=5).returncode == 0
+
+
+def _vault_invalidate():
+    global _VAULT_GEN
+    _VAULT_GEN += 1
+    _VAULT_CACHE["key"] = None
+    _VAULT_CACHE["projects"] = None
+
+
+def _vault_push_bg():
+    def run():
+        with VAULT_LOCK:
+            if not _vault_has_remote():
+                return
+            res = _vault_git(["push", "--quiet"], timeout=45)
+            if res.returncode != 0:
+                _vault_git(["pull", "--rebase", "--autostash", "--quiet"], timeout=45)
+                if _vault_git(["push", "--quiet"], timeout=45).returncode != 0:
+                    _vault_git(["push", "-u", "origin", "HEAD", "--quiet"], timeout=45)
+                _vault_invalidate()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def vault_commit(message):
+    with VAULT_LOCK:
+        _vault_invalidate()
+        if not os.path.isdir(os.path.join(VAULT, ".git")):
+            return
+        _vault_git(["add", "-f", "-A"])
+        if not _vault_git(["status", "--porcelain"]).stdout.strip():
+            return
+        _vault_git(["-c", "user.name=work", "-c", f"user.email=work@{DOMAIN}",
+                    "commit", "-q", "-m", message])
+        if _vault_has_remote():
+            _vault_push_bg()
+
+
+def vault_pull():
+    with VAULT_LOCK:
+        if not _vault_has_remote():
+            return False
+        res = _vault_git(["pull", "--rebase", "--autostash", "--quiet"], timeout=45)
+        if res.returncode == 0:
+            _vault_invalidate()
+            return True
+        return False
+
+
+def _ensure_vault_dirs(root):
+    for sub in ("projects", "skills", "agents", "rules", "templates", "machines", "rsync"):
+        os.makedirs(os.path.join(root, sub), exist_ok=True)
+    marker = os.path.join(root, "work-vault.toml")
+    if not os.path.isfile(marker):
+        with open(marker, "w", encoding="utf-8") as handle:
+            handle.write("schema_version = 2\n")
+
+
+def _atomic_write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    mode = "wb" if isinstance(data, (bytes, bytearray)) else "w"
+    kwargs = {} if isinstance(data, (bytes, bytearray)) else {"encoding": "utf-8"}
+    with open(tmp, mode, **kwargs) as handle:
+        handle.write(data)
+    os.replace(tmp, path)
+
+
+def _secrets_load():
+    if not os.path.isfile(SECRETS_FILE):
+        return {"settings": {}, "tokens": [], "next_token_id": 1}
     try:
-        with connection:
-            yield connection
+        with open(SECRETS_FILE, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data.setdefault("settings", {})
+        data.setdefault("tokens", [])
+        data.setdefault("next_token_id", max((t.get("id", 0) for t in data["tokens"]), default=0) + 1)
+        return data
+    except (OSError, ValueError):
+        return {"settings": {}, "tokens": [], "next_token_id": 1}
+
+
+def _secrets_save(data):
+    _atomic_write(SECRETS_FILE, json.dumps(data, indent=2) + "\n")
+    try:
+        os.chmod(SECRETS_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def migrate_sqlite_to_vault(db_path, target_vault=None, target_secrets=None):
+    """One-shot export from legacy work.db into the pure Files + Git vault layout."""
+    import sqlite3
+    if not db_path or not os.path.isfile(db_path):
+        return False
+    prev_vault, prev_secrets = VAULT, SECRETS_FILE
+    globals()["VAULT"] = target_vault or VAULT
+    globals()["SECRETS_FILE"] = target_secrets or SECRETS_FILE
+    try:
+        _ensure_vault_dirs(VAULT)
+        if not os.path.isdir(os.path.join(VAULT, ".git")):
+            _vault_git(["init", "-q"])
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            sec = _secrets_load()
+            if "settings" in tables:
+                for row in conn.execute("SELECT key, value FROM settings"):
+                    sec["settings"][row["key"]] = row["value"]
+            if "tokens" in tables:
+                tcols = {r[1] for r in conn.execute("PRAGMA table_info(tokens)")}
+                for row in conn.execute("SELECT * FROM tokens ORDER BY id"):
+                    rec = dict(row)
+                    sec["tokens"].append({
+                        "id": rec["id"], "name": rec["name"], "hash": rec["hash"], "created": rec["created"],
+                        "used": rec.get("used", ""), "scope": rec.get("scope", "full") if "scope" in tcols else "full",
+                        "expires": rec.get("expires", "") if "expires" in tcols else "",
+                        "machine": rec.get("machine", "") if "machine" in tcols else "",
+                    })
+                sec["next_token_id"] = max((t["id"] for t in sec["tokens"]), default=0) + 1
+            _secrets_save(sec)
+
+            pid_to_name = {}
+            plan_id_to_num = {}
+            if "projects" in tables:
+                pcols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
+                for row in conn.execute("SELECT * FROM projects"):
+                    r = dict(row)
+                    pname = r["name"]
+                    pid_to_name[r["id"]] = pname
+                    pdir = os.path.join(VAULT, "projects", pname)
+                    os.makedirs(pdir, exist_ok=True)
+                    pobj = {
+                        "name": pname, "namespace": r.get("namespace", ""), "description": r.get("description", ""),
+                        "language": r.get("language", ""), "tags": json.loads(r.get("tags") or "[]"),
+                        "remotes": json.loads(r.get("remotes") or "[]"),
+                        "agents": json.loads(r.get("agents") or "[]") if "agents" in pcols else [],
+                        "created": r.get("created") or now(), "updated": r.get("updated") or now(),
+                    }
+                    _atomic_write(os.path.join(pdir, "project.json"), json.dumps(pobj, indent=2) + "\n")
+                    checkouts = json.loads(r.get("checkouts") or "{}") if "checkouts" in pcols else {}
+                    for machine, info in checkouts.items():
+                        if machine and BUNDLE_NAME.fullmatch(machine):
+                            _atomic_write(os.path.join(pdir, "checkouts", f"{machine}.json"),
+                                          json.dumps(info, indent=2) + "\n")
+
+            if "plans" in tables:
+                for row in conn.execute("SELECT * FROM plans"):
+                    r = dict(row)
+                    pname = pid_to_name.get(r["project"])
+                    if not pname:
+                        continue
+                    plan_id_to_num[r["id"]] = r["number"]
+                    _write_plan_file(pname, {
+                        "number": r["number"], "title": r["title"], "state": r["state"],
+                        "notes": r.get("notes", ""), "created": r["created"], "updated": r["updated"],
+                    })
+
+            if "tasks" in tables:
+                for row in conn.execute("SELECT * FROM tasks"):
+                    r = dict(row)
+                    pname = pid_to_name.get(r["project"])
+                    if not pname:
+                        continue
+                    _write_task_file(pname, {
+                        "number": r["number"], "title": r["title"], "state": r["state"],
+                        "priority": r.get("priority", 1), "plan_number": plan_id_to_num.get(r.get("plan"), 0),
+                        "due": r.get("due", ""), "issue": r.get("issue", 0), "notes": r.get("notes", ""),
+                        "created": r["created"], "updated": r["updated"], "done_at": r.get("done_at", ""),
+                    })
+
+            if "bundles" in tables and "bundle_files" in tables:
+                for b in conn.execute("SELECT * FROM bundles"):
+                    bdir = _bundle_dir(b["kind"], b["name"])
+                    os.makedirs(bdir, exist_ok=True)
+                    for f in conn.execute("SELECT path, data, mode FROM bundle_files WHERE bundle = ?", (b["id"],)):
+                        try:
+                            rel = clean_path(f["path"])
+                        except ValueError:
+                            continue
+                        full = os.path.join(bdir, rel)
+                        _atomic_write(full, bytes(f["data"]))
+                        os.chmod(full, 0o755 if (f["mode"] & 0o111) else 0o644)
+            elif "templates" in tables and "template_files" in tables:
+                for t in conn.execute("SELECT * FROM templates"):
+                    bdir = _bundle_dir("template", t["name"])
+                    os.makedirs(bdir, exist_ok=True)
+                    for f in conn.execute("SELECT path, data, mode FROM template_files WHERE template = ?", (t["id"],)):
+                        try:
+                            rel = clean_path(f["path"])
+                        except ValueError:
+                            continue
+                        full = os.path.join(bdir, rel)
+                        _atomic_write(full, bytes(f["data"]))
+                        os.chmod(full, 0o755 if (f["mode"] & 0o111) else 0o644)
+        finally:
+            conn.close()
+        vault_commit("chore:migrate from sqlite")
+        return True
     finally:
-        connection.close()
+        globals()["VAULT"] = prev_vault
+        globals()["SECRETS_FILE"] = prev_secrets
 
 
 def initialize():
-    os.makedirs(os.path.dirname(DATABASE), exist_ok=True)
-    with db() as c:
-        c.execute("PRAGMA journal_mode = WAL")
-        c.executescript(SCHEMA)
-        # Columns added after the first release, for databases made before them.
-        added = {
-            "projects": [("checkouts", "TEXT NOT NULL DEFAULT '{}'"), ("agents", "TEXT NOT NULL DEFAULT '[]'")],
-            "tasks": [("issue", "INTEGER NOT NULL DEFAULT 0")],
-            "tokens": [("scope", "TEXT NOT NULL DEFAULT 'full'"), ("expires", "TEXT NOT NULL DEFAULT ''"),
-                       ("machine", "TEXT NOT NULL DEFAULT ''")],
-        }
-        for table, columns in added.items():
-            have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
-            for column, kind in columns:
-                if column not in have:
-                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-        migrate_bundles(c)
+    with VAULT_LOCK:
+        if VAULT_REMOTE and not os.path.isdir(os.path.join(VAULT, ".git")):
+            os.makedirs(os.path.dirname(VAULT), exist_ok=True)
+            res = subprocess.run(["git", "clone", "--quiet", "--", VAULT_REMOTE, VAULT],
+                                 env=_vault_env(), capture_output=True, text=True, timeout=60)
+            if res.returncode != 0:
+                os.makedirs(VAULT, exist_ok=True)
+                _vault_git(["init", "-q"])
+                _vault_git(["remote", "add", "origin", VAULT_REMOTE])
+        fresh = not os.path.isfile(os.path.join(VAULT, "work-vault.toml"))
+        _ensure_vault_dirs(VAULT)
+        if not os.path.isdir(os.path.join(VAULT, ".git")):
+            _vault_git(["init", "-q"])
+            vault_commit("chore:init work vault")
+        if fresh and DATABASE and os.path.isfile(DATABASE):
+            migrate_sqlite_to_vault(DATABASE)
+        _vault_invalidate()
     seed_agent_presets()
 
 
 def setting(key, default=""):
-    with db() as c:
-        row = c.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    return row[0] if row else default
+    with VAULT_LOCK:
+        return _secrets_load()["settings"].get(key, default)
 
 
 def set_setting(key, value):
-    with db() as c:
+    with VAULT_LOCK:
+        sec = _secrets_load()
         if value:
-            c.execute("INSERT INTO settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+            sec["settings"][key] = value
         else:
-            c.execute("DELETE FROM settings WHERE key = ?", (key,))
+            sec["settings"].pop(key, None)
+        _secrets_save(sec)
 
 
-def project_view(row):
-    p = dict(row)
-    p["tags"] = json.loads(p["tags"])
-    p["remotes"] = json.loads(p["remotes"])
-    p["checkouts"] = json.loads(p.get("checkouts") or "{}")
-    p["agents"] = json.loads(p.get("agents") or "[]")
+def _quote_front(s):
+    clean = str(s or "").replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    return f'"{clean}"'
+
+
+def _parse_md_front(text):
+    meta = {}
+    if not text.startswith("---"):
+        return meta, text.rstrip()
+    head, sep, body = text[3:].partition("\n---")
+    if not sep:
+        return meta, text.rstrip()
+    for line in head.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or ":" not in s:
+            continue
+        k, v = s.split(":", 1)
+        k, v = k.strip(), v.strip()
+        if len(v) >= 2 and ((v[0] == '"' and v[-1] == '"') or (v[0] == "'" and v[-1] == "'")):
+            meta[k] = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        elif v.isdigit():
+            meta[k] = int(v)
+        else:
+            meta[k] = v
+    return meta, body.lstrip("\n").rstrip()
+
+
+def _write_task_file(pname, t):
+    lines = [
+        "---",
+        f"number: {int(t['number'])}",
+        f"title: {_quote_front(t['title'])}",
+        f"state: {t.get('state', 'todo')}",
+        f"priority: {int(t.get('priority', 1))}",
+        f"plan: {int(t.get('plan_number') or 0)}",
+        f"due: {_quote_front(t.get('due', ''))}",
+        f"issue: {int(t.get('issue') or 0)}",
+        f"created: {_quote_front(t.get('created', ''))}",
+        f"updated: {_quote_front(t.get('updated', ''))}",
+        f"done_at: {_quote_front(t.get('done_at', ''))}",
+        "---",
+    ]
+    notes = str(t.get("notes") or "").rstrip()
+    if notes:
+        lines.extend(["", notes])
+    path = os.path.join(VAULT, "projects", pname, "tasks", f"{int(t['number'])}.md")
+    _atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _write_plan_file(pname, l):
+    lines = [
+        "---",
+        f"number: {int(l['number'])}",
+        f"title: {_quote_front(l['title'])}",
+        f"state: {l.get('state', 'open')}",
+        f"created: {_quote_front(l.get('created', ''))}",
+        f"updated: {_quote_front(l.get('updated', ''))}",
+        "---",
+    ]
+    notes = str(l.get("notes") or "").rstrip()
+    if notes:
+        lines.extend(["", notes])
+    path = os.path.join(VAULT, "projects", pname, "plans", f"{int(l['number'])}.md")
+    _atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _read_project(pname):
+    pdir = os.path.join(VAULT, "projects", pname)
+    pfile = os.path.join(pdir, "project.json")
+    if not os.path.isfile(pfile):
+        return None
+    with open(pfile, encoding="utf-8") as handle:
+        p = json.load(handle)
+    p["id"] = pname
+    p["name"] = pname
+    p.setdefault("namespace", "")
+    p.setdefault("description", "")
+    p.setdefault("language", "")
+    p.setdefault("tags", [])
+    p.setdefault("remotes", [])
+    p.setdefault("agents", [])
+    p.setdefault("created", "")
+    p.setdefault("updated", "")
+    checkouts = {}
+    co_dir = os.path.join(pdir, "checkouts")
+    if os.path.isdir(co_dir):
+        for fname in sorted(os.listdir(co_dir)):
+            if fname.endswith(".json"):
+                try:
+                    with open(os.path.join(co_dir, fname), encoding="utf-8") as handle:
+                        checkouts[fname[:-5]] = json.load(handle)
+                except (OSError, ValueError):
+                    pass
+    p["checkouts"] = checkouts
     p["gitea"] = next((g for g in map(gitea_key, (r["url"] for r in p["remotes"])) if g), None)
     return p
 
 
 def projects():
-    with db() as c:
-        return [project_view(r) for r in c.execute("SELECT * FROM projects ORDER BY namespace, name")]
+    with VAULT_LOCK:
+        cache_key = (VAULT, _VAULT_GEN)
+        if _VAULT_CACHE["key"] == cache_key and _VAULT_CACHE["projects"] is not None:
+            return [dict(p) for p in _VAULT_CACHE["projects"]]
+        p_root = os.path.join(VAULT, "projects")
+        out = []
+        if os.path.isdir(p_root):
+            for pname in sorted(os.listdir(p_root)):
+                p = _read_project(pname)
+                if p:
+                    out.append(p)
+        out.sort(key=lambda p: (p["namespace"], p["name"]))
+        _VAULT_CACHE["key"] = cache_key
+        _VAULT_CACHE["projects"] = out
+        return [dict(p) for p in out]
 
 
 def project(name):
-    with db() as c:
-        row = c.execute("SELECT * FROM projects WHERE name = ?", (name,)).fetchone()
-    return project_view(row) if row else None
+    if not name or "/" in name or name in (".", ".."):
+        return None
+    with VAULT_LOCK:
+        return _read_project(name)
 
 
 def need_project(name):
@@ -177,123 +465,170 @@ def save_project(data):
         raise ValueError("a project name is letters, digits, . _ or -")
     if name == GLOBAL_RULES:
         raise ValueError(f"{GLOBAL_RULES} is the name of the rules for every project")
-    old = project(name)
-    keep = lambda key, default: data[key] if key in data else (old[key] if old else default)
-    fields = {
-        "namespace": str(keep("namespace", "")).strip(),
-        "description": str(keep("description", "")).strip(),
-        "language": str(keep("language", "")).strip(),
-        "tags": json.dumps([str(t) for t in keep("tags", [])]),
-        "remotes": json.dumps(clean_remotes(data["remotes"]) if "remotes" in data else old["remotes"] if old else []),
-        "agents": json.dumps([str(a) for a in keep("agents", [])]),
-        "name": name, "t": now(),
-    }
-    # Where it is checked out: the CLI says which machine and which path, one machine at a time.
-    checkouts = dict(old["checkouts"]) if old else {}
-    checkout = data.get("checkout")
-    if isinstance(checkout, dict) and str(checkout.get("machine", "")).strip():
-        checkouts[str(checkout["machine"]).strip()[:100]] = {"path": str(checkout.get("path", ""))[:500], "seen": now()}
-    fields["checkouts"] = json.dumps(checkouts)
-    with db() as c:
-        if old:
-            c.execute("UPDATE projects SET namespace=:namespace, description=:description, language=:language, tags=:tags, "
-                      "remotes=:remotes, checkouts=:checkouts, agents=:agents, updated=:t WHERE name=:name", fields)
-        else:
-            c.execute("INSERT INTO projects (name, namespace, description, language, tags, remotes, checkouts, agents, created, updated) "
-                      "VALUES (:name, :namespace, :description, :language, :tags, :remotes, :checkouts, :agents, :t, :t)", fields)
-    return project(name)
+    with VAULT_LOCK:
+        old = _read_project(name)
+        keep = lambda key, default: data[key] if key in data else (old[key] if old else default)
+        t = now()
+        pobj = {
+            "name": name,
+            "namespace": str(keep("namespace", "")).strip(),
+            "description": str(keep("description", "")).strip(),
+            "language": str(keep("language", "")).strip(),
+            "tags": [str(x) for x in keep("tags", [])],
+            "remotes": clean_remotes(data["remotes"]) if "remotes" in data else (old["remotes"] if old else []),
+            "agents": [str(a) for a in keep("agents", [])],
+            "created": old["created"] if old else t,
+            "updated": t,
+        }
+        pdir = os.path.join(VAULT, "projects", name)
+        _atomic_write(os.path.join(pdir, "project.json"), json.dumps(pobj, indent=2) + "\n")
+        checkout = data.get("checkout")
+        if isinstance(checkout, dict) and str(checkout.get("machine", "")).strip():
+            machine = sanitize_skill_name(str(checkout["machine"]).strip()[:100])
+            co = {"path": str(checkout.get("path", ""))[:500], "seen": t}
+            _atomic_write(os.path.join(pdir, "checkouts", f"{machine}.json"), json.dumps(co, indent=2) + "\n")
+        vault_commit(f"project({name}):update")
+        return _read_project(name)
 
 
 def delete_project(name):
-    with db() as c:
-        c.execute("DELETE FROM projects WHERE name = ?", (name,))
-        c.execute("DELETE FROM bundles WHERE kind IN ('doc', 'rule') AND name = ?", (name,))
+    with VAULT_LOCK:
+        pdir = os.path.join(VAULT, "projects", name)
+        if os.path.isdir(pdir):
+            shutil.rmtree(pdir)
+            vault_commit(f"project({name}):delete")
 
 
-def next_number(c, table, pid):
-    return c.execute(f"SELECT COALESCE(MAX(number), 0) + 1 FROM {table} WHERE project = ?", (pid,)).fetchone()[0]
+def _raw_plans(pname):
+    pdir = os.path.join(VAULT, "projects", pname, "plans")
+    out = []
+    if not os.path.isdir(pdir):
+        return out
+    for fname in sorted(os.listdir(pdir)):
+        if not fname.endswith(".md"):
+            continue
+        with open(os.path.join(pdir, fname), encoding="utf-8", errors="replace") as handle:
+            meta, body = _parse_md_front(handle.read())
+        num = int(meta.get("number") or 0)
+        if num <= 0:
+            continue
+        out.append({
+            "id": num, "project": pname, "project_name": pname, "number": num,
+            "title": str(meta.get("title", "")), "notes": body, "state": str(meta.get("state", "open")),
+            "created": str(meta.get("created", "")), "updated": str(meta.get("updated", "")),
+        })
+    return out
 
 
-TASK_SELECT = """SELECT t.*, p.name AS project_name, l.number AS plan_number, l.title AS plan_title FROM tasks t
-  JOIN projects p ON p.id = t.project LEFT JOIN plans l ON l.id = t.plan"""
+def _raw_tasks(pname):
+    tdir = os.path.join(VAULT, "projects", pname, "tasks")
+    out = []
+    if not os.path.isdir(tdir):
+        return out
+    pmap = {l["number"]: l["title"] for l in _raw_plans(pname)}
+    for fname in sorted(os.listdir(tdir)):
+        if not fname.endswith(".md"):
+            continue
+        with open(os.path.join(tdir, fname), encoding="utf-8", errors="replace") as handle:
+            meta, body = _parse_md_front(handle.read())
+        num = int(meta.get("number") or 0)
+        if num <= 0:
+            continue
+        pnum = int(meta.get("plan") or 0)
+        if pnum not in pmap:
+            pnum = 0
+        out.append({
+            "id": num, "project": pname, "project_name": pname, "number": num,
+            "plan": pnum or None, "plan_number": pnum or None, "plan_title": pmap.get(pnum),
+            "title": str(meta.get("title", "")), "notes": body, "state": str(meta.get("state", "todo")),
+            "priority": int(meta.get("priority", 1)), "due": str(meta.get("due", "")),
+            "issue": int(meta.get("issue") or 0), "created": str(meta.get("created", "")),
+            "updated": str(meta.get("updated", "")), "done_at": str(meta.get("done_at", "")),
+        })
+    return out
 
 
 def tasks(pname=None, *, plan=None, state=None):
-    where, args = [], []
-    if pname:
-        where.append("p.name = ?"); args.append(pname)
-    if plan:
-        where.append("l.number = ?"); args.append(int(plan))
-    if state:
-        where.append("t.state = ?"); args.append(state)
-    sql = TASK_SELECT + (" WHERE " + " AND ".join(where) if where else "") + \
-        " ORDER BY t.priority DESC, CASE t.due WHEN '' THEN 1 ELSE 0 END, t.due, t.number"
-    with db() as c:
-        return [dict(r) for r in c.execute(sql, args)]
+    with VAULT_LOCK:
+        pnames = [pname] if pname else [p["name"] for p in projects()]
+        out = []
+        for name in pnames:
+            for t in _raw_tasks(name):
+                if plan is not None and t["plan_number"] != int(plan):
+                    continue
+                if state and t["state"] != state:
+                    continue
+                out.append(t)
+        out.sort(key=lambda t: (-t["priority"], 1 if not t["due"] else 0, t["due"], t["number"]))
+        return out
 
 
 def task(pname, number):
-    with db() as c:
-        row = c.execute(TASK_SELECT + " WHERE p.name = ? AND t.number = ?", (pname, int(number))).fetchone()
-    return dict(row) if row else None
+    with VAULT_LOCK:
+        for t in _raw_tasks(pname):
+            if t["number"] == int(number):
+                return t
+        return None
 
 
-def plan_id(pid, value):
+def plan_id(pname, value):
     """A plan of this project, by number or title."""
     if value in (None, ""):
         return None
-    with db() as c:
-        if isinstance(value, int) or str(value).isdigit():
-            row = c.execute("SELECT id FROM plans WHERE project = ? AND number = ?", (pid, int(value))).fetchone()
-        else:
-            row = c.execute("SELECT id FROM plans WHERE project = ? AND lower(title) = lower(?)", (pid, str(value))).fetchone()
-    if not row:
-        raise ValueError(f"this project has no plan {value}")
-    return row[0]
+    all_plans = _raw_plans(pname)
+    if isinstance(value, int) or str(value).isdigit():
+        for l in all_plans:
+            if l["number"] == int(value):
+                return l["number"]
+    else:
+        for l in all_plans:
+            if l["title"].lower() == str(value).lower():
+                return l["number"]
+    raise ValueError(f"this project has no plan {value}")
 
 
 def save_task(pname, data, number=None):
-    p = need_project(pname)
-    old = task(pname, number) if number else None
-    if number and not old:
-        raise LookupError("no such task")
-    pick = lambda key, default: data[key] if key in data else (old[key] if old else default)
-    title = str(pick("title", "")).strip()
-    if not title:
-        raise ValueError("a task needs a title")
-    state = str(pick("state", "todo"))
-    if state not in STATE_NAMES:
-        raise ValueError("state is todo, doing or done")
-    priority = int(pick("priority", 1))
-    if priority not in PRIORITIES:
-        raise ValueError("priority is 0, 1 or 2")
-    issue = str(pick("issue", 0) or 0).strip().lstrip("#")
-    if not issue.isdigit():
-        raise ValueError("an issue is its number")
-    row = {"title": title, "notes": str(pick("notes", "")), "state": state, "priority": priority,
-           "due": str(pick("due", "")).strip(), "project": p["id"], "t": now(), "issue": int(issue),
-           "plan": plan_id(p["id"], data["plan"]) if "plan" in data else (old["plan"] if old else None)}
-    row["done_at"] = (old["done_at"] if old and old["state"] == "done" else row["t"]) if state == "done" else ""
-    with db() as c:
-        if old:
-            c.execute("UPDATE tasks SET title=:title, notes=:notes, state=:state, priority=:priority, due=:due, "
-                      "plan=:plan, issue=:issue, updated=:t, done_at=:done_at WHERE id=:id", {**row, "id": old["id"]})
-            number = old["number"]
-        else:
-            number = next_number(c, "tasks", p["id"])
-            c.execute("INSERT INTO tasks (project, number, title, notes, state, priority, due, plan, issue, created, updated, done_at) "
-                      "VALUES (:project, :number, :title, :notes, :state, :priority, :due, :plan, :issue, :t, :t, :done_at)",
-                      {**row, "number": number})
-    saved = task(pname, number)
-    # Done or reopened: the linked issue follows.
+    with VAULT_LOCK:
+        need_project(pname)
+        old = task(pname, number) if number else None
+        if number and not old:
+            raise LookupError("no such task")
+        pick = lambda key, default: data[key] if key in data else (old[key] if old else default)
+        title = str(pick("title", "")).strip()
+        if not title:
+            raise ValueError("a task needs a title")
+        state = str(pick("state", "todo"))
+        if state not in STATE_NAMES:
+            raise ValueError("state is todo, doing or done")
+        priority = int(pick("priority", 1))
+        if priority not in PRIORITIES:
+            raise ValueError("priority is 0, 1 or 2")
+        issue = str(pick("issue", 0) or 0).strip().lstrip("#")
+        if not issue.isdigit():
+            raise ValueError("an issue is its number")
+        t = now()
+        pnum = plan_id(pname, data["plan"]) if "plan" in data else (old["plan_number"] if old else None)
+        num = old["number"] if old else (max((x["number"] for x in _raw_tasks(pname)), default=0) + 1)
+        done_at = (old["done_at"] if old and old["state"] == "done" else t) if state == "done" else ""
+        rec = {
+            "number": num, "title": title, "notes": str(pick("notes", "")), "state": state,
+            "priority": priority, "due": str(pick("due", "")).strip(), "plan_number": pnum or 0,
+            "issue": int(issue), "created": old["created"] if old else t, "updated": t, "done_at": done_at,
+        }
+        _write_task_file(pname, rec)
+        vault_commit(f"todo({pname}):#{num}")
+        saved = task(pname, num)
     if saved["issue"] and old and (old["state"] == "done") != (state == "done"):
         sync_issue(saved, state)
     return saved
 
 
 def delete_task(pname, number):
-    with db() as c:
-        c.execute("DELETE FROM tasks WHERE number = ? AND project = (SELECT id FROM projects WHERE name = ?)", (int(number), pname))
+    with VAULT_LOCK:
+        path = os.path.join(VAULT, "projects", pname, "tasks", f"{int(number)}.md")
+        if os.path.isfile(path):
+            os.remove(path)
+            vault_commit(f"todo({pname}):delete #{int(number)}")
 
 
 def quick_text(text, defaults=None):
@@ -313,75 +648,105 @@ def quick_text(text, defaults=None):
     return data
 
 
-PLAN_SELECT = """SELECT l.*, p.name AS project_name,
-  (SELECT count(*) FROM tasks t WHERE t.plan = l.id) AS total,
-  (SELECT count(*) FROM tasks t WHERE t.plan = l.id AND t.state = 'done') AS done
-  FROM plans l JOIN projects p ON p.id = l.project"""
-
-
 def plans(pname):
-    with db() as c:
-        return [dict(r) for r in c.execute(PLAN_SELECT + " WHERE p.name = ? ORDER BY l.state DESC, l.number DESC", (pname,))]
+    with VAULT_LOCK:
+        all_tasks = _raw_tasks(pname)
+        out = []
+        for l in _raw_plans(pname):
+            mine = [t for t in all_tasks if t["plan_number"] == l["number"]]
+            l["total"] = len(mine)
+            l["done"] = sum(1 for t in mine if t["state"] == "done")
+            out.append(l)
+        out.sort(key=lambda l: (l["state"] != "open", -l["number"]))
+        return out
 
 
 def plan(pname, number):
-    with db() as c:
-        row = c.execute(PLAN_SELECT + " WHERE p.name = ? AND l.number = ?", (pname, int(number))).fetchone()
-    return dict(row) if row else None
+    with VAULT_LOCK:
+        for l in plans(pname):
+            if l["number"] == int(number):
+                return l
+        return None
 
 
 def save_plan(pname, data, number=None):
-    p = need_project(pname)
-    old = plan(pname, number) if number else None
-    if number and not old:
-        raise LookupError("no such plan")
-    pick = lambda key, default: data[key] if key in data else (old[key] if old else default)
-    title = str(pick("title", "")).strip()
-    if not title:
-        raise ValueError("a plan needs a title")
-    state = str(pick("state", "open"))
-    if state not in ("open", "closed"):
-        raise ValueError("a plan is open or closed")
-    row = {"title": title, "notes": str(pick("notes", "")), "state": state, "t": now(), "project": p["id"]}
-    with db() as c:
-        if old:
-            c.execute("UPDATE plans SET title=:title, notes=:notes, state=:state, updated=:t WHERE id=:id", {**row, "id": old["id"]})
-            number = old["number"]
-        else:
-            number = next_number(c, "plans", p["id"])
-            c.execute("INSERT INTO plans (project, number, title, notes, state, created, updated) "
-                      "VALUES (:project, :number, :title, :notes, :state, :t, :t)", {**row, "number": number})
-    return plan(pname, number)
+    with VAULT_LOCK:
+        need_project(pname)
+        old = plan(pname, number) if number else None
+        if number and not old:
+            raise LookupError("no such plan")
+        pick = lambda key, default: data[key] if key in data else (old[key] if old else default)
+        title = str(pick("title", "")).strip()
+        if not title:
+            raise ValueError("a plan needs a title")
+        state = str(pick("state", "open"))
+        if state not in ("open", "closed"):
+            raise ValueError("a plan is open or closed")
+        t = now()
+        num = old["number"] if old else (max((x["number"] for x in _raw_plans(pname)), default=0) + 1)
+        rec = {
+            "number": num, "title": title, "notes": str(pick("notes", "")), "state": state,
+            "created": old["created"] if old else t, "updated": t,
+        }
+        _write_plan_file(pname, rec)
+        vault_commit(f"plan({pname}):#{num}")
+        return plan(pname, num)
 
 
 def delete_plan(pname, number):
-    with db() as c:
-        c.execute("DELETE FROM plans WHERE number = ? AND project = (SELECT id FROM projects WHERE name = ?)", (int(number), pname))
+    with VAULT_LOCK:
+        path = os.path.join(VAULT, "projects", pname, "plans", f"{int(number)}.md")
+        if os.path.isfile(path):
+            os.remove(path)
+            vault_commit(f"plan({pname}):delete #{int(number)}")
 
 
 TOKEN_SCOPES = {"full": "read and change", "read": "read only"}
+
+
+def list_tokens():
+    with VAULT_LOCK:
+        return list(_secrets_load()["tokens"])
+
+
+def revoke_token(tid):
+    with VAULT_LOCK:
+        sec = _secrets_load()
+        sec["tokens"] = [t for t in sec["tokens"] if t["id"] != int(tid)]
+        _secrets_save(sec)
 
 
 def make_token(name, scope="full", days=0):
     """A token for the CLI. A read token can only ask; days > 0 makes it stop working after that."""
     raw = "work_" + secrets.token_urlsafe(32)
     expires = (datetime.now(timezone.utc) + timedelta(days=int(days))).strftime("%Y-%m-%dT%H:%M:%SZ") if int(days or 0) > 0 else ""
-    with db() as c:
-        c.execute("INSERT INTO tokens (name, hash, created, scope, expires) VALUES (?, ?, ?, ?, ?)",
-                  (name.strip() or "cli", hashlib.sha256(raw.encode()).hexdigest(), now(),
-                   scope if scope in TOKEN_SCOPES else "full", expires))
+    with VAULT_LOCK:
+        sec = _secrets_load()
+        tid = sec["next_token_id"]
+        sec["next_token_id"] = tid + 1
+        sec["tokens"].append({
+            "id": tid, "name": name.strip() or "cli", "hash": hashlib.sha256(raw.encode()).hexdigest(),
+            "created": now(), "used": "", "scope": scope if scope in TOKEN_SCOPES else "full",
+            "expires": expires, "machine": "",
+        })
+        _secrets_save(sec)
     return raw
 
 
 def check_token(raw, machine=""):
     """The token's scope, or None when it is unknown or expired. Notes when and from where it was used."""
     digest = hashlib.sha256(raw.encode()).hexdigest()
-    with db() as c:
-        row = c.execute("SELECT id, scope, expires FROM tokens WHERE hash = ?", (digest,)).fetchone()
-        if not row or (row["expires"] and row["expires"] < now()):
-            return None
-        c.execute("UPDATE tokens SET used = ?, machine = ? WHERE id = ?", (now(), machine[:64] or "", row["id"]))
-    return row["scope"]
+    with VAULT_LOCK:
+        sec = _secrets_load()
+        for tok in sec["tokens"]:
+            if tok["hash"] == digest:
+                if tok.get("expires") and tok["expires"] < now():
+                    return None
+                tok["used"] = now()
+                tok["machine"] = machine[:64] or ""
+                _secrets_save(sec)
+                return tok.get("scope", "full")
+        return None
 
 
 # --- What the forge and the builder say about a project. ------------------------------
@@ -1189,8 +1554,7 @@ def settings_page(name, fresh=None):
         return item(site_ui.icon("key"), e(r["name"]), f'made {e(ago(r["created"]))} · {used} · {expiry}',
                     f'{badges}<form method=post action="/settings"><input type=hidden name=revoke value={r["id"]}>'
                     f'<button class="danger small">Revoke</button></form>', i=i)
-    with db() as c:
-        rows = [token_row(i, r) for i, r in enumerate(c.execute("SELECT * FROM tokens ORDER BY id"))]
+    rows = [token_row(i, r) for i, r in enumerate(list_tokens())]
     shown = (box("New token", f'<p style="margin-top:0">Copy it now; it is not shown again.</p><div class=token>{e(fresh)}</div>'
                  f'<p class=mute style="margin-bottom:0">On your machine: <code>work server login https://{e(DOMAIN)} --token …</code></p>', "key")
              + '<div style="height:var(--s4)"></div>') if fresh else ""
@@ -1280,18 +1644,38 @@ You are {name}. Say what you are for, how you work, and what you never do.
 }
 
 
-def migrate_bundles(c):
-    """Templates were stored on their own before skills joined them."""
-    old = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    if "templates" not in old:
-        return
-    for t in c.execute("SELECT * FROM templates").fetchall():
-        bid = c.execute("INSERT INTO bundles (kind, name, description, created, updated) VALUES ('template', ?, ?, ?, ?)",
-                        (t["name"], t["description"], t["created"], t["updated"])).lastrowid
-        c.execute("INSERT INTO bundle_files (bundle, path, data, mode, updated) "
-                  "SELECT ?, path, data, mode, updated FROM template_files WHERE template = ?", (bid, t["id"]))
-    c.execute("DROP TABLE template_files")
-    c.execute("DROP TABLE templates")
+def _bundle_dir(kind, name):
+    if kind in ("template", "skill", "agent"):
+        return os.path.join(VAULT, KINDS[kind]["plural"], name)
+    if kind == "doc":
+        return os.path.join(VAULT, "projects", name, "docs")
+    if kind == "rule":
+        if name == GLOBAL_RULES:
+            return os.path.join(VAULT, "rules", GLOBAL_RULES)
+        return os.path.join(VAULT, "projects", name, "rules")
+    raise ValueError(f"unknown bundle kind: {kind}")
+
+
+def _bundle_names(kind):
+    if kind in ("template", "skill", "agent"):
+        root = os.path.join(VAULT, KINDS[kind]["plural"])
+        if not os.path.isdir(root):
+            return []
+        return sorted(d for d in os.listdir(root) if not d.startswith(".") and os.path.isdir(os.path.join(root, d)))
+    if kind == "doc":
+        proot = os.path.join(VAULT, "projects")
+        if not os.path.isdir(proot):
+            return []
+        return sorted(d for d in os.listdir(proot) if os.path.isdir(os.path.join(proot, d, "docs")))
+    if kind == "rule":
+        out = []
+        if os.path.isdir(os.path.join(VAULT, "rules", GLOBAL_RULES)):
+            out.append(GLOBAL_RULES)
+        proot = os.path.join(VAULT, "projects")
+        if os.path.isdir(proot):
+            out.extend(d for d in sorted(os.listdir(proot)) if os.path.isdir(os.path.join(proot, d, "rules")))
+        return sorted(set(out))
+    return []
 
 
 def clean_path(path):
@@ -1329,7 +1713,6 @@ def described(kind, files):
     if kind in ("skill", "agent"):
         return frontmatter_description(manifest.decode(errors="replace"))
     if kind in ("doc", "rule"):
-        # The README's first line of prose.
         for line in manifest.decode(errors="replace").splitlines():
             if line.strip() and not line.lstrip().startswith(("#", "<", "!", "---")):
                 return line.strip()[:200]
@@ -1338,32 +1721,94 @@ def described(kind, files):
     return match[1].decode(errors="replace") if match else ""
 
 
-def bundles_all(kind):
-    with db() as c:
-        rows = c.execute("""SELECT b.*, count(f.id) AS files, COALESCE(sum(length(f.data)), 0) AS size FROM bundles b
-                            LEFT JOIN bundle_files f ON f.bundle = b.id WHERE b.kind = ? GROUP BY b.id ORDER BY b.name""",
-                         (kind,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-def bundle_row(kind, name):
-    with db() as c:
-        row = c.execute("SELECT * FROM bundles WHERE kind = ? AND name = ?", (kind, name)).fetchone()
-    return dict(row) if row else None
+def _iso_mtime(path):
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except OSError:
+        return now()
 
 
 def bundle_files(kind, name, with_data=False):
-    cols = "f.path, f.mode, f.updated, length(f.data) AS size" + (", f.data" if with_data else "")
-    with db() as c:
-        return [dict(r) for r in c.execute(f"SELECT {cols} FROM bundle_files f JOIN bundles b ON b.id = f.bundle "
-                                           "WHERE b.kind = ? AND b.name = ? ORDER BY f.path", (kind, name))]
+    with VAULT_LOCK:
+        bdir = _bundle_dir(kind, name)
+        if not os.path.isdir(bdir):
+            return []
+        out = []
+        for root, dirs, names in os.walk(bdir):
+            dirs[:] = sorted(d for d in dirs if d != ".git")
+            for fname in sorted(names):
+                full = os.path.join(root, fname)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                rel = os.path.relpath(full, bdir).replace("\\", "/")
+                st = os.stat(full)
+                entry = {
+                    "path": rel,
+                    "mode": 0o755 if (st.st_mode & 0o111) else 0o644,
+                    "updated": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "size": st.st_size,
+                }
+                if with_data:
+                    with open(full, "rb") as handle:
+                        entry["data"] = handle.read()
+                out.append(entry)
+        out.sort(key=lambda f: f["path"])
+        return out
+
+
+def bundle_row(kind, name):
+    if not name or "/" in name or name in (".", ".."):
+        return None
+    with VAULT_LOCK:
+        bdir = _bundle_dir(kind, name)
+        if not os.path.isdir(bdir):
+            return None
+        files = bundle_files(kind, name, with_data=False)
+        manifest_path = os.path.join(bdir, KINDS[kind]["manifest"])
+        desc = ""
+        if os.path.isfile(manifest_path):
+            with open(manifest_path, "rb") as handle:
+                desc = described(kind, [{"path": KINDS[kind]["manifest"], "data": handle.read()}])
+        updated = max((f["updated"] for f in files), default=_iso_mtime(bdir))
+        return {
+            "id": f"{kind}:{name}", "kind": kind, "name": name, "description": desc,
+            "created": updated, "updated": updated,
+            "files": len(files), "size": sum(f["size"] for f in files),
+        }
+
+
+def bundles_all(kind):
+    with VAULT_LOCK:
+        out = []
+        for name in _bundle_names(kind):
+            row = bundle_row(kind, name)
+            if row:
+                out.append(row)
+        return out
 
 
 def bundle_file(kind, name, path):
-    with db() as c:
-        row = c.execute("SELECT f.* FROM bundle_files f JOIN bundles b ON b.id = f.bundle "
-                        "WHERE b.kind = ? AND b.name = ? AND f.path = ?", (kind, name, path)).fetchone()
-    return dict(row) if row else None
+    with VAULT_LOCK:
+        bdir = _bundle_dir(kind, name)
+        if not os.path.isdir(bdir):
+            return None
+        try:
+            clean = clean_path(path)
+        except ValueError:
+            return None
+        full = os.path.join(bdir, clean)
+        if os.path.islink(full) or not os.path.isfile(full):
+            return None
+        st = os.stat(full)
+        with open(full, "rb") as handle:
+            data = handle.read()
+        return {
+            "path": clean,
+            "data": data,
+            "mode": 0o755 if (st.st_mode & 0o111) else 0o644,
+            "updated": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "size": len(data),
+        }
 
 
 def bundle_hash(files):
@@ -1391,48 +1836,53 @@ def check_name(kind, name):
 
 def create_bundle(kind, name, description=""):
     check_name(kind, name)
-    if bundle_row(kind, name):
-        raise ValueError(f"there is already a {kind} named {name}")
-    with db() as c:
-        bid = c.execute("INSERT INTO bundles (kind, name, description, created, updated) VALUES (?, ?, ?, ?, ?)",
-                        (kind, name, description, now(), now())).lastrowid
+    with VAULT_LOCK:
+        if bundle_row(kind, name):
+            raise ValueError(f"there is already a {kind} named {name}")
+        bdir = _bundle_dir(kind, name)
+        os.makedirs(bdir, exist_ok=True)
         if name != KINDS[kind]["shared"]:
             starter = STARTERS[kind].format(name=name, description=description.replace('"', "'") or "What it does, and when to use it")
-            c.execute("INSERT INTO bundle_files (bundle, path, data, mode, updated) VALUES (?, ?, ?, 420, ?)",
-                      (bid, KINDS[kind]["manifest"], starter.encode(), now()))
-    return bundle_row(kind, name)
-
-
-def touch_bundle(c, kind, bid):
-    files = [dict(r) for r in c.execute("SELECT path, data FROM bundle_files WHERE bundle = ?", (bid,))]
-    c.execute("UPDATE bundles SET updated = ?, description = ? WHERE id = ?", (now(), described(kind, files), bid))
+            _atomic_write(os.path.join(bdir, KINDS[kind]["manifest"]), starter.encode())
+            os.chmod(os.path.join(bdir, KINDS[kind]["manifest"]), 0o644)
+        vault_commit(f"{kind}({name}):create")
+        return bundle_row(kind, name)
 
 
 def save_bundle_file(kind, name, path, data, mode=None, rename=None):
-    b = need_bundle(kind, name)
-    path = clean_path(path)
-    if len(data) > MAX_FILE:
-        raise ValueError("a file is at most 4 MB")
-    target = clean_path(rename) if rename else path
-    with db() as c:
-        old = c.execute("SELECT mode FROM bundle_files WHERE bundle = ? AND path = ?", (b["id"], path)).fetchone()
-        keep = mode if mode is not None else (old[0] if old else 420)
+    with VAULT_LOCK:
+        need_bundle(kind, name)
+        path = clean_path(path)
+        if len(data) > MAX_FILE:
+            raise ValueError("a file is at most 4 MB")
+        target = clean_path(rename) if rename else path
+        bdir = _bundle_dir(kind, name)
+        old_full = os.path.join(bdir, path)
+        new_full = os.path.join(bdir, target)
+        old_mode = 0o755 if (os.path.isfile(old_full) and os.access(old_full, os.X_OK)) else 0o644
+        keep = (0o755 if (mode & 0o111) else 0o644) if mode is not None else old_mode
         if target != path:
-            if c.execute("SELECT 1 FROM bundle_files WHERE bundle = ? AND path = ?", (b["id"], target)).fetchone():
+            if os.path.isfile(new_full):
                 raise ValueError(f"{target} already exists")
-            c.execute("DELETE FROM bundle_files WHERE bundle = ? AND path = ?", (b["id"], path))
-        c.execute("INSERT INTO bundle_files (bundle, path, data, mode, updated) VALUES (?, ?, ?, ?, ?) "
-                  "ON CONFLICT (bundle, path) DO UPDATE SET data = excluded.data, mode = excluded.mode, updated = excluded.updated",
-                  (b["id"], target, data, keep, now()))
-        touch_bundle(c, kind, b["id"])
-    return target
+            if os.path.isfile(old_full):
+                os.remove(old_full)
+        _atomic_write(new_full, data)
+        os.chmod(new_full, keep)
+        vault_commit(f"{kind}({name}):save {target}")
+        return target
 
 
 def delete_bundle_file(kind, name, path):
-    b = need_bundle(kind, name)
-    with db() as c:
-        c.execute("DELETE FROM bundle_files WHERE bundle = ? AND (path = ? OR path LIKE ?)", (b["id"], path, path + "/%"))
-        touch_bundle(c, kind, b["id"])
+    with VAULT_LOCK:
+        need_bundle(kind, name)
+        clean = clean_path(path)
+        bdir = _bundle_dir(kind, name)
+        full = os.path.join(bdir, clean)
+        if os.path.isdir(full):
+            shutil.rmtree(full)
+        elif os.path.isfile(full):
+            os.remove(full)
+        vault_commit(f"{kind}({name}):delete {clean}")
 
 
 def replace_bundle(kind, name, files):
@@ -1443,30 +1893,37 @@ def replace_bundle(kind, name, files):
         data = base64.b64decode(f.get("data", ""))
         if len(data) > MAX_FILE:
             raise ValueError(f"{f.get('path')} is over 4 MB")
-        clean.append((clean_path(f["path"]), data, int(f.get("mode", 420)) & 0o777))
-    if not bundle_row(kind, name):
-        create_bundle(kind, name)
-    b = bundle_row(kind, name)
-    with db() as c:
-        c.execute("DELETE FROM bundle_files WHERE bundle = ?", (b["id"],))
-        c.executemany("INSERT INTO bundle_files (bundle, path, data, mode, updated) VALUES (?, ?, ?, ?, ?)",
-                      [(b["id"], p, d, m, now()) for p, d, m in clean])
-        touch_bundle(c, kind, b["id"])
-    return bundle_view(kind, name)
+        clean.append((clean_path(f["path"]), data, 0o755 if (int(f.get("mode", 420)) & 0o111) else 0o644))
+    with VAULT_LOCK:
+        bdir = _bundle_dir(kind, name)
+        if os.path.isdir(bdir):
+            shutil.rmtree(bdir)
+        os.makedirs(bdir, exist_ok=True)
+        for rel, data, mode in clean:
+            full = os.path.join(bdir, rel)
+            _atomic_write(full, data)
+            os.chmod(full, mode)
+        vault_commit(f"{kind}({name}):update")
+        return bundle_view(kind, name)
 
 
 def rename_bundle(kind, name, new):
-    b = need_bundle(kind, name)
-    check_name(kind, new)
-    if new != name and bundle_row(kind, new):
-        raise ValueError(f"there is already a {kind} named {new}")
-    with db() as c:
-        c.execute("UPDATE bundles SET name = ?, updated = ? WHERE id = ?", (new, now(), b["id"]))
+    with VAULT_LOCK:
+        need_bundle(kind, name)
+        check_name(kind, new)
+        if new != name and bundle_row(kind, new):
+            raise ValueError(f"there is already a {kind} named {new}")
+        if new != name:
+            os.rename(_bundle_dir(kind, name), _bundle_dir(kind, new))
+            vault_commit(f"{kind}({name}):rename to {new}")
 
 
 def delete_bundle(kind, name):
-    with db() as c:
-        c.execute("DELETE FROM bundles WHERE kind = ? AND name = ?", (kind, name))
+    with VAULT_LOCK:
+        bdir = _bundle_dir(kind, name)
+        if os.path.isdir(bdir):
+            shutil.rmtree(bdir)
+            vault_commit(f"{kind}({name}):delete")
 
 
 def bundle_view(kind, name, with_data=False):
@@ -1788,8 +2245,19 @@ def group_custom_picks(base_dir, picks, fallback_name, custom_name=""):
     return groups
 
 
+def _origin_entry(meta, rel_subpath, picked_files):
+    payload = json.dumps({
+        "url": meta.get("url", ""),
+        "ref": meta.get("ref", ""),
+        "subpath": rel_subpath,
+        "files": sorted(picked_files),
+    }, indent=2) + "\n"
+    return {"path": ".work-origin.json", "mode": 0o644, "data": base64.b64encode(payload.encode()).decode()}
+
+
 def import_staged_skills(token, raw):
     stage_dir, base_dir, meta = staged_import(token)
+    repo_root = os.path.join(stage_dir, "repo")
     fallback = sanitize_skill_name(os.path.basename(meta["subpath"])) if meta.get("subpath") else meta["repo_name"]
     discovered = {sk["id"]: sk for sk in discover_staged_skills(base_dir, fallback)}
     imported = []
@@ -1805,6 +2273,8 @@ def import_staged_skills(token, raw):
             check_name("skill", target_name)
             skill_dir = os.path.join(base_dir, sk["rel_dir"]) if sk["rel_dir"] else base_dir
             files = read_selected_bundle_files(skill_dir, picked)
+            rel_sub = os.path.relpath(skill_dir, repo_root).replace("\\", "/")
+            files.append(_origin_entry(meta, "" if rel_sub == "." else rel_sub, [f["path"] for f in files]))
             replace_bundle("skill", target_name, files)
             imported.append(target_name)
 
@@ -1813,6 +2283,8 @@ def import_staged_skills(token, raw):
         for cname, cdir, cfiles in group_custom_picks(base_dir, custom_picks, fallback, custom_name):
             check_name("skill", cname)
             files = read_selected_bundle_files(cdir, cfiles)
+            rel_sub = os.path.relpath(cdir, repo_root).replace("\\", "/")
+            files.append(_origin_entry(meta, "" if rel_sub == "." else rel_sub, [f["path"] for f in files]))
             replace_bundle("skill", cname, files)
             imported.append(cname)
 
@@ -1822,6 +2294,23 @@ def import_staged_skills(token, raw):
         if imported:
             shutil.rmtree(stage_dir, ignore_errors=True)
     return imported
+
+
+def refresh_skill_from_origin(name):
+    need_bundle("skill", name)
+    orig = bundle_file("skill", name, ".work-origin.json")
+    if not orig:
+        raise ValueError(f"{name} was not imported from a git repository")
+    meta = json.loads(orig["data"].decode(errors="replace"))
+    token = stage_skill_repo(meta.get("url", ""), meta.get("ref", ""), meta.get("subpath", ""))
+    stage_dir, base_dir, staged_meta = staged_import(token)
+    try:
+        all_files = [f["path"] for f in collect_dir_files(base_dir)]
+        files = read_selected_bundle_files(base_dir, all_files)
+        files.append(_origin_entry(staged_meta, meta.get("subpath", ""), [f["path"] for f in files]))
+        replace_bundle("skill", name, files)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 # --- Agents: profiles for coding agents, written once, translated for each tool. -----
@@ -2114,29 +2603,33 @@ def rules_render(name):
 
 def search(q, limit=40):
     """Projects, tasks, plans and the files of docs, rules, agents, skills and templates that mention q."""
-    like = f"%{q.strip()}%"
-    out = {"projects": [], "tasks": [], "plans": [], "files": []}
-    if len(q.strip()) < 2:
-        return out
-    with db() as c:
-        out["projects"] = [dict(r) for r in c.execute(
-            "SELECT name, namespace, description FROM projects WHERE name LIKE ? OR description LIKE ? LIMIT ?", (like, like, limit))]
-        out["tasks"] = [dict(r) for r in c.execute(
-            "SELECT t.number, t.title, t.state, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project "
-            "WHERE t.title LIKE ? OR t.notes LIKE ? ORDER BY t.state = 'done', t.updated DESC LIMIT ?", (like, like, limit))]
-        out["plans"] = [dict(r) for r in c.execute(
-            "SELECT l.number, l.title, l.state, p.name AS project FROM plans l JOIN projects p ON p.id = l.project "
-            "WHERE l.title LIKE ? OR l.notes LIKE ? LIMIT ?", (like, like, limit))]
-        rows = c.execute(
-            "SELECT b.kind, b.name, f.path, f.data FROM bundle_files f JOIN bundles b ON b.id = f.bundle "
-            "WHERE f.path LIKE ? OR (length(f.data) < 1048576 AND CAST(f.data AS TEXT) LIKE ?) "
-            "ORDER BY b.kind, b.name, f.path LIMIT ?", (like, like, limit)).fetchall()
     needle = q.strip().lower()
-    for r in rows:
-        text = r["data"].decode(errors="replace") if is_text(r["data"]) else ""
-        at = text.lower().find(needle)
-        snippet = re.sub(r"\s+", " ", text[max(0, at - 60): at + 100]).strip() if at >= 0 else ""
-        out["files"].append({"kind": r["kind"], "name": r["name"], "path": r["path"], "snippet": snippet})
+    out = {"projects": [], "tasks": [], "plans": [], "files": []}
+    if len(needle) < 2:
+        return out
+    for p in projects():
+        if needle in p["name"].lower() or needle in p["description"].lower():
+            if len(out["projects"]) < limit:
+                out["projects"].append({"name": p["name"], "namespace": p["namespace"], "description": p["description"]})
+        for t in tasks(p["name"]):
+            if needle in t["title"].lower() or needle in t["notes"].lower():
+                if len(out["tasks"]) < limit:
+                    out["tasks"].append({"number": t["number"], "title": t["title"], "state": t["state"], "project": p["name"]})
+        for l in plans(p["name"]):
+            if needle in l["title"].lower() or needle in l["notes"].lower():
+                if len(out["plans"]) < limit:
+                    out["plans"].append({"number": l["number"], "title": l["title"], "state": l["state"], "project": p["name"]})
+    out["tasks"].sort(key=lambda t: (t["state"] == "done", -t["number"]))
+    for kind in ("doc", "rule", "agent", "skill", "template"):
+        for b in bundles_all(kind):
+            for f in bundle_files(kind, b["name"], with_data=True):
+                if len(out["files"]) >= limit:
+                    break
+                text = f["data"].decode(errors="replace") if f["size"] < 1048576 and is_text(f["data"]) else ""
+                at = text.lower().find(needle)
+                if needle in f["path"].lower() or at >= 0:
+                    snippet = re.sub(r"\s+", " ", text[max(0, at - 60): at + 100]).strip() if at >= 0 else ""
+                    out["files"].append({"kind": kind, "name": b["name"], "path": f["path"], "snippet": snippet})
     return out
 
 
@@ -2363,8 +2856,23 @@ def burl(kind, name, rest=""):
 
 
 def bpage(kind, title, body, name, here):
-    active = "projects" if kind == "doc" else KINDS[kind]["plural"]
+    if kind == "doc":
+        active = "projects"
+    elif kind in ("agent", "skill", "rule"):
+        active = "agents"
+    else:
+        active = KINDS[kind]["plural"]
     return page(title, body + EDITOR_SCRIPT, name, here, active)
+
+
+def agents_hub_band(active_kind):
+    tabs = [
+        ("/agents", "Profiles", "user", len(bundles_all("agent")), None, active_kind == "agent"),
+        ("/skills", "Skills", "book", len(bundles_all("skill")), None, active_kind == "skill"),
+        ("/rules", "Rules", "check", len(bundles_all("rule")), None, active_kind == "rule"),
+    ]
+    head = f'<div class=head><div class=title>{site_ui.icon("user")}<span>Agents</span></div></div>'
+    return f'<div class=band>{head}{site_ui.tabs(tabs)}</div>'
 
 
 def shared_note(kind, bname):
@@ -2376,7 +2884,8 @@ def bundles_page(kind, name, query):
     every = bundles_all(kind)
     needle = (query.get("q") or [""])[0].strip().lower()
     shown = [b for b in every if not needle or needle in (b["name"] + " " + b["description"]).lower()]
-    band = site_ui.band(k["title"], k["icon"], summary=e(f"{len(every)} {k['plural']}"))
+    band = agents_hub_band(kind) if kind in ("agent", "skill", "rule") else site_ui.band(
+        k["title"], k["icon"], summary=e(f"{len(every)} {k['plural']}"))
     extra = btn("/skills/import", "Import", "download") if kind == "skill" else ""
     make = extra + btn(f"/{k['plural']}/new", f"New {kind}", "plus", primary=True)
     bar = (f'<div class=tb><form method=get class=joined><input name=q value="{e(needle)}" placeholder="Search {k["plural"]}…">'
@@ -2685,6 +3194,9 @@ def bundle_page(kind, name, bname, query):
     upload = (f'<form method=post action="{base}/upload" enctype="multipart/form-data">'
               f'<label class=btn style="cursor:pointer">{site_ui.icon("download")}Upload'
               f'<input type=file name=files multiple data-auto hidden></label></form>')
+    refresh = ""
+    if kind == "skill" and any(f["path"] == ".work-origin.json" for f in files):
+        refresh = f'<form method=post action="{base}/refresh"><button class=ghost>{site_ui.icon("download")}Refresh from git</button></form>'
     about = shared_note(kind, bname) or b["description"]
     head = f'<p class=mute style="margin:0 0 var(--s4)">{e(about)}</p>' if about and kind != "doc" else ""
     tree = (f'<div class="box tree dropzone" data-upload="{base}/upload">'
@@ -2697,7 +3209,7 @@ def bundle_page(kind, name, bname, query):
         edit_link = f'<a href="{burl(kind, bname, "/f/" + quote(readme["path"]) + "?edit=1")}">edit</a>'
         shown = (f'<div class=box style="margin-top:var(--s4)"><div class=bh>{MD_ICON}<b>{e(readme["path"])}</b>'
                  f'<span class=end>{edit_link}</span></div><div class="md bb">{render_md(data)}</div></div>')
-    body = bundle_band(kind, b, "files", files) + head + f'<div class=tb>{add}{upload}</div>' + tree + shown
+    body = bundle_band(kind, b, "files", files) + head + f'<div class=tb>{add}{upload}{refresh}</div>' + tree + shown
     return bpage(kind, bname, body, name, base)
 
 
@@ -2960,6 +3472,14 @@ class Handler(BaseHTTPRequestHandler):
         name = self.headers.get("X-Forwarded-Preferred-Username")
         parts = docs_parts(segments(self.path))
         body = self.raw_body()
+        if parts == ["webhook", "vault"]:
+            if WEBHOOK_SECRET:
+                sig = self.headers.get("X-Gitea-Signature", "")
+                want = hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
+                if not hmac.compare_digest(sig, want):
+                    return self.reply(403, "invalid signature", "text/plain")
+            pulled = vault_pull()
+            return self.json(200, {"pulled": pulled})
         if parts == ["render"]:
             text = (parse_qs(body.decode(errors="replace")).get("text") or [""])[0]
             return self.reply(200, render_md(text))
@@ -2987,6 +3507,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(imported) == 1:
                     return self.go(burl("skill", imported[0]))
                 return self.go("/skills")
+            if kind == "skill" and len(parts) == 3 and parts[2] == "refresh":
+                refresh_skill_from_origin(parts[1])
+                return self.go(burl("skill", parts[1]))
             if kind == "agent" and len(parts) == 3 and parts[2] == "profile":
                 need_bundle("agent", parts[1])
                 fields = {**f, "name": parts[1], "skills": raw.get("skills", [])}
@@ -3050,8 +3573,7 @@ class Handler(BaseHTTPRequestHandler):
                         CACHE.items.clear()
                     return self.go("/settings")
                 if f.get("revoke"):
-                    with db() as c:
-                        c.execute("DELETE FROM tokens WHERE id = ?", (int(f["revoke"]),))
+                    revoke_token(int(f["revoke"]))
                     return self.go("/settings")
                 days = f.get("days", "0")
                 return self.reply(200, settings_page(name, make_token(f.get("token", ""), f.get("scope", "full"), int(days) if days.isdigit() else 0)))
@@ -3260,7 +3782,22 @@ def seed(kind, source):
     return made
 
 
+def start_vault_poller(interval=60):
+    def loop():
+        while True:
+            time.sleep(interval)
+            try:
+                vault_pull()
+            except Exception:
+                pass
+    threading.Thread(target=loop, daemon=True).start()
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["export-vault"] and len(sys.argv) >= 4:
+        ok = migrate_sqlite_to_vault(sys.argv[2], sys.argv[3])
+        print("exported" if ok else "nothing to export")
+        sys.exit(0)
     initialize()
     if sys.argv[1:2] == ["seed"]:
         # work.py seed KIND DIR [KIND DIR ...]
@@ -3269,5 +3806,7 @@ if __name__ == "__main__":
             made = seed(kind, source)
             print(f"{kind}: {len(made)} imported" + (f" ({', '.join(made)})" if made else ""))
         sys.exit(0)
+    if _vault_has_remote():
+        start_vault_poller()
     host, port = LISTEN.rsplit(":", 1)
     ThreadingHTTPServer((host, int(port)), Handler).serve_forever()

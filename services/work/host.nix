@@ -25,23 +25,26 @@ in {
     # is opened again and read before it counts: a copy that cannot be restored fails the unit.
     bresilla.server.shares."work" = "work";
     systemd.services.work-backup = {
-      description = "Copy ${domain}'s database to nest";
+      description = "Copy ${domain}'s vault to nest";
       unitConfig.RequiresMountsFor = [ "${mnt}/work" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
-      path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils ];
+      path = [ pkgs.git pkgs.gnutar pkgs.gzip pkgs.coreutils pkgs.findutils ];
       script = ''
-        db=/var/lib/nixos-containers/work/var/lib/work/work.db
-        [ -f "$db" ] || exit 0
+        state=/var/lib/nixos-containers/work/var/lib/work
+        vault=$state/vault
+        [ -d "$vault" ] || exit 0
         dst=${mnt}/work/data/$(date -u +%F)
         install -d -m 0700 "$dst"
-        sqlite3 "$db" ".backup '$dst/work.db.new'"
-        if [ "$(sqlite3 "$dst/work.db.new" 'PRAGMA integrity_check')" != ok ] ||
-           ! sqlite3 "$dst/work.db.new" 'SELECT count(*) FROM projects; SELECT count(*) FROM tasks; SELECT count(*) FROM bundles' > /dev/null; then
-          echo "the copy of $db does not read back; the last good one is kept" >&2
-          rm -f "$dst/work.db.new"
+        git -C "$vault" bundle create "$dst/vault.bundle.new" --all
+        if ! git bundle verify "$dst/vault.bundle.new" > /dev/null 2>&1; then
+          echo "the git bundle of $vault did not verify; the last good one is kept" >&2
+          rm -f "$dst/vault.bundle.new"
           exit 1
         fi
-        mv "$dst/work.db.new" "$dst/work.db"
+        mv "$dst/vault.bundle.new" "$dst/vault.bundle"
+        if [ -f "$state/secrets.json" ]; then
+          install -m 0600 "$state/secrets.json" "$dst/secrets.json"
+        fi
         find ${mnt}/work/data -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
       '';
     };

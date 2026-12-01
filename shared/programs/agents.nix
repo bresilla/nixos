@@ -44,23 +44,24 @@ in
       description = "Skills, agents and rules from the work server";
       after = [ "network-online.target" ];
       # The system's and the user's programs too: a coding tool found only by its program counts.
-      path = [ work pkgs.curl pkgs.coreutils "/run/current-system/sw" "/etc/profiles/per-user/${config.bresilla.user.name}" ];
+      path = [ work pkgs.git pkgs.curl pkgs.coreutils "/run/current-system/sw" "/etc/profiles/per-user/${config.bresilla.user.name}" ];
       serviceConfig = { Type = "oneshot"; TimeoutStartSec = "5min"; };
       script = ''
         data=''${XDG_DATA_HOME:-$HOME/.local/share}
-        # work moves wing's old folder over the first time it runs.
-        if [ ! -s "$data/work/server.json" ] && [ ! -s "$data/wing/server.json" ]; then
-          echo "not logged in to a work server: work server login https://work.bresilla.com"
+        if [ ! -s "$data/work/server.json" ] && [ ! -s "$data/wing/server.json" ] && [ ! -d "$data/work/vault" ]; then
+          echo "not configured: work init --git URL  or  work server login https://work.bresilla.com"
           exit 0
         fi
-        work skill pull --quiet
-        # Agents need a work that knows them (0.9 and later); --help is answered by any work.
-        if work agent list > /dev/null 2>&1; then
-          work agent pull > /dev/null
-        fi
-        # Rules need 0.10 and later.
-        if work rules list > /dev/null 2>&1; then
-          work rules pull --quiet
+        if work sync --help 2>&1 | grep -q "sync vault or server"; then
+          work sync --pull --quiet
+        else
+          work skill pull --quiet
+          if work agent list > /dev/null 2>&1; then
+            work agent pull > /dev/null
+          fi
+          if work rules list > /dev/null 2>&1; then
+            work rules pull --quiet
+          fi
         fi
       '';
     };

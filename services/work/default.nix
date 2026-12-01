@@ -21,6 +21,9 @@ in
       templates = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "A folder of templates to start with."; };
       skills = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "A git repository of skills to start with."; };
     };
+    vault = {
+      remote = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "Optional git remote URL to sync the work vault with."; };
+    };
     ca = lib.mkOption {
       default = null;
       description = "The CA Caddy gets the certificate from over ACME; without it, a self-signed one.";
@@ -52,7 +55,13 @@ in
       before = [ "work.service" ];
       wantedBy = [ "multi-user.target" ];
       path = [ pkgs.git pkgs.coreutils ];
-      environment = { PYTHONPATH = "${siteUi}"; WORK_DATABASE = "${state}/work.db"; HOME = state; };
+      environment = {
+        PYTHONPATH = "${siteUi}";
+        WORK_DATABASE = "${state}/work.db";
+        WORK_VAULT = "${state}/vault";
+        WORK_SECRETS = "${state}/secrets.json";
+        HOME = state;
+      } // lib.optionalAttrs (cfg.vault.remote != null) { WORK_VAULT_REMOTE = cfg.vault.remote; };
       serviceConfig = {
         Type = "oneshot";
         User = "work";
@@ -87,7 +96,9 @@ in
         WORK_LISTEN = "127.0.0.1:8098";
         WORK_DOMAIN = cfg.domain;
         WORK_DATABASE = "${state}/work.db";
-      };
+        WORK_VAULT = "${state}/vault";
+        WORK_SECRETS = "${state}/secrets.json";
+      } // lib.optionalAttrs (cfg.vault.remote != null) { WORK_VAULT_REMOTE = cfg.vault.remote; };
       serviceConfig = {
         ExecStart = "${python}/bin/python3 ${./work.py}";
         Restart = "on-failure";

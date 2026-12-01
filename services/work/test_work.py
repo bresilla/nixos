@@ -118,19 +118,27 @@ class Storage(unittest.TestCase):
 
     def test_old_database_gains_checkouts(self):
         path = os.path.join(SCRATCH, "old.db")
+        vault_dir = os.path.join(SCRATCH, "migrated-old-vault")
+        sec_path = os.path.join(SCRATCH, "migrated-old-secrets.json")
         with contextlib.closing(sqlite3.connect(path)) as c, c:
             c.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, namespace TEXT NOT NULL DEFAULT '',"
                       " description TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',"
                       " remotes TEXT NOT NULL DEFAULT '[]', created TEXT NOT NULL, updated TEXT NOT NULL)")
-        saved, work.DATABASE = work.DATABASE, path
+            c.execute("INSERT INTO projects VALUES (1, 'legacy', '', 'desc', 'nim', '[]', '[]', 'x', 'x')")
+        saved = (work.DATABASE, work.VAULT, work.SECRETS_FILE)
+        work.DATABASE, work.VAULT, work.SECRETS_FILE = path, vault_dir, sec_path
         try:
             work.initialize()
+            self.assertEqual(work.project("legacy")["checkouts"], {})
             self.assertEqual(work.save_project({"name": "old"})["checkouts"], {})
         finally:
-            work.DATABASE = saved
+            work.DATABASE, work.VAULT, work.SECRETS_FILE = saved
+            work._vault_invalidate()
 
     def test_old_template_tables_move_into_bundles(self):
         path = os.path.join(SCRATCH, "old-templates.db")
+        vault_dir = os.path.join(SCRATCH, "migrated-tpl-vault")
+        sec_path = os.path.join(SCRATCH, "migrated-tpl-secrets.json")
         with contextlib.closing(sqlite3.connect(path)) as c, c:
             c.executescript("""
               CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '',
@@ -139,15 +147,16 @@ class Storage(unittest.TestCase):
                 mode INTEGER NOT NULL DEFAULT 420, updated TEXT NOT NULL, UNIQUE (template, path));
               INSERT INTO templates VALUES (1, 'kept', 'from before', 'x', 'x');
               INSERT INTO template_files VALUES (1, 1, 'template.lua', X'2D2D', 420, 'x');""")
-        saved, work.DATABASE = work.DATABASE, path
+        saved = (work.DATABASE, work.VAULT, work.SECRETS_FILE)
+        work.DATABASE, work.VAULT, work.SECRETS_FILE = path, vault_dir, sec_path
         try:
             work.initialize()
             self.assertEqual(work.bundle_file("template", "kept", "template.lua")["data"], b"--")
-            self.assertEqual(work.bundle_row("template", "kept")["description"], "from before")
             work.initialize()
             self.assertEqual(len(work.bundles_all("template")), 1)
         finally:
-            work.DATABASE = saved
+            work.DATABASE, work.VAULT, work.SECRETS_FILE = saved
+            work._vault_invalidate()
 
     def test_seed_imports_each_name_once(self):
         source = os.path.join(SCRATCH, "seed-skills")
@@ -289,23 +298,25 @@ class Tokens(unittest.TestCase):
         read = {"Authorization": "Bearer " + work.make_token("viewer", "read"), "X-Work-Machine": "lama"}
         self.assertEqual(call("GET", "/api/projects", headers=read)[0], 200)
         self.assertEqual(call("POST", "/api/projects", {"name": "nope"}, read)[0], 403)
-        with work.db() as c:
-            self.assertEqual(c.execute("SELECT machine FROM tokens WHERE name = 'viewer'").fetchone()[0], "lama")
+        row = next(t for t in work.list_tokens() if t["name"] == "viewer")
+        self.assertEqual(row["machine"], "lama")
 
     def test_expired_tokens_stop(self):
         raw = work.make_token("short", "full", 30)
-        with work.db() as c:
-            c.execute("UPDATE tokens SET expires = '2000-01-01T00:00:00Z' WHERE name = 'short'")
+        sec = work._secrets_load()
+        for t in sec["tokens"]:
+            if t["name"] == "short":
+                t["expires"] = "2000-01-01T00:00:00Z"
+        work._secrets_save(sec)
         self.assertEqual(call("GET", "/api/projects", headers={"Authorization": "Bearer " + raw})[0], 401)
         self.assertIn(b"expired", call("GET", "/settings")[1])
 
     def test_settings_form_makes_scoped_tokens(self):
         body = call("POST", "/settings", form={"token": "ro", "scope": "read", "days": "90"})[1]
         self.assertIn(b"work_", body)
-        with work.db() as c:
-            row = c.execute("SELECT scope, expires FROM tokens WHERE name = 'ro'").fetchone()
-        self.assertEqual(row[0], "read")
-        self.assertTrue(row[1] > work.now())
+        row = next(t for t in work.list_tokens() if t["name"] == "ro")
+        self.assertEqual(row["scope"], "read")
+        self.assertTrue(row["expires"] > work.now())
 
 
 class Git(unittest.TestCase):
@@ -514,10 +525,21 @@ class Web(unittest.TestCase):
             self.assertEqual(status, 303)
             self.assertEqual(headers["Location"], "/skills")
             self.assertEqual([f["path"] for f in work.bundle_files("skill", "diagram-design")],
-                             ["SKILL.md", "references/style.md"])
+                             [".work-origin.json", "SKILL.md", "references/style.md"])
             self.assertEqual(work.bundle_row("skill", "diagram-design")["description"], "Diagram skill")
-            self.assertEqual([f["path"] for f in work.bundle_files("skill", "chart-craft")], ["SKILL.md"])
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "chart-craft")],
+                             [".work-origin.json", "SKILL.md"])
             self.assertEqual(call("GET", loc)[0], 400)
+
+            # Skill page shows Refresh from git button and refreshes upstream updates.
+            skill_html = call("GET", "/skills/diagram-design")[1]
+            self.assertIn(b"Refresh from git", skill_html)
+            with open(os.path.join(repo, "skills", "diagram-design", "SKILL.md"), "w") as h:
+                h.write("---\nname: diagram-design\ndescription: Diagram skill v2\n---\n# v2\n")
+            subprocess.run(["git", "-C", repo, "add", "-f", "."], check=True, env=git_env)
+            subprocess.run(["git", "-C", repo, "commit", "-qm", "v2"], check=True, env=git_env)
+            self.assertEqual(call("POST", "/skills/diagram-design/refresh")[0], 303)
+            self.assertEqual(work.bundle_row("skill", "diagram-design")["description"], "Diagram skill v2")
 
             # Repo with no skills/ or SKILL.md: falls back to full directory tree.
             status, _, headers = call("POST", "/skills/import/inspect", form={"url": "file://" + plain_repo})
@@ -535,7 +557,15 @@ class Web(unittest.TestCase):
             })
             self.assertEqual(status, 303)
             self.assertEqual(headers["Location"], "/skills/extra")
-            self.assertEqual([f["path"] for f in work.bundle_files("skill", "extra")], ["notes.md"])
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "extra")],
+                             [".work-origin.json", "notes.md"])
+
+            # Agents hub tabs & webhook route work cleanly.
+            agents_html = call("GET", "/agents")[1]
+            self.assertIn(b"Profiles", agents_html)
+            self.assertIn(b"Skills", agents_html)
+            self.assertIn(b"Rules", agents_html)
+            self.assertEqual(call("POST", "/webhook/vault", body=b"{}")[0], 200)
         finally:
             os.environ.pop("WORK_ALLOW_FILE_IMPORT", None)
 

@@ -6,6 +6,10 @@ let
   domain = "search.bresilla.com";
   hostAddress = "10.231.10.1";
   address = "10.231.10.2";
+  # Its own things: gitea and work on hive, and lama's Ollama over NetBird for the quick answer.
+  gitea = "10.231.0.2";
+  work = "10.231.11.2";
+  lama = (lib.importJSON ../../devices/lama/device.json).netbird;
 in {
   options.bresilla.server.search.enable = lib.mkEnableOption "web search, search.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -24,6 +28,8 @@ in {
         bresilla.services.search = {
           inherit domain;
           searx = bresilla.searx;
+          own = { gitea = "http://${gitea}:80"; work = "https://work.bresilla.com"; workAddress = work; };
+          ollama = "http://${lama}:11434";
           login = {
             issuer = "https://id.bresilla.com/oauth2/openid/search";
             client = "search";

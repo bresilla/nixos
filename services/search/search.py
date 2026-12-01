@@ -5,19 +5,35 @@ draws the results, and signs image and favicon addresses for searx's own proxies
 browser only ever talks to this site. The login proxy in front puts the name in a header.
 """
 
+import ast
+import colorsys
+import datetime
 import hashlib
 import hmac
 import html
 import http.client
+import ipaddress
 import json
+import math
+import operator
 import os
+import re
+import socket
+import ssl
 import threading
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as Late
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
+
+try:
+    import zoneinfo
+except ImportError:
+    zoneinfo = None
 
 import site_ui
 
@@ -29,8 +45,30 @@ SECRET = Path(env("SEARCH_SECRET", "/var/lib/search/secret"))
 SOURCE = "https://github.com/bresilla/searx"
 SITE = "search"
 CATEGORIES = [("general", "Web", "search"), ("images", "Images", "image"), ("videos", "Videos", "play"),
-              ("news", "News", "news"), ("it", "IT", "code"), ("science", "Science", "book"),
+              ("news", "News", "news"), ("forums", "Forums", "user"), ("it", "IT", "code"), ("science", "Science", "book"),
               ("music", "Music", "music")]
+# Forums: what people say rather than what sites sell; one search per site, merged.
+FORUM_SITES = ["reddit.com", "news.ycombinator.com", "lobste.rs", "lemmy.world", "stackexchange.com",
+               "stackoverflow.com", "discourse.nixos.org"]
+# Bangs for my own places, taken before searx sees the query.
+BANGS = {
+    "git": "https://git.bresilla.com/explore/repos?q={}",
+    "work": "https://work.bresilla.com/search?q={}",
+    "nix": "https://search.nixos.org/packages?channel=unstable&query={}",
+    "nixo": "https://search.nixos.org/options?channel=unstable&query={}",
+    "hm": "https://home-manager-options.extranix.com/?release=master&query={}",
+    "dot": "https://github.com/search?type=code&q=repo%3Abresilla%2Fnixos+{}",
+}
+# My own things searched beside the web: gitea's public repositories and work's projects and tasks.
+GITEA = env("SEARCH_GITEA", "")
+GITEA_HOST = env("SEARCH_GITEA_HOST", "git.bresilla.com")
+WORK = env("SEARCH_WORK", "")
+WORK_TOKEN = SECRET.parent / "work-token"
+CA = env("SEARCH_CA", "")
+# The quick answer: a model on Ollama, reached over NetBird.
+OLLAMA = env("SEARCH_OLLAMA", "")
+MODEL = env("SEARCH_MODEL", "qwen3:8b")
+HISTORY = SECRET.parent / "history"
 KNOWN = {key for key, _, _ in CATEGORIES}
 TIMES = [("", "Any time"), ("day", "Past day"), ("week", "Past week"), ("month", "Past month"), ("year", "Past year")]
 LINKS = [("search", "/", "Search"), ("sites", "/sites", "Sites"), ("engines", "/engines", "Engines")]
@@ -75,6 +113,8 @@ form.q button svg { width: 18px; height: 18px; }
 .hit:hover::after, .hit.focus::after, .hit:hover + .hit::after, .hit.focus + .hit::after { opacity: 0; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 .hit > * { grid-column: 2; }
+.hit { cursor: pointer; }
+.hit .rank button, .hit .meta .tool { cursor: pointer; }
 .hit .where { display: flex; gap: var(--s2); align-items: center; font-size: var(--site-font-tiny); color: var(--mute); min-width: 0; }
 .hit .where img { position: absolute; left: var(--s4); top: calc(var(--s5) + 2px); width: 36px; height: 36px; padding: 6px;
   box-sizing: border-box; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); flex: none;
@@ -267,6 +307,60 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
 .preview .more { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .preview .more img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--site-radius); cursor: pointer; display: block; }
 
+/* Worked-out answers, the quick answer and my own things, above the results. */
+.answer.calc, .answer.clock { font-size: 20px; }
+.answer .swatch { display: inline-block; width: 22px; height: 22px; border-radius: 6px; vertical-align: -5px; margin-right: 10px;
+  border: 1px solid var(--line-strong); }
+.answer code { overflow-wrap: anywhere; }
+.ai { border: 1px solid var(--line-strong); border-radius: var(--site-radius-large); padding: var(--s3) var(--s4); margin-bottom: var(--s4);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, var(--raised)), var(--raised)); }
+.ai .ask { font: inherit; background: none; border: 0; color: var(--accent-ink); cursor: pointer; padding: 0; display: inline-flex; gap: 8px; align-items: center; }
+.ai .ask kbd { font-size: var(--site-font-tiny); }
+.ai.on .ask { pointer-events: none; color: var(--mute); }
+.ai.on.busy .ask::after { content: "writing…"; color: var(--mute); }
+.ai .said { white-space: pre-wrap; line-height: 1.6; margin-top: var(--s2); }
+.ai .said:empty { display: none; }
+.ai .said a { text-decoration: none; font-size: var(--site-font-tiny); vertical-align: super; padding: 0 2px; color: var(--accent-ink); }
+.ai .cites { margin: var(--s2) 0 0; padding-left: 1.6em; font-size: var(--site-font-tiny); color: var(--mute); }
+.ai .cites:empty { display: none; }
+.ai .cites a { color: var(--mute); }
+.yours { border: 1px solid var(--line); border-radius: var(--site-radius-large); margin-bottom: var(--s4); overflow: hidden; background: var(--raised); }
+.yours h4 { margin: 0; padding: var(--s2) var(--s4); display: flex; gap: var(--s2); align-items: center; font-weight: normal;
+  font-size: var(--site-font-small); color: var(--mute); background: var(--panel); border-bottom: 1px dashed var(--line); }
+.yours h4 svg { width: 14px; height: 14px; color: var(--accent-ink); }
+.yours a { display: grid; grid-template-columns: 22px minmax(0, max-content) minmax(0, 1fr); gap: var(--s3); align-items: center;
+  padding: 6px var(--s4); text-decoration: none; transition: background-color .15s ease; }
+.yours a:hover { background: var(--hover); }
+.yours .k svg { width: 15px; height: 15px; color: var(--accent-ink); }
+.yours .n { color: var(--mute); font-size: var(--site-font-tiny); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .sub { display: flex; flex-wrap: wrap; gap: 2px var(--s4); margin-top: 4px; font-size: var(--site-font-small); }
+.hit .sub a { text-decoration: none; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .sub a:hover { text-decoration: underline; }
+.hit .meta .tool { color: var(--mute); text-decoration: none; opacity: 0; transition: opacity .2s ease, color .15s ease; }
+.hit:hover .meta .tool, .hit.focus .meta .tool { opacity: 1; }
+.hit .meta .tool:hover { color: var(--accent-ink); }
+
+/* The reader: a page's text, in the side panel or on its own page. */
+.reader { line-height: 1.7; max-width: 70ch; }
+.reader h2 { margin: var(--s1) 0 var(--s2); font-weight: normal; font-size: 20px; line-height: 1.35; }
+.reader h3 { font-weight: normal; color: var(--accent-ink); margin: var(--s5) 0 var(--s2); }
+.reader .where { color: var(--mute); font-size: var(--site-font-tiny); }
+.reader .orig { font-size: var(--site-font-small); }
+.reader pre { white-space: pre-wrap; background: var(--panel); padding: var(--s3); border-radius: var(--site-radius); overflow-x: auto; }
+.reader blockquote { margin: 0; padding-left: var(--s4); border-left: 2px solid var(--accent); color: var(--mute); }
+.reader li { margin-left: 1.2em; }
+.readwrap { display: grid; justify-content: center; padding: var(--s6) 0; }
+.preview.text { width: min(640px, 48vw); }
+
+/* Recent searches on the home page, once remembering is on. */
+.recent { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: center; align-items: center; max-width: min(640px, 92vw);
+  font-size: var(--site-font-small); }
+.recent .chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
+.recent .chip a { padding: 2px 4px 2px 12px; text-decoration: none; }
+.recent button { font: inherit; font-size: var(--site-font-tiny); color: var(--mute); background: none; border: 0; cursor: pointer; padding: 2px 8px; }
+.recent button:hover { color: var(--accent-ink); }
+.recent .hist-acts { display: inline-flex; }
+
 /* The sites page: what is raised, lowered or blocked. */
 .site-list { display: grid; gap: var(--s2); }
 .site-row { display: flex; gap: var(--s3); align-items: center; padding: var(--s2) var(--s4); border: 1px solid var(--line);
@@ -425,11 +519,112 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (e.key === "ArrowLeft") { e.preventDefault(); open(shown - 1); }
   });
 
+  // The quick answer: the model writes from the top results, citing them by number.
+  const ai = document.querySelector(".ai");
+  const askAI = () => {
+    if (!ai || ai.classList.contains("on")) return;
+    ai.classList.add("on", "busy");
+    const said = ai.querySelector(".said"), cites = ai.querySelector(".cites");
+    let text = "", urls = {};
+    const draw = () => {
+      said.textContent = "";
+      for (const part of text.split(/(\\[\\d+\\])/)) {
+        const n = part.match(/^\\[(\\d+)\\]$/);
+        if (n && urls[n[1]]) {
+          const a = document.createElement("a");
+          a.href = urls[n[1]]; a.textContent = `[${n[1]}]`; a.rel = "noreferrer noopener";
+          said.append(a);
+        } else said.append(part);
+      }
+    };
+    const es = new EventSource("/answer?q=" + encodeURIComponent(ai.dataset.q));
+    es.addEventListener("sources", (m) => {
+      for (const s of JSON.parse(m.data)) {
+        urls[s.n] = s.url;
+        const li = document.createElement("li"), a = document.createElement("a");
+        a.href = s.url; a.textContent = s.title; a.rel = "noreferrer noopener";
+        li.append(a); cites.append(li);
+      }
+    });
+    es.addEventListener("text", (m) => { text += JSON.parse(m.data); draw(); });
+    es.addEventListener("done", (m) => { const note = JSON.parse(m.data); if (note) { text += (text ? "\\n\\n" : "") + note; draw(); }
+      ai.classList.remove("busy"); es.close(); });
+    es.onerror = () => { ai.classList.remove("busy"); es.close(); };
+  };
+  ai?.querySelector(".ask").addEventListener("click", askAI);
+  if (ai?.dataset.auto) askAI();
+
+  // The reader: a result's text in the side panel, fetched by the server, not the browser.
+  let reading = null;
+  const closeRead = () => { reading?.remove(); reading = null; };
+  const read = async (url) => {
+    closeRead();
+    reading = document.createElement("aside");
+    reading.className = "preview text";
+    reading.innerHTML = '<button class=close type=button title="Close (Esc)">✕</button><div class=mute>Reading…</div>';
+    reading.querySelector(".close").onclick = closeRead;
+    document.body.append(reading);
+    const panel = reading;
+    try {
+      const got = await (await fetch("/read.json?url=" + encodeURIComponent(url))).json();
+      if (panel !== reading) return;
+      const art = document.createElement("article"); art.className = "reader";
+      const line = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; art.append(el); return el; };
+      if (got.error) { line("div", "Could not read it: " + got.error, "mute"); }
+      else {
+        line("div", got.site, "where"); line("h2", got.title);
+        const o = line("a", "open the original →", "orig"); o.href = got.url; o.rel = "noreferrer noopener";
+        const tags = {h: "h3", li: "li", pre: "pre", q: "blockquote", p: "p"};
+        for (const [t, s] of got.blocks) line(tags[t] || "p", s);
+        if (!got.blocks.length) line("div", "No readable text on this page.", "mute");
+      }
+      reading.querySelector(".mute")?.remove();
+      reading.append(art);
+    } catch (err) { reading.querySelector(".mute").textContent = "Could not read it."; }
+  };
+  document.querySelectorAll("a.tool[data-read]").forEach((a) => a.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault(); read(a.dataset.read);
+  }));
+
+  // Recent searches: remember, forget, clear, stop.
+  document.querySelectorAll("[data-hist]").forEach((b) => b.addEventListener("click", async () => {
+    const r = await fetch("/history", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({act: b.dataset.hist, q: b.dataset.q || ""})});
+    if (!r.ok) return;
+    if (b.dataset.hist === "forget") b.closest(".chip").remove(); else location.reload();
+  }));
+
+  // The whole result opens its page; dragging to select text still only selects.
+  document.querySelectorAll(".hit").forEach((h) => {
+    const go = h.querySelector("h3 a");
+    if (!go) return;
+    const away = (e) => e.target.closest("a, button, input, kbd");
+    let down = null;
+    h.addEventListener("mousedown", (e) => { down = [e.clientX, e.clientY]; });
+    h.addEventListener("click", (e) => {
+      const moved = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4;
+      if (away(e) || moved || e.detail > 1) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(go.href, "_blank", "noopener");
+      else location.href = go.href;
+    });
+    h.addEventListener("auxclick", (e) => {
+      if (e.button !== 1 || away(e)) return;
+      e.preventDefault();
+      window.open(go.href, "_blank", "noopener");
+    });
+  });
+
   const hits = [...document.querySelectorAll(".hit")];
   let at = -1;
   document.addEventListener("keydown", (e) => {
-    if (e.target.matches("input, textarea, select")) return;
+    if (e.target.matches("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "/") { e.preventDefault(); box && (box.focus(), box.select()); return; }
+    if (e.key === "Escape" && reading) { closeRead(); return; }
+    if (e.key === "a" && ai) { askAI(); return; }
+    if (/^[1-9]$/.test(e.key) && hits[+e.key - 1]) { const a = hits[+e.key - 1].querySelector("h3 a"); if (a) location.href = a.href; return; }
+    if (e.key === "r" && hits[at]) { const t = hits[at].querySelector("a.tool[data-read]"); if (t) read(t.dataset.read); return; }
+    if (e.key === "b" && hits[at]) { hits[at].querySelector('.rank button[data-act=block]')?.click(); return; }
     if (!hits.length || !["j", "k", "Enter", "o"].includes(e.key)) return;
     if (e.key === "Enter" || e.key === "o") { const a = hits[at]?.querySelector("h3 a"); if (a) location.href = a.href; return; }
     hits[at]?.classList.remove("focus");
@@ -530,6 +725,389 @@ def rerank(results, sites):
     return up + mid + down, gone
 
 
+def own_bang(q):
+    """Where one of my own bangs sends the query, or None: `!nix ripgrep` and `ripgrep !nix` alike."""
+    words = q.split()
+    for i, w in enumerate(words):
+        if w.startswith("!") and w[1:].lower() in BANGS:
+            rest = " ".join(words[:i] + words[i + 1:])
+            return BANGS[w[1:].lower()].format(quote(rest))
+    return None
+
+
+# Searches remembered per user, only once they turned it on.
+def history_file(name):
+    path = sites_file(name)
+    return HISTORY / path.name if path else None
+
+
+def history_of(name):
+    path = history_file(name)
+    try:
+        data = json.loads(path.read_text()) if path and path.exists() else {}
+    except (OSError, ValueError):
+        data = {}
+    items = [x for x in data.get("items") or [] if isinstance(x, str)]
+    return {"on": data.get("on") is True, "items": items}
+
+
+def change_history(name, act, q=""):
+    path = history_file(name)
+    if not path:
+        return None
+    with SITES_LOCK:
+        h = history_of(name)
+        if act == "on":
+            h["on"] = True
+        elif act == "off":
+            h = {"on": False, "items": []}
+        elif act == "clear":
+            h["items"] = []
+        elif act == "forget":
+            h["items"] = [x for x in h["items"] if x != q]
+        elif act == "add" and h["on"] and q:
+            h["items"] = [q] + [x for x in h["items"] if x.lower() != q.lower()][:29]
+        HISTORY.mkdir(mode=0o700, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(h, indent=1))
+        tmp.replace(path)
+    return h
+
+
+# Answers worked out here: arithmetic, units, time zones, colours and hashes.
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+       ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+
+def arithmetic(q):
+    expr = q.strip().rstrip("=").replace("^", "**").replace("×", "*").replace("÷", "/").replace(",", "")
+    if not re.fullmatch(r"[\d\s.+\-*/%()]+", expr) or not re.search(r"\d\s*(\*\*|[+\-*/%])\s*[\d(.]", expr):
+        return None
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.UnaryOp) and type(node.op) in OPS:
+            return OPS[type(node.op)](ev(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in OPS:
+            left, right = ev(node.left), ev(node.right)
+            if isinstance(node.op, ast.Pow) and (abs(right) > 1000 or abs(left) > 1e6):
+                raise ValueError("too big")
+            return OPS[type(node.op)](left, right)
+        raise ValueError("not arithmetic")
+    try:
+        value = ev(ast.parse(expr, mode="eval"))
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, TypeError):
+        return None
+    if isinstance(value, float):
+        value = int(value) if value.is_integer() and abs(value) < 1e15 else float(f"{value:.12g}")
+    return f"{expr.replace('**', '^')} = {value:,}" if isinstance(value, int) else f"{expr.replace('**', '^')} = {value}"
+
+
+UNITS = {  # unit: (kind, factor to the base unit)
+    "mm": ("len", .001), "cm": ("len", .01), "m": ("len", 1), "km": ("len", 1000), "in": ("len", .0254), "ft": ("len", .3048),
+    "yd": ("len", .9144), "mi": ("len", 1609.344), "nmi": ("len", 1852),
+    "mg": ("mass", .001), "g": ("mass", 1), "kg": ("mass", 1000), "t": ("mass", 1e6), "oz": ("mass", 28.349523125), "lb": ("mass", 453.59237),
+    "ml": ("vol", .001), "l": ("vol", 1), "gal": ("vol", 3.785411784), "floz": ("vol", .0295735295625), "cup": ("vol", .2365882365),
+    "kmh": ("speed", 1 / 3.6), "mph": ("speed", .44704), "ms": ("speed", 1), "kn": ("speed", .514444),
+    "b": ("data", 1), "kb": ("data", 1e3), "mb": ("data", 1e6), "gb": ("data", 1e9), "tb": ("data", 1e12),
+    "kib": ("data", 1024), "mib": ("data", 1024 ** 2), "gib": ("data", 1024 ** 3), "tib": ("data", 1024 ** 4),
+    "c": ("temp", None), "f": ("temp", None), "k": ("temp", None),
+}
+ALIASES = {"meter": "m", "meters": "m", "metre": "m", "km/h": "kmh", "kph": "kmh", "m/s": "ms", "knots": "kn", "inch": "in", "inches": "in",
+           "feet": "ft", "foot": "ft", "miles": "mi", "mile": "mi", "kilo": "kg", "kilos": "kg", "pounds": "lb", "lbs": "lb",
+           "ounces": "oz", "liter": "l", "litre": "l", "liters": "l", "gallons": "gal", "°c": "c", "°f": "f", "celsius": "c",
+           "fahrenheit": "f", "kelvin": "k", "grams": "g", "gram": "g"}
+
+
+def units(q):
+    m = re.fullmatch(r"\s*(-?[\d.,]+)\s*([a-zA-Z°/]+)\s+(?:to|in|as)\s+([a-zA-Z°/]+)\s*", q)
+    if not m:
+        return None
+    try:
+        amount = float(m[1].replace(",", ""))
+    except ValueError:
+        return None
+    a, b = (ALIASES.get(x.lower(), x.lower()) for x in (m[2], m[3]))
+    if a not in UNITS or b not in UNITS or UNITS[a][0] != UNITS[b][0]:
+        return None
+    if UNITS[a][0] == "temp":
+        k = {"c": amount + 273.15, "f": (amount - 32) * 5 / 9 + 273.15, "k": amount}[a]
+        out = {"c": k - 273.15, "f": (k - 273.15) * 9 / 5 + 32, "k": k}[b]
+    else:
+        out = amount * UNITS[a][1] / UNITS[b][1]
+    return f"{m[1]} {m[2]} = {float(f'{out:.6g}'):,} {m[3]}"
+
+
+def zone_for(place):
+    if not zoneinfo:
+        return None
+    want = place.strip().lower().replace(" ", "_")
+    for z in sorted(zoneinfo.available_timezones()):
+        if z.lower() == want or z.lower().rsplit("/", 1)[-1] == want:
+            return z
+    return {"utc": "UTC", "gmt": "UTC", "cet": "Europe/Amsterdam", "est": "America/New_York", "pst": "America/Los_Angeles"}.get(want)
+
+
+def clock(q):
+    m = re.fullmatch(r"\s*(?:what\s+)?time\s+(?:is\s+it\s+)?in\s+(.+?)\??\s*", q, re.I)
+    zone = zone_for(m[1]) if m else None
+    if not zone:
+        return None
+    now = datetime.datetime.now(zoneinfo.ZoneInfo(zone))
+    return f"{now:%H:%M} in {zone.replace('_', ' ')} · {now:%A %-d %B} · UTC{now:%z}"
+
+
+def colour(q):
+    m = re.fullmatch(r"\s*#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\s*", q)
+    if not m or (not q.strip().startswith("#") and (len(m[1]) == 3 or m[1].isdigit())):
+        return None
+    h = m[1] if len(m[1]) == 6 else "".join(c * 2 for c in m[1])
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    hh, ll, ss = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+    return (f'<span class=swatch style="background:#{h}"></span>#{h.lower()} · rgb({r}, {g}, {b}) · '
+            f'hsl({round(hh * 360)}, {round(ss * 100)}%, {round(ll * 100)}%)')
+
+
+def digest(q):
+    m = re.fullmatch(r"\s*(md5|sha1|sha256|sha512)\s+(.+)", q, re.S)
+    if not m:
+        return None
+    return f"{m[1]}: <code>{hashlib.new(m[1], m[2].encode()).hexdigest()}</code>"
+
+
+def local_answer(q):
+    """One worked-out answer for the query, as HTML, or nothing."""
+    for make, kind in ((arithmetic, "calc"), (units, "calc"), (clock, "clock"), (colour, "colour"), (digest, "hash")):
+        said = make(q)
+        if said:
+            body = said if kind in ("colour", "hash") else html.escape(said)
+            return f'<div class="answer {kind}">{body}</div>'
+    return ""
+
+
+# My own things: gitea's repositories and work's projects, tasks and plans.
+def own_repos(q):
+    if not GITEA:
+        return []
+    conn = http.client.HTTPConnection(*urlparse(GITEA).netloc.rsplit(":", 1), timeout=4)
+    try:
+        conn.request("GET", f"/api/v1/repos/search?{urlencode({'q': q, 'limit': 4, 'sort': 'updated'})}",
+                     headers={"Host": GITEA_HOST, "Accept": "application/json"})
+        res = conn.getresponse()
+        data = json.loads(res.read() or b"{}") if res.status == 200 else {}
+    finally:
+        conn.close()
+    return [{"title": r.get("full_name", ""), "url": f"https://{GITEA_HOST}/{r.get('full_name', '')}", "kind": "repo",
+             "note": (r.get("description") or "")[:120]} for r in data.get("data") or [] if r.get("full_name")]
+
+
+def own_work(q):
+    if not WORK or not WORK_TOKEN.exists():
+        return []
+    ctx = ssl.create_default_context(cafile=CA or None)
+    host = urlparse(WORK).hostname
+    conn = http.client.HTTPSConnection(host, timeout=4, context=ctx)
+    try:
+        conn.request("GET", f"/api/search?{urlencode({'q': q})}",
+                     headers={"Authorization": f"Bearer {WORK_TOKEN.read_text().strip()}", "X-Work-Machine": "search"})
+        res = conn.getresponse()
+        data = json.loads(res.read() or b"{}") if res.status == 200 else {}
+    finally:
+        conn.close()
+    base = WORK.rstrip("/")
+    out = [{"title": p["name"], "url": f"{base}/p/{quote(p['name'])}", "kind": "project", "note": p.get("description") or ""}
+           for p in (data.get("projects") or [])[:3]]
+    out += [{"title": t["title"], "url": f"{base}/p/{quote(t['project'])}/t/{t['number']}", "kind": "task",
+             "note": f"{t['project']} #{t['number']} · {t.get('state', '')}"} for t in (data.get("tasks") or [])[:3]]
+    out += [{"title": l["title"], "url": f"{base}/p/{quote(l['project'])}/plans/{l['number']}", "kind": "plan",
+             "note": f"{l['project']} plan {l['number']}"} for l in (data.get("plans") or [])[:2]]
+    return out
+
+
+def yours(items):
+    if not items:
+        return ""
+    e = html.escape
+    icons = {"repo": "repo", "project": "folder", "task": "check", "plan": "paths"}
+    rows = "".join(f'<a href="{e(x["url"])}"><span class=k>{site_ui.icon(icons.get(x["kind"], "pin"))}</span>'
+                   f'<span class=t>{e(x["title"])}</span><span class=n>{e(x["note"])}</span></a>' for x in items[:8])
+    return f'<div class=yours><h4>{site_ui.icon("user")}<span>Yours</span></h4>{rows}</div>'
+
+
+def grouped(results):
+    """A site's later results go under its first one, as up to three sub-links."""
+    first, out = {}, []
+    for r in results:
+        site = site_of(r.get("url") or "")
+        lead = first.get(site)
+        if lead is not None and len(lead.setdefault("_more", [])) < 3:
+            lead["_more"].append(r)
+            continue
+        if site:
+            first.setdefault(site, r)
+        out.append(r)
+    return out
+
+
+# The reader: a page's text, fetched by hive from the public web only.
+class Reader(HTMLParser):
+    SKIP = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "button", "template",
+            "table", "figure", "sup"}
+    KEEP = {"p": "p", "h1": "h", "h2": "h", "h3": "h", "h4": "h", "li": "li", "pre": "pre", "blockquote": "q"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title, self.blocks, self.skip, self.cur, self.tag, self.in_title, self.main = "", [], 0, [], None, False, 0
+        self.main_blocks = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag == "title":
+            self.in_title = True
+        elif tag in ("article", "main"):
+            self.main += 1
+        elif tag in self.KEEP and not self.skip:
+            self.flush()
+            self.tag = self.KEEP[tag]
+        elif tag == "br" and self.tag:
+            self.cur.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag == "title":
+            self.in_title = False
+        elif tag in ("article", "main"):
+            self.flush()
+            self.main = max(0, self.main - 1)
+        elif tag in self.KEEP:
+            self.flush()
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+        elif self.tag and not self.skip:
+            self.cur.append(data)
+
+    def flush(self):
+        text = "".join(self.cur)
+        text = text if self.tag == "pre" else re.sub(r"\s+", " ", text).strip()
+        if self.tag and len(text) > (1 if self.tag in ("h", "li", "pre") else 40):
+            (self.main_blocks if self.main else self.blocks).append([self.tag, text[:4000]])
+        self.cur, self.tag = [], None
+
+
+def public_ip(host):
+    addrs = {a[4][0] for a in socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)}
+    good = [a for a in addrs if ipaddress.ip_address(a).is_global]
+    if not good or len(good) != len(addrs):
+        raise ValueError("not a public address")
+    return good[0]
+
+
+def fetch_public(url, hops=4):
+    """(final url, HTML text); only http(s) on public addresses, checked at every redirect."""
+    for _ in range(hops):
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("not a web address")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        ip = public_ip(parts.hostname)
+        raw = socket.create_connection((ip, port), timeout=8)
+        sock = ssl.create_default_context().wrap_socket(raw, server_hostname=parts.hostname) if parts.scheme == "https" else raw
+        conn = http.client.HTTPConnection(parts.hostname, port, timeout=8)
+        conn.sock = sock
+        try:
+            path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+            conn.request("GET", path, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) reader", "Accept": "text/html,text/plain",
+                                               "Accept-Language": "en"})
+            res = conn.getresponse()
+            if res.status in (301, 302, 303, 307, 308) and res.getheader("Location"):
+                url = urljoin(url, res.getheader("Location"))
+                continue
+            kind = res.getheader("Content-Type") or ""
+            if res.status != 200 or not kind.startswith(("text/html", "text/plain", "application/xhtml")):
+                raise ValueError(f"the page answered {res.status} {kind.split(';')[0]}")
+            body = res.read(3 * 1024 * 1024)
+            charset = re.search(r"charset=([\w-]+)", kind)
+            return url, body.decode(charset[1] if charset else "utf-8", errors="replace"), kind
+        finally:
+            conn.close()
+    raise ValueError("too many redirects")
+
+
+def read_page(url):
+    final, text, kind = fetch_public(url)
+    if kind.startswith("text/plain"):
+        return {"title": final, "site": site_of(final), "url": final, "blocks": [["pre", text[:20000]]]}
+    p = Reader()
+    p.feed(text)
+    p.flush()
+    blocks = p.main_blocks if sum(len(b[1]) for b in p.main_blocks) > 400 else p.main_blocks + p.blocks
+    return {"title": re.sub(r"\s+", " ", p.title).strip() or final, "site": site_of(final), "url": final, "blocks": blocks[:300]}
+
+
+# What was found last per query, so the quick answer needs no second search.
+FOUND = {}
+FOUND_LOCK = threading.Lock()
+
+
+def remember(q, results):
+    with FOUND_LOCK:
+        FOUND[q.lower()] = (time.time(), results[:10])
+        for k in [k for k, (t, _) in FOUND.items() if time.time() - t > 600]:
+            FOUND.pop(k, None)
+
+
+def sources_for(q):
+    with FOUND_LOCK:
+        hit_ = FOUND.get(q.lower())
+    if hit_:
+        return hit_[1]
+    _, data, _ = ask("/search", {"q": q, "format": "json", "categories": "general", "pageno": 1})
+    return ((data or {}).get("results") or [])[:10] if isinstance(data, dict) else []
+
+
+def quick_answer(q, send):
+    """Streams the model's answer from the top results, numbered like the sources it cites."""
+    found = [r for r in sources_for(q) if r.get("url")][:6]
+    send("sources", [{"n": i + 1, "title": html.unescape(str(r.get("title") or r["url"])), "url": r["url"]} for i, r in enumerate(found)])
+    if not found:
+        return send("done", "Nothing to answer from.")
+    listing = "\n\n".join(f"[{i + 1}] {html.unescape(str(r.get('title') or ''))} ({r['url']})\n{html.unescape(str(r.get('content') or ''))}"
+                          for i, r in enumerate(found))
+    body = json.dumps({"model": MODEL, "stream": True, "think": False, "options": {"num_predict": 450, "temperature": .2},
+                       "messages": [{"role": "system", "content":
+                                     "You answer a web search. Use only the numbered sources given. Cite them inline as [1], [2]. "
+                                     "Be direct and short: at most about 120 words, plain text, no headings. "
+                                     "If the sources do not answer the question, say so in one sentence."},
+                                    {"role": "user", "content": f"Question: {q}\n\nSources:\n{listing}"}]})
+    parts = urlparse(OLLAMA)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port or 11434, timeout=90)
+    try:
+        conn.request("POST", "/api/chat", body=body, headers={"Content-Type": "application/json"})
+        res = conn.getresponse()
+        if res.status != 200:
+            return send("done", f"The model did not answer ({res.status}).")
+        for line in res:
+            try:
+                chunk = json.loads(line)
+            except ValueError:
+                continue
+            piece = (chunk.get("message") or {}).get("content") or ""
+            if piece:
+                send("text", piece)
+            if chunk.get("done"):
+                break
+    finally:
+        conn.close()
+    send("done", "")
+
+
 def ask(path, params):
     """searx's answer: (status, JSON or None, a redirect or None)."""
     conn = http.client.HTTPConnection(*ENGINE.rsplit(":", 1), timeout=20)
@@ -564,10 +1142,28 @@ def box(q="", category="general", autofocus=False):
             f'<ul class=suggest></ul><button type=submit>{site_ui.icon("search")}<span>Search</span></button></form>')
 
 
+def recent(name):
+    """The home page's recent searches, or the switch that turns remembering them on."""
+    e = html.escape
+    if not sites_file(name):
+        return ""
+    h = history_of(name)
+    if not h["on"]:
+        return '<div class=recent><button type=button data-hist=on>Remember my searches</button></div>'
+    chips = "".join(f'<span class=chip><a href="{e(link(x))}">{e(x)}</a><button type=button data-hist=forget data-q="{e(x)}" title="Forget">×</button></span>'
+                    for x in h["items"][:12])
+    return (f'<div class=recent>{chips or "<span class=mute>No searches yet.</span>"}'
+            f'<span class=hist-acts><button type=button data-hist=clear>clear</button>'
+            f'<button type=button data-hist=off>stop remembering</button></span></div>')
+
+
 def home(name):
-    body = (f'<div class=home><div class=mark>{site_ui.logo()}<span>search</span></div>{box(autofocus=True)}'
-            f'<div class=hint><kbd>/</kbd> to search · <kbd>j</kbd> <kbd>k</kbd> to move through results · '
-            f'<code>!w</code> <code>!gh</code> <code>!yt</code> to pick an engine · <code>!!g</code> to go straight there</div></div>')
+    own = " ".join(f"<code>!{b}</code>" for b in BANGS)
+    body = (f'<div class=home><div class=mark>{site_ui.logo()}<span>search</span></div>{box(autofocus=True)}{recent(name)}'
+            f'<div class=hint><kbd>/</kbd> to search · <kbd>j</kbd> <kbd>k</kbd> to move · <kbd>1</kbd>–<kbd>9</kbd> to open · '
+            f'<kbd>a</kbd> to ask · <kbd>r</kbd> to read · <kbd>b</kbd> to block<br>'
+            f'<code>!w</code> <code>!gh</code> <code>!yt</code> to pick an engine · <code>!!g</code> to go straight there · '
+            f'mine: {own} · end with <code>?</code> for a quick answer</div></div>')
     return page("search", body, name, "/")
 
 
@@ -604,7 +1200,13 @@ def hit(r, i=0, signed_in=False):
     if r.get("author"):
         meta.append(f"<span>{text(r['author'])}</span>")
     meta += [f'<span class=eng>{e(x)}</span>' for x in (r.get("engines") or [r.get("engine")]) if x]
-    inner = f'{head}{f"<p>{text(content)}</p>" if content else ""}<div class=meta>{"".join(meta)}</div>'
+    if parts.scheme in ("http", "https"):
+        meta.append(f'<a class=tool href="https://web.archive.org/web/2/{e(url)}" rel="noreferrer noopener" title="The Wayback Machine\'s copy">archived</a>')
+        meta.append(f'<a class=tool data-read="{e(url)}" href="/read?url={quote(url, safe="")}" title="Read its text here (r)">read</a>')
+    more = "".join(f'<a href="{e(m.get("url") or "")}" rel="noreferrer noopener">{text(m.get("title") or m.get("url") or "")}</a>'
+                   for m in r.get("_more") or [])
+    inner = (f'{head}{f"<p>{text(content)}</p>" if content else ""}'
+             f'{f"<div class=sub>{more}</div>" if more else ""}<div class=meta>{"".join(meta)}</div>')
     rank = controls(url, said) if signed_in else ""
     kind = " lowered" if said == "lower" else ""
     thumb = r.get("thumbnail") or (r.get("img_src") if "video" in (r.get("template") or "") else "")
@@ -741,6 +1343,27 @@ def sources(results):
     return side_box("Sources", "server", rows)
 
 
+def forums(q, params):
+    """The forum sites searched one by one at the same time, their results taken in turns."""
+    asks = [POOL.submit(ask, "/search", {**params, "categories": "general", "q": f"{q} site:{s}"}) for s in FORUM_SITES]
+    lists, slow = [], []
+    for site, f in zip(FORUM_SITES, asks):
+        try:
+            _, data, _ = f.result(timeout=12)
+        except (Late, OSError):
+            slow.append(site)
+            continue
+        found = (data or {}).get("results") or [] if isinstance(data, dict) else []
+        lists.append([r for r in found if verdict(r.get("url") or "", {site: "raise"}) == "raise"])
+    merged, seen = [], set()
+    for row in range(max((len(x) for x in lists), default=0)):
+        for found in lists:
+            if row < len(found) and found[row].get("url") not in seen:
+                seen.add(found[row].get("url"))
+                merged.append(found[row])
+    return 200, {"results": merged, "unresponsive_engines": slow}, None
+
+
 def results_page(name, query):
     e = html.escape
     q = (query.get("q") or [""])[0].strip()
@@ -754,15 +1377,26 @@ def results_page(name, query):
         pageno = 1
     if not q:
         return 302, "/"
+    to = own_bang(q)
+    if to:
+        return 302, to
     params = {"q": q, "format": "json", "categories": category, "pageno": pageno}
     if when:
         params["time_range"] = when
-    # The first web page also shows images and videos for the same words, asked at the same time.
+    signed_in = bool(sites_file(name))
+    first_web = category == "general" and pageno == 1 and not q.startswith("!")
+    # Asked beside the search itself: images and videos for the strips, and my own things.
     extra = {}
-    if category == "general" and pageno == 1 and not q.startswith("!"):
+    if first_web:
         for kind in ("images", "videos"):
             extra[kind] = POOL.submit(ask, "/search", {**params, "categories": kind})
-    status, data, redirect = ask("/search", params)
+        if signed_in:
+            extra["repos"] = POOL.submit(own_repos, q)
+            extra["work"] = POOL.submit(own_work, q)
+    if category == "forums":
+        status, data, redirect = forums(q, params)
+    else:
+        status, data, redirect = ask("/search", params)
     if redirect:
         for f in extra.values():
             f.cancel()
@@ -770,13 +1404,16 @@ def results_page(name, query):
     strips = {}
     for kind, f in extra.items():
         try:
-            _, got, _ = f.result(timeout=STRIP_WAIT)
-        except (Late, OSError):
+            got = f.result(timeout=STRIP_WAIT)
+        except (Late, OSError, ValueError, ssl.SSLError):
             continue
-        if isinstance(got, dict):
-            strips[kind] = got.get("results") or []
+        if kind in ("repos", "work"):
+            strips[kind] = got
+        elif isinstance(got[1], dict):
+            strips[kind] = got[1].get("results") or []
     sites = sites_of(name)
-    signed_in = bool(sites_file(name))
+    if signed_in and pageno == 1:
+        change_history(name, "add", q)
     here = link(q, c=category, t=when, p=pageno)
     tabs = site_ui.tabs([(link(q, c=key, t=when), label, ico, None, None, key == category) for key, label, ico in CATEGORIES])
     times = "".join(f'<a href="{e(link(q, c=category, t=key))}" class="{"on" if key == when else ""}">{e(label)}</a>'
@@ -787,9 +1424,18 @@ def results_page(name, query):
                 f'<div class=empty>searx did not answer ({status}). Try again in a moment.</div>')
         return 200, page(q, body, name, here)
     results, hidden = rerank(data.get("results") or [], sites)
+    if category == "general":
+        remember(q, results)
+        results = grouped(results)
     found = data.get("number_of_results") or 0
     summary = f'{len(results)} results' + (f' of about {found:,}' if found and found > len(results) else "")
-    main = "".join(answer(a) for a in data.get("answers") or [])
+    main = local_answer(q) if first_web else ""
+    if first_web and OLLAMA:
+        auto = " data-auto=1" if q.rstrip().endswith("?") else ""
+        main += (f'<div class=ai data-q="{e(q)}"{auto}><button type=button class=ask>✦ Quick answer'
+                 f' <kbd>a</kbd></button><div class=said></div><ol class=cites></ol></div>')
+    main += yours((strips.get("work") or []) + (strips.get("repos") or []))
+    main += "".join(answer(a) for a in data.get("answers") or [])
     corrections = [c for c in data.get("corrections") or [] if isinstance(c, str)]
     if corrections:
         main += '<div class=did>Did you mean ' + ", ".join(
@@ -845,6 +1491,20 @@ def engines_page(name):
             + site_ui.section("Engines", site_ui.table(["Engine", "Categories", "State"],
                                                        [[e(a), e(b), site_ui.pill("ok" if c == "on" else "none", c)] for a, b, c in rows])))
     return page("engines", body, name, "/engines", active="engines")
+
+
+def reader_body(got):
+    e = html.escape
+    if got.get("error"):
+        return f'<div class=empty>Could not read it: {e(got["error"])} · <a href="{e(got.get("url", ""))}" rel="noreferrer noopener">open the page</a></div>'
+    tags = {"h": "h3", "li": "li", "pre": "pre", "q": "blockquote", "p": "p"}
+    text = "".join(f'<{tags[t]}>{e(s)}</{tags[t]}>' for t, s in got["blocks"]) or '<div class=empty>No readable text on this page.</div>'
+    return (f'<article class=reader><div class=where>{e(got["site"])}</div><h2>{e(got["title"])}</h2>'
+            f'<a class=orig href="{e(got["url"])}" rel="noreferrer noopener">open the original →</a>{text}</article>')
+
+
+def reader_page(got, name):
+    return page(got.get("title") or "read", f'<div class=readwrap>{reader_body(got)}</div>', name, "/read")
 
 
 def sites_page(name):
@@ -912,21 +1572,48 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, json.dumps({"error": "failed"}), "application/json")
 
     def change_site(self):
-        """POST /sites {site, act}: only from this site's own pages, for the signed-in user."""
+        """POST /sites {site, act} and /history {act, q}: only from this site's own pages, for the signed-in user."""
         name = self.headers.get("X-Forwarded-Preferred-Username")
         same = self.headers.get("Sec-Fetch-Site") == "same-origin" or self.headers.get("Origin") == f"https://{DOMAIN}"
-        if urlparse(self.path).path != "/sites" or not same or not sites_file(name):
+        path = urlparse(self.path).path
+        bad = lambda: self.reply(400, json.dumps({"error": "bad request"}), "application/json")
+        if path not in ("/sites", "/history") or not same or not sites_file(name):
             return self.reply(403, json.dumps({"error": "not allowed"}), "application/json")
         try:
             size = min(int(self.headers.get("Content-Length") or 0), 4096)
             body = json.loads(self.rfile.read(size) or b"{}")
-            site, act = str(body.get("site", "")).lower().strip(), str(body.get("act", ""))
+            act = str(body.get("act", ""))
         except (ValueError, AttributeError):
-            return self.reply(400, json.dumps({"error": "bad request"}), "application/json")
+            return bad()
+        if path == "/history":
+            if act not in ("on", "off", "clear", "forget"):
+                return bad()
+            h = change_history(name, act, str(body.get("q", ""))[:300])
+            return self.reply(200, json.dumps(h), "application/json")
+        site = str(body.get("site", "")).lower().strip()
         if not site or len(site) > 253 or not all(c.isalnum() or c in ".-" for c in site) or act not in VERDICTS | {"clear"}:
-            return self.reply(400, json.dumps({"error": "bad request"}), "application/json")
+            return bad()
         sites = set_site(name, site, act)
         self.reply(200, json.dumps({"site": site, "act": sites.get(site)}), "application/json")
+
+    def stream_answer(self, q):
+        """Server-sent events: the sources first, then the answer as it is written."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def send(event, data):
+            self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
+            self.wfile.flush()
+        try:
+            quick_answer(q, send)
+        except (OSError, ValueError) as error:
+            try:
+                send("done", f"The model could not be reached ({type(error).__name__}).")
+            except OSError:
+                pass
 
     def route(self):
         url = urlparse(self.path)
@@ -954,6 +1641,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, engines_page(name))
         if url.path == "/sites":
             return self.reply(200, sites_page(name))
+        if url.path in ("/read", "/read.json"):
+            target = (query.get("url") or [""])[0]
+            try:
+                got = read_page(target)
+            except (OSError, ValueError, ssl.SSLError, http.client.HTTPException) as error:
+                got = {"error": str(error) or type(error).__name__, "url": target}
+            if url.path == "/read.json":
+                return self.reply(200, json.dumps(got), "application/json")
+            return self.reply(200, reader_page(got, name))
+        if url.path == "/answer":
+            q = (query.get("q") or [""])[0].strip()
+            if not OLLAMA or not q:
+                return self.reply(404, "no model", "text/plain")
+            return self.stream_answer(q)
         if url.path == "/opensearch.xml":
             return self.reply(200, opensearch(), "application/opensearchdescription+xml")
         if url.path == "/favicon.svg":

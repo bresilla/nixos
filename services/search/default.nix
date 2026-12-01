@@ -45,6 +45,14 @@ in
   options.bresilla.services.search = {
     domain = lib.mkOption { type = lib.types.str; };
     searx = lib.mkOption { type = lib.types.package; };
+    own = {
+      gitea = lib.mkOption { type = lib.types.str; default = ""; description = "gitea's address on hive, for its public repositories."; };
+      giteaHost = lib.mkOption { type = lib.types.str; default = "git.bresilla.com"; };
+      work = lib.mkOption { type = lib.types.str; default = ""; description = "work's site; its token goes in ${state}/work-token."; };
+      workAddress = lib.mkOption { type = lib.types.str; default = ""; description = "work's address on hive, for its name."; };
+    };
+    ollama = lib.mkOption { type = lib.types.str; default = ""; description = "Ollama for the quick answer, http://host:port."; };
+    model = lib.mkOption { type = lib.types.str; default = "qwen3:8b"; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };
@@ -57,6 +65,7 @@ in
     users.users.search = { isSystemUser = true; uid = 952; group = "search"; home = state; };
     users.groups.search.gid = 952;
     networking.firewall.allowedTCPPorts = [ 8080 ];
+    networking.hosts = lib.mkIf (cfg.own.workAddress != "") { ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ]; };
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
@@ -96,9 +105,15 @@ in
         SEARCH_ENGINE = "127.0.0.1:8095";
         SEARCH_DOMAIN = cfg.domain;
         SEARCH_SECRET = "${state}/secret";
+        SEARCH_GITEA = cfg.own.gitea;
+        SEARCH_GITEA_HOST = cfg.own.giteaHost;
+        SEARCH_WORK = cfg.own.work;
+        SEARCH_CA = "${../../shared/system/pki/bresilla-root.crt}";
+        SEARCH_OLLAMA = cfg.ollama;
+        SEARCH_MODEL = cfg.model;
       };
       serviceConfig = sandbox // {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./search.py}";
+        ExecStart = "${pkgs.python3.withPackages (p: [ p.tzdata ])}/bin/python3 ${./search.py}";
         Restart = "on-failure";
         RestrictAddressFamilies = [ "AF_INET" ];
       };

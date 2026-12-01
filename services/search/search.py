@@ -45,11 +45,16 @@ SECRET = Path(env("SEARCH_SECRET", "/var/lib/search/secret"))
 SOURCE = "https://github.com/bresilla/searx"
 SITE = "search"
 CATEGORIES = [("general", "Web", "search"), ("images", "Images", "image"), ("videos", "Videos", "play"),
-              ("news", "News", "news"), ("forums", "Forums", "user"), ("it", "IT", "code"), ("science", "Science", "book"),
-              ("music", "Music", "music")]
-# Forums: what people say rather than what sites sell; one search per site, merged.
-FORUM_SITES = ["reddit.com", "news.ycombinator.com", "lobste.rs", "lemmy.world", "stackexchange.com",
-               "stackoverflow.com", "discourse.nixos.org"]
+              ("forums", "Forums", "user"), ("models", "3D", "box"), ("science", "Papers", "book")]
+# Tabs made of chosen sites, each searched on its own at the same time and merged.
+SITE_TABS = {
+    # Forums: what people say rather than what sites sell.
+    "forums": ["reddit.com", "news.ycombinator.com", "lobste.rs", "lemmy.world", "stackexchange.com",
+               "stackoverflow.com", "discourse.nixos.org"],
+    # 3D: models to buy, download or print.
+    "models": ["sketchfab.com", "turbosquid.com", "cgtrader.com", "printables.com", "thingiverse.com",
+               "polyhaven.com", "free3d.com", "cults3d.com", "blendswap.com", "makerworld.com"],
+}
 # Bangs for my own places, taken before searx sees the query.
 BANGS = {
     "git": "https://git.bresilla.com/explore/repos?q={}",
@@ -1343,18 +1348,21 @@ def sources(results):
     return side_box("Sources", "server", rows)
 
 
-def forums(q, params):
-    """The forum sites searched one by one at the same time, their results taken in turns."""
-    asks = [POOL.submit(ask, "/search", {**params, "categories": "general", "q": f"{q} site:{s}"}) for s in FORUM_SITES]
+def site_tab(q, params, chosen):
+    """The chosen sites in groups of four (site:a OR site:b …), asked at the same time; only their results kept, taken in turns."""
+    groups = [chosen[i:i + 4] for i in range(0, len(chosen), 4)]
+    asks = [POOL.submit(ask, "/search", {**params, "categories": "general",
+                                         "q": f"{q} ({' OR '.join(f'site:{s}' for s in g)})"}) for g in groups]
     lists, slow = [], []
-    for site, f in zip(FORUM_SITES, asks):
+    for group, f in zip(groups, asks):
         try:
             _, data, _ = f.result(timeout=12)
         except (Late, OSError):
-            slow.append(site)
+            slow += group
             continue
         found = (data or {}).get("results") or [] if isinstance(data, dict) else []
-        lists.append([r for r in found if verdict(r.get("url") or "", {site: "raise"}) == "raise"])
+        mine = {s: "raise" for s in group}
+        lists.append([r for r in found if verdict(r.get("url") or "", mine) == "raise"])
     merged, seen = [], set()
     for row in range(max((len(x) for x in lists), default=0)):
         for found in lists:
@@ -1393,8 +1401,8 @@ def results_page(name, query):
         if signed_in:
             extra["repos"] = POOL.submit(own_repos, q)
             extra["work"] = POOL.submit(own_work, q)
-    if category == "forums":
-        status, data, redirect = forums(q, params)
+    if category in SITE_TABS:
+        status, data, redirect = site_tab(q, params, SITE_TABS[category])
     else:
         status, data, redirect = ask("/search", params)
     if redirect:

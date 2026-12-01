@@ -11,7 +11,10 @@ import html
 import http.client
 import json
 import os
+import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as Late
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
@@ -30,7 +33,14 @@ CATEGORIES = [("general", "Web", "search"), ("images", "Images", "image"), ("vid
               ("music", "Music", "music")]
 KNOWN = {key for key, _, _ in CATEGORIES}
 TIMES = [("", "Any time"), ("day", "Past day"), ("week", "Past week"), ("month", "Past month"), ("year", "Past year")]
-LINKS = [("search", "/", "Search"), ("engines", "/engines", "Engines")]
+LINKS = [("search", "/", "Search"), ("sites", "/sites", "Sites"), ("engines", "/engines", "Engines")]
+# Each user's raised, lowered and blocked sites, one JSON file per login name.
+SITES = SECRET.parent / "sites"
+VERDICTS = {"raise", "lower", "block"}
+SITES_LOCK = threading.Lock()
+# The image and video strips are asked for beside the web search, and dropped if late.
+POOL = ThreadPoolExecutor(max_workers=16)
+STRIP_WAIT = 2.5
 
 STYLE = site_ui.STYLE + """
 .home { min-height: 52vh; display: grid; place-content: center; gap: var(--s5); text-align: center; }
@@ -49,9 +59,10 @@ form.q button svg { width: 18px; height: 18px; }
 .suggest li { padding: var(--s1) var(--s4); cursor: pointer; }
 .suggest li.on, .suggest li:hover { background: var(--hover); }
 .hint { color: var(--mute); font-size: var(--site-font-tiny); }
-.layout { display: grid; grid-template-columns: minmax(0, 720px) minmax(0, 320px); gap: var(--s7); align-items: start; }
-.results { display: grid; gap: 0; }
-.hit { display: grid; gap: 2px; min-width: 0; position: relative; padding: var(--s4) var(--s4); margin: 0 calc(var(--s4) * -1);
+.layout { display: grid; grid-template-columns: minmax(0, 760px) minmax(0, 340px); gap: var(--s7); align-items: start; }
+.results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.hit { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: var(--s4); row-gap: 2px; min-width: 0; position: relative;
+  padding: var(--s5) var(--s4); margin: 0 calc(var(--s4) * -1);
   border-radius: var(--site-radius);
   transition: background-color .22s ease, transform .22s cubic-bezier(.2, .7, .2, 1);
   animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 32ms); }
@@ -63,11 +74,14 @@ form.q button svg { width: 18px; height: 18px; }
 .hit:hover::before, .hit.focus::before { transform: scaleY(1); }
 .hit:hover::after, .hit.focus::after, .hit:hover + .hit::after, .hit.focus + .hit::after { opacity: 0; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.hit > * { grid-column: 2; }
 .hit .where { display: flex; gap: var(--s2); align-items: center; font-size: var(--site-font-tiny); color: var(--mute); min-width: 0; }
-.hit .where img { width: 16px; height: 16px; border-radius: 3px; flex: none; transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.hit .where img { position: absolute; left: var(--s4); top: calc(var(--s5) + 2px); width: 36px; height: 36px; padding: 6px;
+  box-sizing: border-box; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); flex: none;
+  transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
 .hit:hover .where img { transform: scale(1.18) rotate(-6deg); }
 .hit .where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hit h3 { margin: 0; font-size: 18px; font-weight: normal; line-height: 1.3; }
+.hit h3 { margin: 0; font-size: 19px; font-weight: normal; line-height: 1.3; }
 .hit h3 a { text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
   transition: background-size .32s cubic-bezier(.2, .7, .2, 1); padding-bottom: 1px; }
 .hit:hover h3 a, .hit.focus h3 a { background-size: 100% 1px; }
@@ -76,26 +90,38 @@ form.q button svg { width: 18px; height: 18px; }
 .hit .meta { display: flex; gap: var(--s2); flex-wrap: wrap; font-size: var(--site-font-tiny); color: var(--mute); margin-top: 2px; }
 .hit .meta .eng { border: 1px solid var(--line); border-radius: var(--site-radius-small); padding: 0 8px; opacity: .55; transition: opacity .2s ease, border-color .2s ease; }
 .hit:hover .meta .eng, .hit.focus .meta .eng { opacity: 1; border-color: var(--line-strong); }
-.hit.media { grid-template-columns: 160px minmax(0, 1fr); gap: var(--s4); align-items: start; }
-.hit.media .thumb { width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--site-radius); background: var(--panel);
+.hit.media { grid-template-columns: 200px minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.hit.media > * { grid-column: auto; }
+.hit.media .where img { position: static; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: none; }
+.hit.media .thumb { width: 200px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--site-radius-large); background: var(--panel);
   transition: transform .35s cubic-bezier(.2, .7, .2, 1), box-shadow .35s ease; }
 .hit.media:hover .thumb { transform: scale(1.03); box-shadow: 0 6px 18px -10px color-mix(in srgb, var(--accent) 60%, transparent); }
-.images { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s3); }
-.images a { display: grid; gap: 4px; text-decoration: none; color: var(--mute); font-size: var(--site-font-tiny); min-width: 0;
-  animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 18ms); transition: color .2s ease; }
-.images a:hover { color: var(--fg); }
-.images .frame { overflow: hidden; border-radius: var(--site-radius); border: 1px solid var(--line); background: var(--panel);
-  transition: border-color .25s ease, transform .3s cubic-bezier(.2, .7, .2, 1), box-shadow .3s ease; }
-.images a:hover .frame { border-color: var(--accent); transform: translateY(-3px);
-  box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--accent) 70%, transparent); }
-.images img { width: 100%; height: 150px; object-fit: cover; display: block; transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
-.images a:hover img { transform: scale(1.06); }
-.images span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--s5) var(--s4); }
+/* Images in justified rows: each keeps its shape, the row fills the width; the title shows on hover. */
+.images { display: flex; flex-wrap: wrap; gap: 10px; }
+.images::after { content: ""; flex-grow: 999; }
+.images a { position: relative; flex: var(--ar, 1.5) 1 calc(var(--ar, 1.5) * 240px); height: 240px; min-width: 120px; max-width: 100%;
+  display: block; text-decoration: none; color: #fff; font-size: var(--site-font-tiny);
+  animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 18ms); }
+.images .frame { display: block; height: 100%; overflow: hidden; border-radius: var(--site-radius-large); background: var(--panel);
+  transition: box-shadow .25s ease; }
+.images .frame::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; transition: opacity .2s ease;
+  background: linear-gradient(transparent 55%, rgb(0 0 0 / .72)); }
+.images img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
+.images a > span:not(.frame) { position: absolute; left: 0; right: 0; padding: 0 12px; opacity: 0; pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px rgb(0 0 0 / .6);
+  transform: translateY(4px); transition: opacity .2s ease, transform .25s ease; }
+.images a > span:nth-child(2) { bottom: 26px; font-size: var(--site-font-small); }
+.images a > span:nth-child(3) { bottom: 8px; }
+.images a:hover .frame, .images a.on .frame { box-shadow: 0 0 0 2px var(--accent); }
+.images a:hover .frame::after, .images a.on .frame::after { opacity: 1; }
+.images a:hover img { transform: scale(1.03); }
+.images a:hover > span:not(.frame) { opacity: 1; transform: none; }
+.images a:hover > span:nth-child(3) { opacity: .8; }
+.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s6) var(--s5); }
 .vid { display: grid; gap: 4px; align-content: start; text-decoration: none; color: var(--fg); min-width: 0;
   animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 22ms); }
-.vid .frame { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--site-radius);
-  border: 1px solid var(--line); background: var(--panel); margin-bottom: 4px;
+.vid .frame { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--site-radius-large);
+  border: 1px solid transparent; background: var(--panel); margin-bottom: 4px;
   transition: border-color .25s ease, transform .3s cubic-bezier(.2, .7, .2, 1), box-shadow .3s ease; }
 .vid .frame img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
 .vid .len { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: var(--site-radius-small);
@@ -108,7 +134,7 @@ form.q button svg { width: 18px; height: 18px; }
   box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--accent) 70%, transparent); }
 .vid:hover .frame img { transform: scale(1.05); }
 .vid:hover .play { opacity: 1; } .vid:hover .play svg { transform: scale(1); }
-.vid .vt { line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; transition: color .2s ease; }
+.vid .vt { font-size: 15px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; transition: color .2s ease; }
 .vid:hover .vt { color: var(--accent-ink); }
 .vid .vm, .vid .vs { font-size: var(--site-font-tiny); color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vid .vs { opacity: .7; }
@@ -196,11 +222,68 @@ aside { display: grid; gap: var(--s4); }
 body.busy::before { content: ""; position: fixed; top: 0; left: 0; height: 2px; width: 40%; z-index: 50;
   background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: sweep 1s ease-in-out infinite; }
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+/* Images and videos for the same words, between the web results. */
+.strip { margin: var(--s3) 0 var(--s5); min-width: 0; overflow: hidden; animation: rise .45s cubic-bezier(.2, .7, .2, 1) both; }
+.strip h4 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 var(--s2); font-weight: normal;
+  color: var(--mute); font-size: var(--site-font-small); }
+.strip h4 a { font-size: var(--site-font-tiny); }
+.strip .row { display: flex; gap: 8px; height: 130px; overflow: hidden; }
+.strip .row a { flex: 0 0 calc(var(--ar, 1.5) * 130px); border-radius: var(--site-radius); overflow: hidden; background: var(--panel);
+  transition: box-shadow .2s ease; }
+.strip .row a:hover { box-shadow: 0 0 0 2px var(--accent); }
+.strip .row img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.strip .videos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.strip .vid .vt { font-size: var(--site-font-small); }
+
+/* Raise, lower or block a site: on the result, when hovered. */
+.rank { position: absolute; right: var(--s4); bottom: var(--s4); display: flex; gap: 4px; opacity: 0; transition: opacity .2s ease; }
+.hit:hover .rank, .hit.focus .rank, .rank:focus-within { opacity: 1; }
+.rank button { height: 26px; padding: 0 8px; font: inherit; font-size: var(--site-font-tiny); border-radius: var(--site-radius-small);
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line); cursor: pointer; transition: border-color .15s ease, color .15s ease; }
+.rank button:hover { border-color: var(--accent); color: var(--accent-ink); }
+.rank button.on { border-color: var(--accent); color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.rank button[data-act=block]:hover { border-color: #d55; color: #e66; }
+.hit .pin { font-size: var(--site-font-tiny); color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: var(--site-radius-small); padding: 0 6px; margin-left: 8px; vertical-align: middle; }
+.hit.lowered { opacity: .62; }
+.hit.gone { opacity: .35; pointer-events: none; }
+.hidden-note { color: var(--mute); font-size: var(--site-font-tiny); margin-top: var(--s4); }
+
+/* An image opens beside the grid instead of leaving the page. */
+body.peek .layout.wide { margin-right: min(520px, 42vw); }
+body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
+.preview { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 42vw); z-index: 30; overflow-y: auto;
+  background: var(--raised); border-left: 1px solid var(--line-strong); box-shadow: -20px 0 40px -24px rgb(0 0 0 / .6);
+  padding: var(--s6); display: grid; align-content: start; gap: var(--s4); animation: slide .25s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes slide { from { transform: translateX(24px); opacity: 0; } }
+.preview .big { width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--site-radius-large); background: var(--panel); }
+.preview h3 { margin: 0; font-weight: normal; font-size: 17px; }
+.preview .facts { color: var(--mute); font-size: var(--site-font-small); display: flex; gap: var(--s3); flex-wrap: wrap; }
+.preview .acts { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.preview .acts a { padding: 6px 12px; border-radius: var(--site-radius); border: 1px solid var(--line-strong); text-decoration: none; }
+.preview .acts a.go { background: var(--accent); color: var(--page); border-color: var(--accent); }
+.preview .close { position: absolute; top: var(--s3); right: var(--s3); width: 32px; height: 32px; border-radius: var(--site-radius);
+  border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; font: inherit; }
+.preview .more { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.preview .more img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--site-radius); cursor: pointer; display: block; }
+
+/* The sites page: what is raised, lowered or blocked. */
+.site-list { display: grid; gap: var(--s2); }
+.site-row { display: flex; gap: var(--s3); align-items: center; padding: var(--s2) var(--s4); border: 1px solid var(--line);
+  border-radius: var(--site-radius); background: var(--raised); }
+.site-row img { width: 18px; height: 18px; border-radius: 4px; }
+.site-row b { font-weight: normal; flex: 1; }
+.site-row button { font: inherit; font-size: var(--site-font-tiny); padding: 2px 10px; border-radius: var(--site-radius-small);
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg); cursor: pointer; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 560px) { .hit.media { grid-template-columns: minmax(0, 1fr); } .hit.media .thumb { width: 100%; } form.q button span { display: none; } }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } body.peek .layout.wide { margin-right: 0; }
+  .preview { width: 100%; top: auto; height: 70vh; border-left: 0; border-top: 1px solid var(--line-strong); } }
+@media (max-width: 560px) { .hit.media { grid-template-columns: minmax(0, 1fr); } .hit.media .thumb { width: 100%; } form.q button span { display: none; }
+  .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); } .strip .videos { grid-template-columns: minmax(0, 1fr); }
+  .rank { position: static; opacity: 1; grid-column: 2; margin-top: var(--s1); } }
 """
 
 SCRIPT = site_ui.SCRIPT + """
@@ -255,6 +338,93 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".images img, .hit img, .vid img").forEach((img) => img.addEventListener("error", () => {
     if (img.closest(".images")) img.closest("a").remove(); else img.remove();
   }));
+  // Each picture's own shape sets its share of the row.
+  document.querySelectorAll(".images a, .strip .row a").forEach((a) => {
+    const img = a.querySelector("img");
+    const fit = () => { if (img.naturalWidth && img.naturalHeight)
+      a.style.setProperty("--ar", Math.max(.4, Math.min(img.naturalWidth / img.naturalHeight, 3)).toFixed(3)); };
+    if (img.complete) fit(); else img.addEventListener("load", fit);
+  });
+
+  // Raise, lower or block a result's site; the same button again takes it back.
+  const tell = async (site, act) => {
+    const r = await fetch("/sites", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({site, act})});
+    if (!r.ok) throw new Error(r.status);
+    return (await r.json()).act;
+  };
+  document.querySelectorAll(".rank button").forEach((b) => b.addEventListener("click", async (e) => {
+    e.preventDefault();
+    const box = b.closest(".rank"), site = box.dataset.site;
+    const act = b.classList.contains("on") ? "clear" : b.dataset.act;
+    let now;
+    try { now = await tell(site, act); } catch (err) { return; }
+    document.querySelectorAll(`.rank[data-site="${CSS.escape(site)}"]`).forEach((other) => {
+      const h = other.closest(".hit");
+      other.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.act === now));
+      h.classList.toggle("lowered", now === "lower");
+      h.querySelector(".pin")?.remove();
+      if (now === "raise") h.querySelector("h3").insertAdjacentHTML("beforeend", "<span class=pin>★ raised</span>");
+      if (now === "block") { h.classList.add("gone"); setTimeout(() => h.remove(), 400); }
+    });
+  }));
+  document.querySelectorAll(".site-row button").forEach((b) => b.addEventListener("click", async () => {
+    const row = b.closest(".site-row");
+    try { await tell(row.dataset.site, "clear"); row.remove(); } catch (err) {}
+  }));
+
+  // An image opens in a panel beside the grid; Esc closes it, the arrows move along.
+  const tiles = [...document.querySelectorAll(".images a")];
+  let panel = null, shown = -1;
+  const shut = () => { panel?.remove(); panel = null; tiles[shown]?.classList.remove("on"); shown = -1; document.body.classList.remove("peek"); };
+  const open = (i) => {
+    if (i < 0 || i >= tiles.length) return;
+    tiles[shown]?.classList.remove("on");
+    shown = i;
+    const a = tiles[i];
+    a.classList.add("on");
+    a.scrollIntoView({block: "nearest", behavior: "smooth"});
+    panel?.remove();
+    panel = document.createElement("aside");
+    panel.className = "preview";
+    const similar = "/search?c=images&q=" + encodeURIComponent(a.title || "");
+    panel.innerHTML = `<button class=close type=button title="Close (Esc)">✕</button><img class=big alt="">
+      <h3></h3><div class=facts></div>
+      <div class=acts><a class=go rel="noreferrer noopener">Visit page</a><a class=raw rel="noreferrer noopener">Open image</a><a class=sim>Similar</a></div>
+      <div class=facts>More from these results</div><div class=more></div>`;
+    const big = panel.querySelector(".big");
+    big.src = a.querySelector("img").src;
+    const full = new Image();
+    full.onload = () => { big.src = full.src; };
+    full.src = a.dataset.full;
+    panel.querySelector("h3").textContent = a.title;
+    panel.querySelector(".facts").textContent = [a.querySelector("span:last-child").textContent, a.dataset.facts].filter(Boolean).join(" · ");
+    panel.querySelector(".go").href = a.href;
+    panel.querySelector(".raw").href = a.dataset.raw;
+    panel.querySelector(".sim").href = similar;
+    const more = panel.querySelector(".more");
+    tiles.slice(i + 1, i + 9).forEach((t, k) => {
+      const m = document.createElement("img");
+      m.src = t.querySelector("img").src;
+      m.onclick = () => open(i + 1 + k);
+      more.append(m);
+    });
+    panel.querySelector(".close").onclick = shut;
+    document.body.append(panel);
+    document.body.classList.add("peek");
+  };
+  tiles.forEach((a, i) => a.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    shown === i ? shut() : open(i);
+  }));
+  document.addEventListener("keydown", (e) => {
+    if (!panel || e.target.matches("input, textarea, select")) return;
+    if (e.key === "Escape") shut();
+    else if (e.key === "ArrowRight") { e.preventDefault(); open(shown + 1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); open(shown - 1); }
+  });
+
   const hits = [...document.querySelectorAll(".hit")];
   let at = -1;
   document.addEventListener("keydown", (e) => {
@@ -295,6 +465,69 @@ def favicon(url):
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return ""
     return signed("/favicon_proxy", f"{parts.scheme}://{parts.netloc}")
+
+
+def site_of(url):
+    """The site a result is from: its host without a leading www."""
+    host = (urlparse(url).hostname or "").lower()
+    return host.removeprefix("www.")
+
+
+def sites_file(name):
+    safe = "".join(c for c in (name or "") if c.isalnum() or c in "._-")[:64]
+    return SITES / f"{safe}.json" if safe else None
+
+
+def sites_of(name):
+    """{site: raise|lower|block} for this user; nobody signed in has none."""
+    path = sites_file(name)
+    try:
+        data = json.loads(path.read_text()) if path and path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and v in VERDICTS}
+
+
+def set_site(name, site, act):
+    path = sites_file(name)
+    if not path:
+        return None
+    with SITES_LOCK:
+        sites = sites_of(name)
+        if act in VERDICTS:
+            sites[site] = act
+        else:
+            sites.pop(site, None)
+        SITES.mkdir(mode=0o700, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sites, indent=1, sort_keys=True))
+        tmp.replace(path)
+    return sites
+
+
+def verdict(url, sites):
+    """The user's word on a result's site, a parent domain counting for its subdomains."""
+    host = site_of(url)
+    while host:
+        if host in sites:
+            return sites[host]
+        host = host.partition(".")[2] if "." in host.partition(".")[2] else ""
+    return None
+
+
+def rerank(results, sites):
+    """Raised sites first, lowered last, blocked gone; otherwise searx's order. Also how many were blocked."""
+    if not sites:
+        return results, 0
+    up, mid, down, gone = [], [], [], 0
+    for r in results:
+        v = verdict(r.get("url") or "", sites)
+        if v == "block":
+            gone += 1
+            continue
+        r["_verdict"] = v
+        (up if v == "raise" else down if v == "lower" else mid).append(r)
+    return up + mid + down, gone
 
 
 def ask(path, params):
@@ -343,14 +576,26 @@ def link(q, **over):
     return "/search?" + urlencode(params)
 
 
-def hit(r, i=0):
+def controls(url, said):
+    site = site_of(url)
+    if not site:
+        return ""
+    buttons = "".join(f'<button type=button data-act={act} class="{"on" if said == act else ""}" title="{tip} {html.escape(site)}">{label}</button>'
+                      for act, label, tip in (("raise", "▲ raise", "Show first:"), ("lower", "▼ lower", "Show last:"),
+                                              ("block", "⊘ block", "Never show:")))
+    return f'<div class=rank data-site="{html.escape(site)}">{buttons}</div>'
+
+
+def hit(r, i=0, signed_in=False):
     e = html.escape
     url = r.get("url") or ""
     parts = urlparse(url)
     where = e(parts.netloc + (parts.path if parts.path != "/" else ""))
     icon = favicon(url)
+    said = r.get("_verdict")
+    pin = '<span class=pin>★ raised</span>' if said == "raise" else ""
     head = (f'<div class=where>{f"<img src=\"{e(icon)}\" alt=\"\" loading=lazy>" if icon else ""}<span>{where}</span></div>'
-            f'<h3><a href="{e(url)}" rel="noreferrer noopener">{text(r.get("title") or url)}</a></h3>')
+            f'<h3><a href="{e(url)}" rel="noreferrer noopener">{text(r.get("title") or url)}</a>{pin}</h3>')
     content = r.get("content") or ""
     meta = []
     if r.get("publishedDate"):
@@ -360,11 +605,13 @@ def hit(r, i=0):
         meta.append(f"<span>{text(r['author'])}</span>")
     meta += [f'<span class=eng>{e(x)}</span>' for x in (r.get("engines") or [r.get("engine")]) if x]
     inner = f'{head}{f"<p>{text(content)}</p>" if content else ""}<div class=meta>{"".join(meta)}</div>'
+    rank = controls(url, said) if signed_in else ""
+    kind = " lowered" if said == "lower" else ""
     thumb = r.get("thumbnail") or (r.get("img_src") if "video" in (r.get("template") or "") else "")
     if thumb:
-        return (f'<div class="hit media" style="--i:{min(i, 14)}"><img class=thumb src="{e(signed("/image_proxy", thumb))}" alt="" loading=lazy>'
-                f'<div>{inner}</div></div>')
-    return f'<div class=hit style="--i:{min(i, 14)}">{inner}</div>'
+        return (f'<div class="hit media{kind}" style="--i:{min(i, 14)}"><img class=thumb src="{e(signed("/image_proxy", thumb))}" alt="" loading=lazy>'
+                f'<div>{inner}</div>{rank}</div>')
+    return f'<div class="hit{kind}" style="--i:{min(i, 14)}">{inner}{rank}</div>'
 
 
 def extras(r):
@@ -396,13 +643,45 @@ def video(r, i=0):
             f'<span class=vs>{e(urlparse(url).netloc.removeprefix("www."))}</span></a>')
 
 
+def shape(r):
+    """Width over height from searx's "1920 x 1080", or nothing; the page measures the picture otherwise."""
+    w, _, h = str(r.get("resolution") or "").lower().replace(" ", "").partition("x")
+    try:
+        ratio = int(w) / int(h)
+    except (ValueError, ZeroDivisionError):
+        return ""
+    return f"--ar:{max(.4, min(ratio, 3)):.3f};"
+
+
 def image(r, i=0):
     e = html.escape
     src = r.get("thumbnail") or r.get("thumbnail_src") or r.get("img_src") or ""
-    full = r.get("img_src") or r.get("url") or ""
-    return (f'<a href="{e(r.get("url") or full)}" title="{text(r.get("title") or "")}" rel="noreferrer noopener" style="--i:{min(i, 30)}">'
+    full = r.get("img_src") or src
+    page_url = r.get("url") or full
+    facts = " · ".join(str(x) for x in (r.get("resolution"), r.get("img_format")) if x)
+    return (f'<a href="{e(page_url)}" title="{text(r.get("title") or "")}" rel="noreferrer noopener" style="--i:{min(i, 30)};{shape(r)}"'
+            f' data-full="{e(signed("/image_proxy", full))}" data-raw="{e(full)}" data-facts="{e(facts)}">'
             f'<span class=frame><img src="{e(signed("/image_proxy", src))}" alt="" loading=lazy></span><span>{text(r.get("title") or "")}</span>'
-            f'<span>{e(urlparse(r.get("url") or "").netloc)}</span></a>')
+            f'<span>{e(site_of(page_url))}</span></a>')
+
+
+def strip_images(q, results):
+    e = html.escape
+    tiles = "".join(f'<a href="{e(r.get("url") or r.get("img_src") or "")}" rel="noreferrer noopener" style="{shape(r)}" '
+                    f'title="{text(r.get("title") or "")}"><img src="{e(signed("/image_proxy", r.get("thumbnail") or r.get("thumbnail_src") or r.get("img_src") or ""))}" alt="" loading=lazy></a>'
+                    for r in results[:8] if r.get("thumbnail") or r.get("thumbnail_src") or r.get("img_src"))
+    if not tiles:
+        return ""
+    return (f'<div class=strip><h4><span>Images</span><a href="{e(link(q, c="images"))}">all images →</a></h4>'
+            f'<div class=row>{tiles}</div></div>')
+
+
+def strip_videos(q, results):
+    tiles = "".join(video(r, i) for i, r in enumerate(results[:3]))
+    if not tiles:
+        return ""
+    return (f'<div class=strip><h4><span>Videos</span><a href="{html.escape(link(q, c="videos"))}">all videos →</a></h4>'
+            f'<div class=videos>{tiles}</div></div>')
 
 
 def answer(a):
@@ -478,9 +757,26 @@ def results_page(name, query):
     params = {"q": q, "format": "json", "categories": category, "pageno": pageno}
     if when:
         params["time_range"] = when
+    # The first web page also shows images and videos for the same words, asked at the same time.
+    extra = {}
+    if category == "general" and pageno == 1 and not q.startswith("!"):
+        for kind in ("images", "videos"):
+            extra[kind] = POOL.submit(ask, "/search", {**params, "categories": kind})
     status, data, redirect = ask("/search", params)
     if redirect:
+        for f in extra.values():
+            f.cancel()
         return 302, redirect
+    strips = {}
+    for kind, f in extra.items():
+        try:
+            _, got, _ = f.result(timeout=STRIP_WAIT)
+        except (Late, OSError):
+            continue
+        if isinstance(got, dict):
+            strips[kind] = got.get("results") or []
+    sites = sites_of(name)
+    signed_in = bool(sites_file(name))
     here = link(q, c=category, t=when, p=pageno)
     tabs = site_ui.tabs([(link(q, c=key, t=when), label, ico, None, None, key == category) for key, label, ico in CATEGORIES])
     times = "".join(f'<a href="{e(link(q, c=category, t=key))}" class="{"on" if key == when else ""}">{e(label)}</a>'
@@ -490,7 +786,7 @@ def results_page(name, query):
         body = (f'{band}'
                 f'<div class=empty>searx did not answer ({status}). Try again in a moment.</div>')
         return 200, page(q, body, name, here)
-    results = data.get("results") or []
+    results, hidden = rerank(data.get("results") or [], sites)
     found = data.get("number_of_results") or 0
     summary = f'{len(results)} results' + (f' of about {found:,}' if found and found > len(results) else "")
     main = "".join(answer(a) for a in data.get("answers") or [])
@@ -503,9 +799,19 @@ def results_page(name, query):
     elif category == "videos":
         main += f'<div class=videos>{"".join(video(r, i) for i, r in enumerate(results))}</div>'
     else:
-        main += "".join(hit(r, i) for i, r in enumerate(results))
+        pictures = strip_images(q, rerank(strips.get("images") or [], sites)[0])
+        clips = strip_videos(q, rerank(strips.get("videos") or [], sites)[0])
+        for i, r in enumerate(results):
+            main += hit(r, i, signed_in)
+            if i == 1:
+                main, pictures = main + pictures, ""
+            elif i == 3:
+                main, clips = main + clips, ""
+        main += pictures + clips
     if not results and not data.get("answers"):
         main += f'<div class=empty>Nothing found for <b>{e(q)}</b>.</div>'
+    if hidden:
+        main += f'<div class=hidden-note>{hidden} result{"s" if hidden > 1 else ""} from blocked sites left out · <a href="/sites">sites</a></div>'
     nav = ""
     if pageno > 1:
         nav += f'<a href="{e(link(q, c=category, t=when, p=pageno - 1))}">← Previous</a>'
@@ -539,6 +845,23 @@ def engines_page(name):
             + site_ui.section("Engines", site_ui.table(["Engine", "Categories", "State"],
                                                        [[e(a), e(b), site_ui.pill("ok" if c == "on" else "none", c)] for a, b, c in rows])))
     return page("engines", body, name, "/engines", active="engines")
+
+
+def sites_page(name):
+    e = html.escape
+    if not sites_file(name):
+        body = site_ui.band("Sites", "globe") + '<div class=empty>Sign in to raise, lower or block sites.</div>'
+        return page("sites", body, name, "/sites", active="sites")
+    sites = sites_of(name)
+    groups = []
+    for act, title in (("raise", "Raised: shown first"), ("lower", "Lowered: shown last"), ("block", "Blocked: never shown")):
+        rows = "".join(f'<div class=site-row data-site="{e(s)}"><img src="{e(favicon("https://" + s))}" alt="" loading=lazy>'
+                       f'<b>{e(s)}</b><button type=button data-act=clear>remove</button></div>'
+                       for s in sorted(k for k, v in sites.items() if v == act))
+        groups.append(site_ui.section(title, f'<div class=site-list>{rows}</div>' if rows else '<div class=mute>None yet.</div>'))
+    body = (site_ui.band("Sites", "globe", summary=f"{len(sites)} sites · hover a result and use ▲ ▼ ⊘ to add one")
+            + "".join(groups))
+    return page("sites", body, name, "/sites", active="sites")
 
 
 def opensearch():
@@ -581,6 +904,30 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exception(error)
             self.reply(500, page("error", '<div class=empty>Something went wrong drawing this page.</div>', None, "/"))
 
+    def do_POST(self):
+        try:
+            self.change_site()
+        except Exception as error:
+            traceback.print_exception(error)
+            self.reply(500, json.dumps({"error": "failed"}), "application/json")
+
+    def change_site(self):
+        """POST /sites {site, act}: only from this site's own pages, for the signed-in user."""
+        name = self.headers.get("X-Forwarded-Preferred-Username")
+        same = self.headers.get("Sec-Fetch-Site") == "same-origin" or self.headers.get("Origin") == f"https://{DOMAIN}"
+        if urlparse(self.path).path != "/sites" or not same or not sites_file(name):
+            return self.reply(403, json.dumps({"error": "not allowed"}), "application/json")
+        try:
+            size = min(int(self.headers.get("Content-Length") or 0), 4096)
+            body = json.loads(self.rfile.read(size) or b"{}")
+            site, act = str(body.get("site", "")).lower().strip(), str(body.get("act", ""))
+        except (ValueError, AttributeError):
+            return self.reply(400, json.dumps({"error": "bad request"}), "application/json")
+        if not site or len(site) > 253 or not all(c.isalnum() or c in ".-" for c in site) or act not in VERDICTS | {"clear"}:
+            return self.reply(400, json.dumps({"error": "bad request"}), "application/json")
+        sites = set_site(name, site, act)
+        self.reply(200, json.dumps({"site": site, "act": sites.get(site)}), "application/json")
+
     def route(self):
         url = urlparse(self.path)
         query = parse_qs(url.query)
@@ -605,6 +952,8 @@ class Handler(BaseHTTPRequestHandler):
                               "application/x-suggestions+json")
         if url.path == "/engines":
             return self.reply(200, engines_page(name))
+        if url.path == "/sites":
+            return self.reply(200, sites_page(name))
         if url.path == "/opensearch.xml":
             return self.reply(200, opensearch(), "application/opensearchdescription+xml")
         if url.path == "/favicon.svg":

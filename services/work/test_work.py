@@ -432,6 +432,80 @@ class Web(unittest.TestCase):
         call("POST", "/settings", form={"gitea": "1", "gitea_token": ""})
         self.assertEqual(work.setting("gitea_token"), "")
 
+    def test_skill_git_import(self):
+        import subprocess
+        from urllib.parse import parse_qs, urlsplit
+
+        parsed = work.parse_skill_git_source("https://github.com/cathrynlavery/diagram-design")
+        self.assertEqual((parsed["url"], parsed["ref"], parsed["subpath"], parsed["repo_name"]),
+                         ("https://github.com/cathrynlavery/diagram-design", "", "", "diagram-design"))
+        tree = work.parse_skill_git_source("https://github.com/acme/pack/tree/main/skills/foo")
+        self.assertEqual((tree["url"], tree["ref"], tree["subpath"]), ("https://github.com/acme/pack", "main", "skills/foo"))
+        short = work.parse_skill_git_source("acme/pack@v2")
+        self.assertEqual((short["url"], short["ref"]), ("https://github.com/acme/pack", "v2"))
+        with self.assertRaises(ValueError):
+            work.parse_skill_git_source("file:///tmp/nope")
+
+        status, body, _ = call("GET", "/skills/import")
+        self.assertEqual(status, 200)
+        self.assertIn(b"Inspect repository", body)
+
+        repo = os.path.join(SCRATCH, "import-skills-repo")
+        os.makedirs(os.path.join(repo, "skills", "diagram-design", "references"), exist_ok=True)
+        os.makedirs(os.path.join(repo, "skills", "diagram-design", "scripts"), exist_ok=True)
+        os.makedirs(os.path.join(repo, "extra"), exist_ok=True)
+        with open(os.path.join(repo, "skills", "diagram-design", "SKILL.md"), "w") as h:
+            h.write("---\nname: diagram-design\ndescription: Diagram skill\n---\n# Diagram\n")
+        with open(os.path.join(repo, "skills", "diagram-design", "references", "style.md"), "w") as h:
+            h.write("style guide\n")
+        script_path = os.path.join(repo, "skills", "diagram-design", "scripts", "render.py")
+        with open(script_path, "w") as h:
+            h.write("#!/usr/bin/env python3\n")
+        os.chmod(script_path, 0o755)
+        with open(os.path.join(repo, "extra", "notes.md"), "w") as h:
+            h.write("extra notes\n")
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+        subprocess.run(["git", "-C", repo, "init", "-q"], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "config", "user.email", "t@example.com"], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "config", "user.name", "Test"], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "add", "-f", "."], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "commit", "-qm", "init"], check=True, env=git_env)
+
+        os.environ["WORK_ALLOW_FILE_IMPORT"] = "1"
+        try:
+            status, _, headers = call("POST", "/skills/import/inspect", form={"url": "file://" + repo})
+            self.assertEqual(status, 303)
+            loc = headers["Location"]
+            self.assertTrue(loc.startswith("/skills/import?token="), loc)
+            tok = parse_qs(urlsplit(loc).query)["token"][0]
+
+            status, page_html, _ = call("GET", loc)
+            self.assertEqual(status, 200)
+            self.assertIn(b"diagram-design", page_html)
+            self.assertIn(b"references/style.md", page_html)
+            self.assertIn(b"scripts/render.py", page_html)
+            self.assertIn(b"Browse full repository", page_html)
+
+            # Import diagram-design without scripts/, plus extra/ as its own skill.
+            status, _, headers = call("POST", "/skills/import", form={
+                "token": tok,
+                "skill_id": ["s0"],
+                "name_s0": "diagram-design",
+                "pick_s0": ["SKILL.md", "references/style.md"],
+                "custom_pick": ["extra/notes.md"],
+            })
+            self.assertEqual(status, 303)
+            self.assertEqual(headers["Location"], "/skills")
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "diagram-design")],
+                             ["SKILL.md", "references/style.md"])
+            self.assertEqual(work.bundle_row("skill", "diagram-design")["description"], "Diagram skill")
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "extra")], ["notes.md"])
+
+            # Token is cleaned up after import.
+            self.assertEqual(call("GET", loc)[0], 400)
+        finally:
+            os.environ.pop("WORK_ALLOW_FILE_IMPORT", None)
+
 
 class Api(unittest.TestCase):
     def test_needs_a_token(self):

@@ -19,9 +19,12 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import traceback
@@ -1382,6 +1385,8 @@ def check_name(kind, name):
         raise ValueError(f"a {kind} name is letters, digits, . _ or -")
     if name == "new":
         raise ValueError(f"new is taken by the page that makes {KINDS[kind]['plural']}")
+    if kind == "skill" and name == "import":
+        raise ValueError("import is taken by the page that imports skills")
 
 
 def create_bundle(kind, name, description=""):
@@ -1499,6 +1504,324 @@ def size_text(n):
         if n < 1024 or unit == "MB":
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
+
+
+# --- Skill imports from git repositories. -------------------------------------------
+
+SKILL_IMPORT_DIR = os.path.join(tempfile.gettempdir(), "work-skill-imports")
+SKILL_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "target", "dist", "build"}
+SKILL_IMPORT_TOKEN = re.compile(r"[0-9a-f]{24,64}")
+
+
+def sanitize_skill_name(raw):
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "-", (raw or "").strip()).strip("-.")[:100]
+    if not clean or clean in ("new", "import"):
+        return "skill"
+    return clean
+
+
+def frontmatter_field(text, field_name):
+    if not text.startswith("---"):
+        return ""
+    head = text[3:].split("\n---", 1)[0]
+    lines = head.splitlines()
+    pattern = re.compile(rf"^{re.escape(field_name)}:\s*(.*)$")
+    for i, line in enumerate(lines):
+        match = pattern.match(line)
+        if not match:
+            continue
+        value = match[1].strip()
+        if value in ("", ">", "|", ">-", "|-"):
+            more = []
+            for follow in lines[i + 1:]:
+                if follow.strip() and not follow.startswith((" ", "\t")):
+                    break
+                if follow.strip():
+                    more.append(follow.strip())
+            value = " ".join(more)
+        return value.strip("'\"")
+    return ""
+
+
+def parse_skill_git_source(raw, ref_override="", path_override=""):
+    word = (raw or "").strip()
+    if not word:
+        raise ValueError("enter a git repository URL")
+    if word.startswith("-"):
+        raise ValueError("not a usable git repository URL")
+    parsed = urlsplit(word)
+    url, git_ref, subpath = "", "", ""
+    if parsed.scheme in ("http", "https") and parsed.hostname:
+        parts = [p for p in parsed.path.split("/") if p]
+        base = f"{parsed.scheme}://{parsed.netloc}/" + "/".join(parts[:2]) if len(parts) >= 2 else word
+        if len(parts) >= 4 and parts[2] == "tree":
+            url, git_ref, subpath = base, parts[3], "/".join(parts[4:])
+        elif len(parts) >= 5 and parts[2] == "-" and parts[3] == "tree":
+            url, git_ref, subpath = base, parts[4], "/".join(parts[5:])
+        elif len(parts) >= 5 and parts[2] == "src" and parts[3] in ("branch", "tag", "commit"):
+            url, git_ref, subpath = base, parts[4], "/".join(parts[5:])
+    if not url:
+        remote = word
+        if remote.startswith("github:"):
+            remote = "https://github.com/" + remote[len("github:"):]
+        elif re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(?:@[^\s/]+)?", remote):
+            remote = "https://github.com/" + remote
+        elif not remote.startswith(("https://", "http://", "ssh://", "git@", "file://")):
+            raise ValueError(f"not a git repository URL: {word}")
+        if remote.startswith("file://") and env("WORK_ALLOW_FILE_IMPORT") != "1":
+            raise ValueError("local file:// repositories are disabled")
+        at = remote.rfind("@")
+        sep = max(remote.rfind("/"), remote.rfind(":"))
+        if at > sep and at + 1 < len(remote):
+            url, git_ref = remote[:at], remote[at + 1:]
+        else:
+            url = remote
+        url = url.rstrip("/")
+    git_ref = (ref_override or "").strip() or git_ref
+    subpath = (path_override or "").strip().strip("/") or subpath
+    if subpath:
+        subpath = clean_path(subpath)
+    if git_ref.startswith("-"):
+        raise ValueError("not a usable git ref")
+    tail = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    if tail.endswith(".git"):
+        tail = tail[:-4]
+    return {"url": url, "ref": git_ref, "subpath": subpath, "repo_name": sanitize_skill_name(tail)}
+
+
+def cleanup_skill_imports(max_age=1800):
+    if not os.path.isdir(SKILL_IMPORT_DIR):
+        return
+    cutoff = time.time() - max_age
+    for entry in os.listdir(SKILL_IMPORT_DIR):
+        full = os.path.join(SKILL_IMPORT_DIR, entry)
+        try:
+            if os.path.getmtime(full) < cutoff:
+                shutil.rmtree(full, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def stage_skill_repo(raw_url, ref_override="", path_override=""):
+    cleanup_skill_imports()
+    src = parse_skill_git_source(raw_url, ref_override, path_override)
+    os.makedirs(SKILL_IMPORT_DIR, mode=0o700, exist_ok=True)
+    token = secrets.token_hex(16)
+    stage_dir = os.path.join(SKILL_IMPORT_DIR, token)
+    repo_dir = os.path.join(stage_dir, "repo")
+    os.makedirs(stage_dir, mode=0o700, exist_ok=True)
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        if src["ref"]:
+            res = subprocess.run(["git", "clone", "--depth", "1", "--branch", src["ref"], "--quiet", "--", src["url"], repo_dir],
+                                 env=git_env, capture_output=True, text=True, timeout=60)
+            if res.returncode != 0:
+                shutil.rmtree(repo_dir, ignore_errors=True)
+                res = subprocess.run(["git", "clone", "--quiet", "--", src["url"], repo_dir],
+                                     env=git_env, capture_output=True, text=True, timeout=60)
+                if res.returncode != 0:
+                    raise ValueError(f"git clone failed: {(res.stderr or res.stdout).strip()}")
+                co = subprocess.run(["git", "-C", repo_dir, "checkout", "--quiet", src["ref"]],
+                                    env=git_env, capture_output=True, text=True, timeout=30)
+                if co.returncode != 0:
+                    raise ValueError(f"git checkout {src['ref']} failed: {(co.stderr or co.stdout).strip()}")
+        else:
+            res = subprocess.run(["git", "clone", "--depth", "1", "--quiet", "--", src["url"], repo_dir],
+                                 env=git_env, capture_output=True, text=True, timeout=60)
+            if res.returncode != 0:
+                raise ValueError(f"git clone failed: {(res.stderr or res.stdout).strip()}")
+        base_dir = os.path.join(repo_dir, src["subpath"]) if src["subpath"] else repo_dir
+        if not os.path.isdir(base_dir) or os.path.islink(base_dir):
+            raise ValueError(f"subpath not found in repository: {src['subpath']}")
+        head = subprocess.run(["git", "-C", repo_dir, "rev-parse", "--short", "HEAD"],
+                              env=git_env, capture_output=True, text=True, timeout=10)
+        meta = {**src, "commit": head.stdout.strip(), "created": now()}
+        with open(os.path.join(stage_dir, "meta.json"), "w", encoding="utf-8") as handle:
+            json.dump(meta, handle)
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    return token
+
+
+def staged_import(token):
+    if not SKILL_IMPORT_TOKEN.fullmatch(token or ""):
+        raise LookupError("import session expired or invalid; inspect the repository again")
+    stage_dir = os.path.join(SKILL_IMPORT_DIR, token)
+    meta_path = os.path.join(stage_dir, "meta.json")
+    repo_dir = os.path.join(stage_dir, "repo")
+    if not os.path.isfile(meta_path) or not os.path.isdir(repo_dir):
+        raise LookupError("import session expired; inspect the repository again")
+    with open(meta_path, encoding="utf-8") as handle:
+        meta = json.load(handle)
+    base_dir = os.path.join(repo_dir, meta["subpath"]) if meta.get("subpath") else repo_dir
+    return stage_dir, base_dir, meta
+
+
+def collect_dir_files(folder):
+    out = []
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in SKILL_SKIP_DIRS and not os.path.islink(os.path.join(root, d)))
+        for fname in sorted(names):
+            full = os.path.join(root, fname)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, folder).replace("\\", "/")
+            out.append({"path": rel, "size": os.path.getsize(full)})
+    return out
+
+
+def find_skill_dirs(root):
+    found = []
+    if not os.path.isdir(root):
+        return found
+    for cur, dirs, names in os.walk(root):
+        if "SKILL.md" in names:
+            found.append(cur)
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(d for d in dirs if d not in SKILL_SKIP_DIRS and not os.path.islink(os.path.join(cur, d)))
+    return found
+
+
+def discover_staged_skills(base_dir, fallback_name):
+    dirs = find_skill_dirs(os.path.join(base_dir, "skills"))
+    if not dirs:
+        for candidate in (".agents/skills", ".claude/skills", ".codex/skills"):
+            dirs.extend(find_skill_dirs(os.path.join(base_dir, candidate)))
+    if not dirs and os.path.isfile(os.path.join(base_dir, "SKILL.md")):
+        dirs = [base_dir]
+    if not dirs:
+        dirs = find_skill_dirs(base_dir)
+    existing = {b["name"] for b in bundles_all("skill")}
+    used, out = set(), []
+    for idx, folder in enumerate(dirs):
+        rel = os.path.relpath(folder, base_dir).replace("\\", "/")
+        rel_dir = "" if rel == "." else rel
+        manifest_path = os.path.join(folder, "SKILL.md")
+        text = ""
+        if os.path.isfile(manifest_path):
+            with open(manifest_path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        desc = frontmatter_description(text)
+        fm_name = frontmatter_field(text, "name")
+        base_name = sanitize_skill_name(os.path.basename(folder) if rel_dir else (fm_name or fallback_name))
+        name, n = base_name, 2
+        while name in used:
+            name = f"{base_name}-{n}"
+            n += 1
+        used.add(name)
+        out.append({"id": f"s{idx}", "name": name, "rel_dir": rel_dir, "description": desc,
+                    "files": collect_dir_files(folder), "exists": name in existing})
+    return out
+
+
+def build_file_tree(files):
+    root = {"name": "", "path": "", "dirs": {}, "files": []}
+    for f in files:
+        parts = f["path"].split("/")
+        cur = root
+        acc = []
+        for part in parts[:-1]:
+            acc.append(part)
+            cur = cur["dirs"].setdefault(part, {"name": part, "path": "/".join(acc), "dirs": {}, "files": []})
+        cur["files"].append(f)
+    return root
+
+
+def read_selected_bundle_files(base_dir, rel_files):
+    base_real = os.path.realpath(base_dir)
+    out = []
+    seen = set()
+    for rel in rel_files:
+        clean = clean_path(rel)
+        if clean in seen:
+            continue
+        seen.add(clean)
+        full = os.path.join(base_dir, clean)
+        if os.path.islink(full) or not os.path.isfile(full):
+            raise ValueError(f"missing file in repository: {clean}")
+        real = os.path.realpath(full)
+        if real != base_real and not real.startswith(base_real + os.sep):
+            raise ValueError(f"path escapes repository: {clean}")
+        with open(full, "rb") as handle:
+            data = handle.read()
+        if len(data) > MAX_FILE:
+            raise ValueError(f"{clean} is over 4 MB")
+        out.append({"path": clean, "mode": 0o755 if os.access(full, os.X_OK) else 0o644,
+                    "data": base64.b64encode(data).decode()})
+    return out
+
+
+def group_custom_picks(base_dir, picks, fallback_name, custom_name=""):
+    """Group arbitrary selected repo paths into skill bundles by their top checked folder."""
+    clean_picks = sorted({clean_path(p) for p in picks if p.strip()})
+    if not clean_picks:
+        return []
+    if custom_name.strip():
+        return [(sanitize_skill_name(custom_name), base_dir, clean_picks)]
+    by_top = {}
+    root_files = []
+    for p in clean_picks:
+        if "/" in p:
+            top, rest = p.split("/", 1)
+            by_top.setdefault(top, []).append(rest)
+        else:
+            root_files.append(p)
+    groups = []
+    for top in sorted(by_top):
+        sub_dir = os.path.join(base_dir, top)
+        sub_picks = by_top[top]
+        # Descend through single-folder prefixes when only a nested subfolder was chosen.
+        cur_name, cur_dir, cur_picks = top, sub_dir, sub_picks
+        while cur_picks and all("/" in x for x in cur_picks):
+            heads = {x.split("/", 1)[0] for x in cur_picks}
+            if len(heads) != 1:
+                break
+            only = next(iter(heads))
+            cur_name = only
+            cur_dir = os.path.join(cur_dir, only)
+            cur_picks = [x.split("/", 1)[1] for x in cur_picks]
+        groups.append((sanitize_skill_name(cur_name), cur_dir, cur_picks))
+    if root_files:
+        groups.append((sanitize_skill_name(fallback_name), base_dir, root_files))
+    return groups
+
+
+def import_staged_skills(token, raw):
+    stage_dir, base_dir, meta = staged_import(token)
+    fallback = sanitize_skill_name(os.path.basename(meta["subpath"])) if meta.get("subpath") else meta["repo_name"]
+    discovered = {sk["id"]: sk for sk in discover_staged_skills(base_dir, fallback)}
+    imported = []
+    try:
+        for sid in raw.get("skill_id", []):
+            sk = discovered.get(sid)
+            if not sk:
+                continue
+            picked = raw.get(f"pick_{sid}", [])
+            if not picked:
+                continue
+            target_name = (raw.get(f"name_{sid}") or [sk["name"]])[-1].strip() or sk["name"]
+            check_name("skill", target_name)
+            skill_dir = os.path.join(base_dir, sk["rel_dir"]) if sk["rel_dir"] else base_dir
+            files = read_selected_bundle_files(skill_dir, picked)
+            replace_bundle("skill", target_name, files)
+            imported.append(target_name)
+
+        custom_picks = raw.get("custom_pick", [])
+        custom_name = (raw.get("custom_name") or [""])[-1].strip()
+        for cname, cdir, cfiles in group_custom_picks(base_dir, custom_picks, fallback, custom_name):
+            check_name("skill", cname)
+            files = read_selected_bundle_files(cdir, cfiles)
+            replace_bundle("skill", cname, files)
+            imported.append(cname)
+
+        if not imported:
+            raise ValueError("select at least one file or folder to import")
+    finally:
+        if imported:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+    return imported
 
 
 # --- Agents: profiles for coding agents, written once, translated for each tool. -----
@@ -1953,6 +2276,25 @@ BUNDLE_STYLE = """
 .hl .nb, .hl .bp, .hl .nt, .hl .na { color: var(--warn); }
 .hl .gh, .hl .gu { color: var(--accent-ink); font-weight: 600; } .hl .gd { color: var(--bad); } .hl .gi { color: var(--ok); }
 .hl .err { color: var(--bad); background: none; }
+.imp-head { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.imp-head input[type=checkbox], .imp-row input[type=checkbox] { width: auto; height: auto; margin: 0; flex: none; cursor: pointer; }
+.imp-name { height: 28px !important; width: 220px !important; max-width: 100%; font-size: var(--site-font-small) !important;
+  font-family: var(--site-font-mono, ui-monospace, monospace); }
+.imp-tree { border-top: 1px solid var(--line); }
+.imp-group.collapsed .imp-tree { display: none; }
+.imp-row { display: flex; align-items: center; gap: var(--s2); padding: 7px var(--s4); font-size: var(--site-font-small);
+  border-top: 1px solid var(--line); min-width: 0; }
+.imp-tree > .imp-node:first-child > .imp-row { border-top: 0; }
+.imp-row:hover { background: var(--hover); }
+.imp-row .ic { width: 15px; height: 15px; flex: none; display: grid; place-items: center; color: var(--mute); }
+.imp-row .ic svg { width: 15px; height: 15px; }
+.imp-row .lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.imp-row .aside { margin-left: auto; color: var(--mute); font-size: var(--site-font-tiny); flex: none; }
+.imp-tog { background: none; border: 0; color: var(--mute); width: 20px; height: 20px; padding: 0; cursor: pointer;
+  display: inline-grid; place-items: center; flex: none; font-size: 11px; }
+.imp-tog:hover { color: var(--fg); background: none; }
+.imp-node.collapsed > .imp-kids { display: none; }
+.imp-hide { display: none !important; }
 @media (max-width: 900px) { .panes.split { grid-template-columns: 1fr; } .panes.split .preview { border-left: 0; border-top: 1px solid var(--line); }
   .tree .it { flex-wrap: nowrap; } .tree .it .aside { width: auto; padding-left: 0; } .tree .hide-sm, .tree .reveal-hover { display: none; } }
 """
@@ -2035,7 +2377,8 @@ def bundles_page(kind, name, query):
     needle = (query.get("q") or [""])[0].strip().lower()
     shown = [b for b in every if not needle or needle in (b["name"] + " " + b["description"]).lower()]
     band = site_ui.band(k["title"], k["icon"], summary=e(f"{len(every)} {k['plural']}"))
-    make = btn(f"/{k['plural']}/new", f"New {kind}", "plus", primary=True)
+    extra = btn("/skills/import", "Import", "download") if kind == "skill" else ""
+    make = extra + btn(f"/{k['plural']}/new", f"New {kind}", "plus", primary=True)
     bar = (f'<div class=tb><form method=get class=joined><input name=q value="{e(needle)}" placeholder="Search {k["plural"]}…">'
            f'<button class=ghost>{site_ui.icon("search")}</button></form>{make}</div>')
     rows = []
@@ -2060,6 +2403,202 @@ def new_bundle_page(kind, name):
     note = f'<p class=mute style="margin:0">It starts with a <code>{k["manifest"]}</code>; add more files after.</p>'
     inner = box(kind.capitalize(), note + "<br>" + form(f"/{k['plural']}", fields, "Create"), k["icon"])
     return bpage(kind, f"new {kind}", band + f'<div class=cols><div>{inner}</div></div>', name, f"/{k['plural']}/new")
+
+
+IMPORT_TREE_SCRIPT = """<script>
+(() => {
+  const root = document.querySelector('[data-skill-import]');
+  if (!root) return;
+  const syncNode = node => {
+    const boxes = [...node.querySelectorAll(':scope > .imp-kids input[data-file], :scope > .imp-kids .imp-node > .imp-row input[data-dir]')];
+    const dirBox = node.querySelector(':scope > .imp-row input[data-dir]');
+    if (!dirBox || !boxes.length) return;
+    const files = [...node.querySelectorAll('input[data-file]')];
+    const checked = files.filter(f => f.checked).length;
+    dirBox.checked = checked === files.length && files.length > 0;
+    dirBox.indeterminate = checked > 0 && checked < files.length;
+  };
+  const syncGroup = group => {
+    [...group.querySelectorAll('.imp-node[data-isdir]')].reverse().forEach(syncNode);
+    const master = group.querySelector('input[data-group]');
+    const files = [...group.querySelectorAll('input[data-file]')];
+    const checked = files.filter(f => f.checked).length;
+    if (master) {
+      master.checked = checked === files.length && files.length > 0;
+      master.indeterminate = checked > 0 && checked < files.length;
+    }
+    const badge = group.querySelector('[data-count]');
+    if (badge) badge.textContent = checked + '/' + files.length + ' files';
+  };
+  const syncSummary = () => {
+    let groups = 0, files = 0;
+    root.querySelectorAll('.imp-group').forEach(g => {
+      syncGroup(g);
+      const picked = g.querySelectorAll('input[data-file]:checked').length;
+      if (picked > 0) { groups += 1; files += picked; }
+    });
+    const btn = root.querySelector('[data-submit]');
+    if (btn) btn.textContent = files ? `Import selected (${files} files)` : 'Import selected';
+  };
+  root.addEventListener('change', ev => {
+    const t = ev.target;
+    if (t.matches('input[data-group]')) {
+      t.closest('.imp-group').querySelectorAll('input[data-file]').forEach(f => { f.checked = t.checked; });
+      syncSummary();
+    } else if (t.matches('input[data-dir]')) {
+      t.closest('.imp-node').querySelectorAll('input[data-file]').forEach(f => { f.checked = t.checked; });
+      syncSummary();
+    } else if (t.matches('input[data-file]')) {
+      syncSummary();
+    }
+  });
+  root.addEventListener('click', ev => {
+    const tog = ev.target.closest('.imp-tog');
+    if (tog) {
+      ev.preventDefault();
+      const target = tog.closest('.imp-node') || tog.closest('.imp-group');
+      const collapsed = target.classList.toggle('collapsed');
+      tog.textContent = collapsed ? '▸' : '▾';
+      return;
+    }
+    const act = ev.target.closest('[data-act]');
+    if (!act) return;
+    ev.preventDefault();
+    const kind = act.dataset.act;
+    if (kind === 'all' || kind === 'none') {
+      const scope = root.querySelectorAll(kind === 'all' ? '.imp-group[data-discovered] input[data-file]' : 'input[data-file]');
+      const targets = scope.length ? scope : root.querySelectorAll('input[data-file]');
+      targets.forEach(f => { f.checked = kind === 'all'; });
+      syncSummary();
+    } else if (kind === 'expand' || kind === 'collapse') {
+      const col = kind === 'collapse';
+      root.querySelectorAll('.imp-group[data-discovered], .imp-node[data-isdir]').forEach(el => {
+        el.classList.toggle('collapsed', col);
+        const b = el.querySelector(':scope > .bh .imp-tog, :scope > .imp-row .imp-tog');
+        if (b) b.textContent = col ? '▸' : '▾';
+      });
+    }
+  });
+  const filter = root.querySelector('[data-filter]');
+  if (filter) {
+    filter.addEventListener('input', () => {
+      const q = filter.value.trim().toLowerCase();
+      root.querySelectorAll('.imp-node').forEach(node => {
+        if (!q) { node.classList.remove('imp-hide'); return; }
+        const hay = (node.dataset.path || '').toLowerCase();
+        const match = hay.includes(q) || [...node.querySelectorAll('.imp-node')].some(c => (c.dataset.path || '').toLowerCase().includes(q));
+        node.classList.toggle('imp-hide', !match);
+        if (match && node.dataset.isdir) node.classList.remove('collapsed');
+      });
+    });
+  }
+  syncSummary();
+})();
+</script>"""
+
+
+def render_import_tree(node, input_name, checked=True, depth=0, open_depth=1):
+    chunks = []
+    for dname in sorted(node["dirs"], key=str.lower):
+        sub = node["dirs"][dname]
+        collapsed = depth >= open_depth
+        arrow = "▸" if collapsed else "▾"
+        indent = f"calc(var(--s4) + {depth * 18}px)"
+        kids = render_import_tree(sub, input_name, checked, depth + 1, open_depth)
+        chunks.append(
+            f'<div class="imp-node{" collapsed" if collapsed else ""}" data-isdir=1 data-path="{e(sub["path"])}">'
+            f'<div class=imp-row style="padding-left:{indent}">'
+            f'<button type=button class=imp-tog aria-label="Toggle folder">{arrow}</button>'
+            f'<input type=checkbox data-dir{" checked" if checked else ""}>'
+            f'<span class=ic>{FOLDER_ICON}</span>'
+            f'<span class=lbl><b>{e(dname)}/</b></span></div>'
+            f'<div class=imp-kids>{kids}</div></div>')
+    for f in sorted(node["files"], key=lambda x: x["path"].lower()):
+        fname = f["path"].rsplit("/", 1)[-1]
+        indent = f"calc(var(--s4) + {depth * 18 + 20}px)"
+        chunks.append(
+            f'<div class=imp-node data-path="{e(f["path"])}">'
+            f'<label class=imp-row style="padding-left:{indent}">'
+            f'<input type=checkbox data-file name="{e(input_name)}" value="{e(f["path"])}"{" checked" if checked else ""}>'
+            f'<span class=ic>{file_icon(f["path"])}</span>'
+            f'<span class=lbl>{e(fname)}</span>'
+            f'<span class=aside>{size_text(f["size"])}</span></label></div>')
+    return "".join(chunks)
+
+
+def skill_import_page(name, query):
+    token = (query.get("token") or [""])[0].strip()
+    band = site_ui.band("Import skills", "download", crumbs=[("/skills", "skills")])
+    if not token:
+        fields = (field("Git repository URL",
+                        '<input name=url required autofocus placeholder="https://github.com/owner/repo or owner/repo">')
+                  + '<div class=two>'
+                  + field("Branch, tag, or commit (optional)", '<input name=ref placeholder="default branch">')
+                  + field("Subpath (optional)", '<input name=subpath placeholder="e.g. skills/diagram-design">')
+                  + '</div>')
+        note = ('<p class=mute style="margin:0">Checks <code>skills/</code> first (plus <code>.agents/skills</code> '
+                'and root <code>SKILL.md</code>), then lets you pick all or specific folders, subfolders, and files.</p>')
+        inner = box("From a git repository", note + "<br>" + form("/skills/import/inspect", fields, "Inspect repository"), "download")
+        return bpage("skill", "import skills", band + f'<div class=cols><div>{inner}</div></div>', name, "/skills/import")
+
+    _, base_dir, meta = staged_import(token)
+    fallback = sanitize_skill_name(os.path.basename(meta["subpath"])) if meta.get("subpath") else meta["repo_name"]
+    discovered = discover_staged_skills(base_dir, fallback)
+    repo_files = collect_dir_files(base_dir)
+    if not repo_files:
+        raise ValueError("no files found in that repository")
+
+    meta_bits = [e(meta["url"])]
+    if meta.get("ref"):
+        meta_bits.append(f'ref <code>{e(meta["ref"])}</code>')
+    if meta.get("commit"):
+        meta_bits.append(f'<code>{e(meta["commit"])}</code>')
+    if meta.get("subpath"):
+        meta_bits.append(f'path <code>{e(meta["subpath"])}</code>')
+    summary_line = (f'<p class=mute style="margin:0 0 var(--s3)">{" · ".join(meta_bits)} · '
+                    f'{len(discovered)} discovered skill{"s" if len(discovered) != 1 else ""}</p>')
+
+    bar = (f'<div class=tb><input type=search data-filter placeholder="Filter folders and files…" style="flex:1 1 220px">'
+           f'<button type=button class=ghost data-act=all>Select all</button>'
+           f'<button type=button class=ghost data-act=none>None</button>'
+           f'<button type=button class=ghost data-act=expand>Expand</button>'
+           f'<button type=button class=ghost data-act=collapse>Collapse</button>'
+           f'<button data-submit>{site_ui.icon("download")}Import selected</button></div>')
+
+    groups = []
+    for sk in discovered:
+        tree = build_file_tree(sk["files"])
+        total_bytes = sum(f["size"] for f in sk["files"])
+        exists_chip = '<span class=chip>updates existing</span>' if sk["exists"] else ""
+        rel_chip = f'<span class=chip>{e(sk["rel_dir"])}/</span>' if sk["rel_dir"] else '<span class=chip>root</span>'
+        desc_row = f'<div class="bb mute" style="padding-top:8px;padding-bottom:8px;font-size:var(--site-font-small)">{e(sk["description"])}</div>' if sk["description"] else ""
+        head = (f'<div class="bh imp-head">'
+                f'<button type=button class=imp-tog aria-label="Toggle skill">▸</button>'
+                f'<input type=checkbox data-group checked>'
+                f'<input type=hidden name=skill_id value="{e(sk["id"])}">'
+                f'<input class=imp-name name="name_{e(sk["id"])}" value="{e(sk["name"])}" required pattern="[A-Za-z0-9._-]+">'
+                f'{rel_chip}{exists_chip}'
+                f'<span class=end><span data-count>{len(sk["files"])}/{len(sk["files"])} files</span> · {size_text(total_bytes)}</span></div>')
+        tree_html = render_import_tree(tree, f"pick_{sk['id']}", checked=True, depth=0, open_depth=1)
+        groups.append(f'<div class="box imp-group collapsed" data-discovered=1>{head}{desc_row}<div class=imp-tree>{tree_html}</div></div>')
+
+    # Full repository browser so any folder/subfolder can be imported, even without SKILL.md.
+    custom_open = not discovered
+    custom_tree = build_file_tree(repo_files)
+    custom_head = (f'<div class="bh imp-head">'
+                   f'<button type=button class=imp-tog aria-label="Toggle repository tree">{"▾" if custom_open else "▸"}</button>'
+                   f'<input type=checkbox data-group>'
+                   f'<b>Browse full repository</b>'
+                   f'<input class=imp-name name=custom_name placeholder="skill name (optional)" pattern="[A-Za-z0-9._-]*">'
+                   f'<span class=end><span data-count>0/{len(repo_files)} files</span></span></div>')
+    custom_body = render_import_tree(custom_tree, "custom_pick", checked=False, depth=0, open_depth=1 if custom_open else 0)
+    groups.append(f'<div class="box imp-group{"" if custom_open else " collapsed"}">{custom_head}<div class=imp-tree>{custom_body}</div></div>')
+
+    body = (band + summary_line
+            + f'<form method=post action="/skills/import" data-skill-import>'
+            + f'<input type=hidden name=token value="{e(token)}">'
+            + bar + "".join(groups) + '</form>' + IMPORT_TREE_SCRIPT)
+    return bpage("skill", "import skills", body, name, "/skills/import")
 
 
 def bundle_band(kind, b, view, files):
@@ -2366,6 +2905,13 @@ class Handler(BaseHTTPRequestHandler):
                 out = bundles_page(kind, name, query)
             elif parts[1:] == ["new"]:
                 out = new_bundle_page(kind, name)
+            elif kind == "skill" and parts[1:] == ["import"]:
+                try:
+                    out = skill_import_page(name, query)
+                except (ValueError, LookupError) as error:
+                    return self.reply(400, bpage("skill", "import skills",
+                                                 f'<div class=flash>{e(str(error))}</div><p><a href="/skills/import">Try another repository</a></p>',
+                                                 name, "/skills/import"))
             elif len(parts) == 2 and parts[1].endswith(".tar.gz"):
                 bname = parts[1][:-len(".tar.gz")]
                 if not bundle_row(kind, bname):
@@ -2433,6 +2979,14 @@ class Handler(BaseHTTPRequestHandler):
         f = form_data
         try:
             kind = BY_PLURAL.get(parts[0]) if parts else None
+            if kind == "skill" and parts[1:] == ["import", "inspect"]:
+                token = stage_skill_repo(f.get("url", ""), f.get("ref", ""), f.get("subpath", ""))
+                return self.go(f"/skills/import?token={quote(token)}")
+            if kind == "skill" and parts[1:] == ["import"]:
+                imported = import_staged_skills(f.get("token", ""), raw)
+                if len(imported) == 1:
+                    return self.go(burl("skill", imported[0]))
+                return self.go("/skills")
             if kind == "agent" and len(parts) == 3 and parts[2] == "profile":
                 need_bundle("agent", parts[1])
                 fields = {**f, "name": parts[1], "skills": raw.get("skills", [])}

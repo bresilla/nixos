@@ -81,6 +81,7 @@ in
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
+      path = [ pkgs.git ];
       environment = {
         PYTHONPATH = "${siteUi}";
         WORK_LISTEN = "127.0.0.1:8098";

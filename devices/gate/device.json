@@ -1,0 +1,10 @@
+{
+  "name": "Hostinger KVM VPS (2 vCPU EPYC 9354P, 8 GB)",
+  "profile": "server",
+  "system": "x86_64-linux",
+  "install": "image",
+  "boot": "bios",
+  "kernelNixpkgs": "9aa1957a97793db1ac0df0b9f6a9d1da286a24f9",
+  "model": "hostinger-kvm",
+  "loader": "grub"
+}

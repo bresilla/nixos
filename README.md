@@ -84,6 +84,7 @@ each naming its role and hardware recipe in `device.json`. By default `#laptop` 
 | hive | every service, each in its own NixOS container (`services/`) |
 | nest | storage only: the shares hive mounts over NFS, snapshots, dump's manager |
 | tron | workstation, x86_64 builder, CI builder, first dump target |
+| gate | public VPS (Hostinger), nothing on it yet |
 
 **Networks.** NetBird joins every machine (`<host>.netbird`); a host-side guard lets
 in only what each machine's firewall opens there. hive and nest share a cable

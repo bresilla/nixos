@@ -1,5 +1,14 @@
 # eva, the desktop shell, wherever a profile turns it on.
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
+let
+  # The launcher's first engine is the one typed text is searched on.
+  searchEngine = builtins.toJSON {
+    id = "bresilla";
+    bang = "s";
+    name = "search.bresilla.com";
+    url = "https://search.bresilla.com/search?q=%s";
+  };
+in
 {
   config = lib.mkIf (config.programs.eva.enable or false) {
     # Morf keys settings by the theme's store path; keep one file across updates.
@@ -12,6 +21,13 @@
           mkdir -p "$HOME/.local/state/eva" && cp -p "$old" "$HOME/.local/state/eva/eva.json"
         fi
       done
+      # search.bresilla.com first among the launcher's engines, the others kept.
+      settings="$HOME/.local/state/eva/eva.json"
+      mkdir -p "$(dirname "$settings")"
+      [ -s "$settings" ] || echo '{}' > "$settings"
+      ${pkgs.jq}/bin/jq --argjson e '${searchEngine}' \
+        '.launcher.engines = [$e] + ((.launcher.engines // []) | map(select(.id != $e.id)))' \
+        "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
     '';
     # Apps started from Morf inherit its PATH; a login's one lets them find setuid sudo.
     systemd.user.services.eva.environment.PATH = lib.mkForce (lib.concatStringsSep ":" [

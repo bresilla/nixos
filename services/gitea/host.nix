@@ -34,8 +34,6 @@ in {
 
     # Outbound only (mirrors, webhooks); nothing outside hive can open a connection to it.
     networking.nat = { enable = true; internalInterfaces = [ "ve-gitea" ]; };
-    # Radicle peers connect in through the router's 8776 forward; only public repos are served.
-    networking.nat.forwardPorts = [ { sourcePort = 8776; destination = "${address}:8776"; proto = "tcp"; } ];
     # Hive sets this link from outside, so the container needs no network control.
     bresilla.server.containerNet.gitea = { host = "10.231.0.1"; local = address; };
 
@@ -55,6 +53,11 @@ in {
         services.radicle.settings.node.connect = [
           "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
           "z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo@rosa.radicle.network:8776"
+          "z6MkuyPDChcwCruKGd2tw54FZo2HemY135JvTLzbVTvoWKJR@index.radicle.garden:8776"
+          "z6MkmXdBVkNiieUuEAgS6Td4qMzqP969tFfTpe3Lx79iS2Wf@seed.pipapo.org:8776"
+          "z6MkwfrBy9mKTfcVELcV4wc6zfN379FPMnAqsxnwt4j2TdQ2@radicle.jarg.io:8776"
+          "z6MkmvNrdsAihAGD4vz3wN7U8hy7SmZpBoDe28K1m3GFjkf2@seed.cielago.xyz:8776"
+          "z6MkiwJ4Y9Zuwx8oeTftuqQNdBDd9g6M8XCUoQXPz6bgkbQ7@seed.heptapod.dev:8776"
         ];
         bresilla.services.gitea = {
           domain = "git.bresilla.com"; appName = "bresilla"; inherit uid; proxy = "10.231.0.1";
@@ -64,7 +67,6 @@ in {
             # The node is bresilla: his key signs his repositories and his organisations'.
             alias = "bresilla";
             user = "bresilla";
-            externalAddress = "ddns.bresilla.net:8776";
             # The old hive node and the throwaway one that held the recovery key.
             hideNodes = [
               "z6MkkNwbjgvcxTX38CxaXh9GwqFGYTQGVQ4n5P2Ce4xxnPEH"

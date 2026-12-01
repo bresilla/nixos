@@ -345,6 +345,21 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
 .hit:hover .meta .tool, .hit.focus .meta .tool { opacity: 1; }
 .hit .meta .tool:hover { color: var(--accent-ink); }
 
+/* Papers: who, where and when, then the abstract, opened in full on a click. */
+.hit.paper { grid-template-columns: minmax(0, 1fr); }
+.hit.paper > * { grid-column: 1; }
+.hit.paper .authors { color: var(--mute); font-size: var(--site-font-small); }
+.hit.paper .meta .tool { opacity: 1; color: var(--accent-ink); }
+.hit.paper .abstract { margin-top: var(--s2); font-size: var(--site-font-small); line-height: 1.65; cursor: text;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.hit.paper .abstract.open { -webkit-line-clamp: unset; }
+.hit.paper .abstract.none { color: var(--mute); }
+
+/* 3D tiles without a picture show their site's icon. */
+.vid.model .noimg { position: absolute; inset: 0; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--panel), color-mix(in srgb, var(--accent) 12%, var(--panel))); }
+.vid.model .noimg img { width: 48px; height: 48px; object-fit: contain; opacity: .85; }
+
 /* The reader: a page's text, in the side panel or on its own page. */
 .reader { line-height: 1.7; max-width: 70ch; }
 .reader h2 { margin: var(--s1) 0 var(--s2); font-weight: normal; font-size: 20px; line-height: 1.35; }
@@ -598,6 +613,12 @@ document.addEventListener("DOMContentLoaded", () => {
       body: JSON.stringify({act: b.dataset.hist, q: b.dataset.q || ""})});
     if (!r.ok) return;
     if (b.dataset.hist === "forget") b.closest(".chip").remove(); else location.reload();
+  }));
+
+  // An abstract opens in full on a click, and folds again on another.
+  document.querySelectorAll(".paper .abstract").forEach((p) => p.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!String(window.getSelection()).trim()) p.classList.toggle("open");
   }));
 
   // The whole result opens its page; dragging to select text still only selects.
@@ -1348,6 +1369,126 @@ def sources(results):
     return side_box("Sources", "server", rows)
 
 
+def get_json(url, body=None, headers=None, timeout=6):
+    """A JSON API on the public web, GET or POST."""
+    import urllib.request
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, method="POST" if body is not None else "GET",
+                                 headers={"User-Agent": "search.bresilla.com", "Accept": "application/json",
+                                          **({"Content-Type": "application/json"} if body is not None else {}), **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return json.loads(res.read(8 * 1024 * 1024))
+
+
+# Papers: OpenAlex's research articles, preprints and reviews, abstracts included.
+SINCE = {"day": 1, "week": 7, "month": 31, "year": 365}
+
+
+def papers(q, pageno, when):
+    filters = ["type:article|preprint|review"]
+    if when in SINCE:
+        filters.append(f"from_publication_date:{datetime.date.today() - datetime.timedelta(days=SINCE[when])}")
+    url = "https://api.openalex.org/works?" + urlencode({
+        "search": q, "filter": ",".join(filters), "per-page": 20, "page": pageno,
+        "select": "id,title,publication_year,publication_date,type,doi,cited_by_count,primary_location,open_access,authorships,abstract_inverted_index"})
+    try:
+        data = get_json(url, timeout=12)
+    except (OSError, ValueError) as error:
+        return 200, {"results": [], "unresponsive_engines": [["openalex", type(error).__name__]]}, None
+    out = []
+    for w in data.get("results") or []:
+        words = w.get("abstract_inverted_index") or {}
+        spots = sorted((at, word) for word, ats in words.items() for at in ats)
+        loc = w.get("primary_location") or {}
+        out.append({"title": w.get("title") or "", "url": w.get("doi") or loc.get("landing_page_url") or w.get("id"),
+                    "abstract": " ".join(word for _, word in spots), "year": w.get("publication_year"), "type": w.get("type"),
+                    "venue": ((loc.get("source") or {}).get("display_name") or ""), "cites": w.get("cited_by_count") or 0,
+                    "pdf": (w.get("open_access") or {}).get("oa_url") or "", "doi": w.get("doi") or "",
+                    "authors": [((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])]})
+    return 200, {"results": out, "number_of_results": (data.get("meta") or {}).get("count") or 0}, None
+
+
+def paper(r, i=0):
+    e = html.escape
+    names = [a for a in r["authors"] if a]
+    who = ", ".join(names[:4]) + (f" + {len(names) - 4} more" if len(names) > 4 else "")
+    facts = [x for x in (r["venue"], str(r["year"] or ""), r["type"], f'{r["cites"]:,} citations' if r["cites"] else "") if x]
+    links = "".join(f'<a class=tool href="{e(u)}" rel="noreferrer noopener">{label}</a>'
+                    for u, label in ((r["pdf"], "PDF"), (r["doi"], "DOI")) if u)
+    abstract = f'<p class=abstract title="Show all">{e(r["abstract"])}</p>' if r["abstract"] else '<p class="abstract none">No abstract.</p>'
+    return (f'<div class="hit paper" style="--i:{min(i, 14)}"><h3><a href="{e(r["url"] or "")}" rel="noreferrer noopener">{e(r["title"])}</a></h3>'
+            f'<div class=authors>{e(who)}</div><div class=meta><span>{" · ".join(e(x) for x in facts)}</span>{links}</div>{abstract}</div>')
+
+
+# 3D: models from the sites' own APIs, with pictures, then the other sites from the web search.
+POLYHAVEN = {"at": 0, "assets": {}}
+
+
+def from_sketchfab(q, pageno):
+    data = get_json("https://api.sketchfab.com/v3/search?" + urlencode({"type": "models", "q": q, "count": 12, "cursor": (pageno - 1) * 12}))
+    out = []
+    for m in data.get("results") or []:
+        imgs = sorted((x for x in (m.get("thumbnails") or {}).get("images") or [] if x.get("width", 0) >= 400), key=lambda x: x["width"])
+        out.append({"title": m.get("name") or "", "url": m.get("viewerUrl") or "", "thumb": imgs[0]["url"] if imgs else "",
+                    "by": (m.get("user") or {}).get("displayName") or "", "likes": m.get("likeCount") or 0,
+                    "note": "downloadable" if m.get("isDownloadable") else "", "site": "sketchfab.com"})
+    return out
+
+
+def from_printables(q, pageno):
+    query = ("query($q:String!,$o:Int){ searchPrints2(query:$q, limit:12, offset:$o){ items { id name slug likesCount "
+             "image { filePath } user { publicUsername } } } }")
+    data = get_json("https://api.printables.com/graphql/", {"query": query, "variables": {"q": q, "o": (pageno - 1) * 12}},
+                    {"Origin": "https://www.printables.com"})
+    items = ((data.get("data") or {}).get("searchPrints2") or {}).get("items") or []
+    return [{"title": m.get("name") or "", "url": f"https://www.printables.com/model/{m['id']}-{m.get('slug', '')}",
+             "thumb": f"https://media.printables.com/{m['image']['filePath']}" if (m.get("image") or {}).get("filePath") else "",
+             "by": (m.get("user") or {}).get("publicUsername") or "", "likes": m.get("likesCount") or 0, "note": "free · printable",
+             "site": "printables.com"} for m in items if m.get("id")]
+
+
+def from_polyhaven(q, pageno):
+    if time.time() - POLYHAVEN["at"] > 3600:
+        POLYHAVEN["assets"], POLYHAVEN["at"] = get_json("https://api.polyhaven.com/assets?type=models", timeout=10), time.time()
+    words = [w for w in q.lower().split() if w]
+    found = [(k, a) for k, a in POLYHAVEN["assets"].items()
+             if all(w in " ".join([k, a.get("name", "")] + a.get("tags", []) + a.get("categories", [])).lower() for w in words)]
+    found = found[(pageno - 1) * 8: pageno * 8]
+    return [{"title": a.get("name") or k, "url": f"https://polyhaven.com/a/{k}", "thumb": f"https://cdn.polyhaven.com/asset_img/thumbs/{k}.png?width=480",
+             "by": ", ".join((a.get("authors") or {}).keys()), "likes": 0, "note": "free · CC0", "site": "polyhaven.com"} for k, a in found]
+
+
+def models(q, params, pageno):
+    asks = {name: POOL.submit(make, q, pageno) for name, make in
+            (("sketchfab", from_sketchfab), ("printables", from_printables), ("polyhaven", from_polyhaven))}
+    web = POOL.submit(site_tab, q, params, [s for s in SITE_TABS["models"] if s not in ("sketchfab.com", "printables.com", "polyhaven.com")])
+    lists, slow = [], []
+    for name, f in asks.items():
+        try:
+            lists.append(f.result(timeout=10))
+        except (Late, OSError, ValueError, KeyError) as error:
+            slow.append([name, type(error).__name__])
+    merged = [m for row in range(max((len(x) for x in lists), default=0)) for x in lists if row < len(x) for m in [x[row]]]
+    try:
+        _, data, _ = web.result(timeout=14)
+        merged += [{"title": r.get("title") or "", "url": r.get("url") or "", "thumb": r.get("thumbnail") or r.get("img_src") or "",
+                    "by": "", "likes": 0, "note": "", "site": site_of(r.get("url") or "")} for r in data.get("results") or []]
+        slow += data.get("unresponsive_engines") or []
+    except Late:
+        slow.append(["web", "timeout"])
+    return 200, {"results": merged, "unresponsive_engines": slow}, None
+
+
+def model(r, i=0):
+    e = html.escape
+    icon = favicon("https://" + r["site"]) if r["site"] else ""
+    pic = (f'<img src="{e(signed("/image_proxy", r["thumb"]))}" alt="" loading=lazy>' if r["thumb"]
+           else f'<span class=noimg>{f"<img src=\"{e(icon)}\" alt=\"\">" if icon else ""}</span>')
+    facts = [x for x in (r["by"] and f'by {r["by"]}', f'♥ {r["likes"]:,}' if r["likes"] else "", r["note"]) if x]
+    return (f'<a class="vid model" href="{e(r["url"])}" rel="noreferrer noopener" style="--i:{min(i, 30)}">'
+            f'<span class=frame>{pic}</span><span class=vt>{e(r["title"])}</span>'
+            f'<span class=vm>{" · ".join(e(x) for x in facts)}</span><span class=vs>{e(r["site"].removeprefix("www."))}</span></a>')
+
+
 def site_tab(q, params, chosen):
     """The chosen sites in groups of four (site:a OR site:b …), asked at the same time; only their results kept, taken in turns."""
     groups = [chosen[i:i + 4] for i in range(0, len(chosen), 4)]
@@ -1401,7 +1542,11 @@ def results_page(name, query):
         if signed_in:
             extra["repos"] = POOL.submit(own_repos, q)
             extra["work"] = POOL.submit(own_work, q)
-    if category in SITE_TABS:
+    if category == "science":
+        status, data, redirect = papers(q, pageno, when)
+    elif category == "models":
+        status, data, redirect = models(q, params, pageno)
+    elif category in SITE_TABS:
         status, data, redirect = site_tab(q, params, SITE_TABS[category])
     else:
         status, data, redirect = ask("/search", params)
@@ -1452,6 +1597,10 @@ def results_page(name, query):
         main += f'<div class=images>{"".join(image(r, i) for i, r in enumerate(results))}</div>'
     elif category == "videos":
         main += f'<div class=videos>{"".join(video(r, i) for i, r in enumerate(results))}</div>'
+    elif category == "models":
+        main += f'<div class=videos>{"".join(model(r, i) for i, r in enumerate(results))}</div>'
+    elif category == "science":
+        main += "".join(paper(r, i) for i, r in enumerate(results))
     else:
         pictures = strip_images(q, rerank(strips.get("images") or [], sites)[0])
         clips = strip_videos(q, rerank(strips.get("videos") or [], sites)[0])
@@ -1479,10 +1628,10 @@ def results_page(name, query):
     if related:
         side += side_box("Related searches", "search", '<div class=related>' + "".join(
             f'<a href="{e(link(s, c=category))}">{site_ui.icon("search")}<span>{e(s)}</span></a>' for s in related[:8]) + "</div>")
-    if category not in ("images", "videos"):
+    if category not in ("images", "videos", "models"):
         side += elsewhere(q) + sources(results)
     body = (f'{band}<div class=filters>{times}<span class=count>{e(summary)}</span></div>'
-            f'<div class="layout{" wide" if category in ("images", "videos") else ""}"><div><div class=results>{main}</div><div class=pages>{nav}</div>{slow_note}</div>'
+            f'<div class="layout{" wide" if category in ("images", "videos", "models") else ""}"><div><div class=results>{main}</div><div class=pages>{nav}</div>{slow_note}</div>'
             f'<aside>{side}</aside></div>')
     return 200, page(q, body, name, here)
 

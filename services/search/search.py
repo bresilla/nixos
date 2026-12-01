@@ -87,6 +87,9 @@ STRIP_WAIT = 2.5
 
 STYLE = site_ui.STYLE + """
 .home { min-height: 52vh; display: grid; place-content: center; justify-items: center; gap: var(--s5); text-align: center; }
+/* The home page's logo: 200px, drawn as a grid of pixels that gather and scatter in turn. */
+.home .mark.big svg, .home .mark.big canvas { width: 200px; height: 200px; animation: none; }
+.home .mark.big canvas { image-rendering: pixelated; }
 .home .hint { max-width: min(720px, 92vw); line-height: 2; }
 .home .mark { display: flex; gap: var(--s3); align-items: center; justify-content: center; font-size: 34px; color: var(--accent-ink); }
 .home .mark svg { width: 40px; height: 40px; }
@@ -641,6 +644,67 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!r.ok) return;
     if (b.dataset.hist === "forget") b.closest(".chip").remove(); else location.reload();
   }));
+
+  // The home logo as pixels: they rain in flickering in the accent, settle, hold, then scatter away.
+  const logoBox = document.querySelector(".home .mark.big");
+  const svg = logoBox?.querySelector("svg");
+  if (svg) {
+    const COLS = 55, ROWS = 46, SIZE = 200, CELL = 4;
+    const art = new Image();
+    const src = new XMLSerializer().serializeToString(svg).replace(/fill="[^"]*"/g, 'fill="#000"');
+    art.onload = () => {
+      const probe = document.createElement("canvas");
+      probe.width = COLS * 10; probe.height = ROWS * 10;
+      const pc = probe.getContext("2d");
+      pc.drawImage(art, 0, 0, probe.width, probe.height);
+      const alpha = pc.getImageData(0, 0, probe.width, probe.height).data;
+      const cells = [];
+      for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++)
+        if (alpha[((y * 10 + 5) * probe.width + x * 10 + 5) * 4 + 3] > 128) cells.push({x, y});
+      if (!cells.length) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = COLS * CELL; canvas.height = ROWS * CELL;
+      canvas.style.width = SIZE + "px"; canvas.style.height = Math.round(SIZE * ROWS / COLS) + "px";
+      canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "search");
+      svg.replaceWith(canvas);
+      const g = canvas.getContext("2d");
+      const css = getComputedStyle(document.documentElement);
+      const pick = (v, fb) => (css.getPropertyValue(v).trim() || fb);
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // Each column falls with its own lag, each pixel with its own jitter, so it arrives like rain.
+      const lag = Array.from({length: COLS}, () => Math.random());
+      for (const c of cells) { c.in = lag[c.x] * .55 + (c.y / ROWS) * .45 + Math.random() * .25; c.out = lag[(c.x * 7) % COLS] * .5 + Math.random() * .5; }
+      const BUILD = 1.6, HOLD = 3.2, BREAK = 1.3, GONE = .6, LOOP = BUILD + HOLD + BREAK + GONE, GLITCH = .32;
+      const draw = (now) => {
+        const fg = pick("--accent-ink", "#9be36b"), hot = pick("--accent", "#6cf"), ink = pick("--fg", "#ddd");
+        const t = still ? BUILD + 1 : (now / 1000) % LOOP;
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        for (const c of cells) {
+          let shown = false, glitch = false;
+          if (t < BUILD) {
+            const at = c.in * (BUILD - GLITCH);
+            shown = t > at && (t > at + GLITCH || Math.random() < .55);
+            glitch = t < at + GLITCH;
+          } else if (t < BUILD + HOLD) {
+            shown = true;
+            glitch = Math.random() < .0015;
+          } else if (t < BUILD + HOLD + BREAK) {
+            const at = (BUILD + HOLD) + c.out * (BREAK - GLITCH);
+            shown = t < at || (t < at + GLITCH && Math.random() < .5);
+            glitch = t > at - GLITCH;
+          }
+          if (!shown) continue;
+          g.fillStyle = glitch ? (Math.random() < .5 ? hot : fg) : ink;
+          g.globalAlpha = glitch ? .65 + Math.random() * .35 : .9;
+          g.fillRect(c.x * CELL, c.y * CELL, CELL, CELL);
+        }
+        g.globalAlpha = 1;
+        if (!still) requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    };
+    art.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
+  }
 
   // Settings: switches save as they flip; the model list comes from the Ollama named.
   const save = async (changes) => {
@@ -1347,7 +1411,7 @@ def recent(name):
 
 def home(name):
     own = " ".join(f"<code>!{b}</code>" for b in BANGS)
-    body = (f'<div class=home><div class=mark>{site_ui.logo()}<span>search</span></div>{box(autofocus=True)}{recent(name)}'
+    body = (f'<div class=home><div class="mark big">{site_ui.logo()}</div>{box(autofocus=True)}{recent(name)}'
             f'<div class=hint><kbd>/</kbd> to search · <kbd>j</kbd> <kbd>k</kbd> to move · <kbd>1</kbd>–<kbd>9</kbd> to open · '
             f'<kbd>a</kbd> to ask · <kbd>r</kbd> to read · <kbd>b</kbd> to block<br>'
             f'<code>!w</code> <code>!gh</code> <code>!yt</code> to pick an engine · <code>!!g</code> to go straight there · '

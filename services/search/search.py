@@ -86,7 +86,8 @@ POOL = ThreadPoolExecutor(max_workers=16)
 STRIP_WAIT = 2.5
 
 STYLE = site_ui.STYLE + """
-.home { min-height: 52vh; display: grid; place-content: center; gap: var(--s5); text-align: center; }
+.home { min-height: 52vh; display: grid; place-content: center; justify-items: center; gap: var(--s5); text-align: center; }
+.home .hint { max-width: min(720px, 92vw); line-height: 2; }
 .home .mark { display: flex; gap: var(--s3); align-items: center; justify-content: center; font-size: 34px; color: var(--accent-ink); }
 .home .mark svg { width: 40px; height: 40px; }
 .home form.q { width: min(640px, 92vw); }

@@ -305,7 +305,7 @@ while IFS= read -r row; do
     'if ((.topics | fromjson? // []) | index($t)) then 0 else .public end')
   # The repository's own settings page, saved by the settings service.
   settings=$(cat "$SYNC_STATE/settings/$id.json" 2>/dev/null || echo '{}')
-  [ "$(printf '%s' "$settings" | jq -r '.publish // true')" = true ] || public=0
+  [ "$(printf '%s' "$settings" | jq -r '.publish != false')" = true ] || public=0
   scope=$(printf '%s' "$settings" | jq -r 'if .scope == "followed" then "followed" else "all" end')
   sync_one || { echo "$owner/$lower: sync failed" >&2; failed=1; }
 done < <(printf '%s' "$listing" | jq -c '.[]')

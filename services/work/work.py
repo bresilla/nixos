@@ -2438,7 +2438,7 @@ IMPORT_TREE_SCRIPT = """<script>
       if (picked > 0) { groups += 1; files += picked; }
     });
     const btn = root.querySelector('[data-submit]');
-    if (btn) btn.textContent = files ? `Import selected (${files} files)` : 'Import selected';
+    if (btn) btn.textContent = files ? `Import selected (${groups} ${groups === 1 ? 'skill' : 'skills'} · ${files} files)` : 'Import selected';
   };
   root.addEventListener('change', ev => {
     const t = ev.target;
@@ -2472,7 +2472,7 @@ IMPORT_TREE_SCRIPT = """<script>
       syncSummary();
     } else if (kind === 'expand' || kind === 'collapse') {
       const col = kind === 'collapse';
-      root.querySelectorAll('.imp-group[data-discovered], .imp-node[data-isdir]').forEach(el => {
+      root.querySelectorAll('.imp-group, .imp-node[data-isdir]').forEach(el => {
         el.classList.toggle('collapsed', col);
         const b = el.querySelector(':scope > .bh .imp-tog, :scope > .imp-row .imp-tog');
         if (b) b.textContent = col ? '▸' : '▾';
@@ -2566,33 +2566,33 @@ def skill_import_page(name, query):
            f'<button data-submit>{site_ui.icon("download")}Import selected</button></div>')
 
     groups = []
-    for sk in discovered:
-        tree = build_file_tree(sk["files"])
-        total_bytes = sum(f["size"] for f in sk["files"])
-        exists_chip = '<span class=chip>updates existing</span>' if sk["exists"] else ""
-        rel_chip = f'<span class=chip>{e(sk["rel_dir"])}/</span>' if sk["rel_dir"] else '<span class=chip>root</span>'
-        desc_row = f'<div class="bb mute" style="padding-top:8px;padding-bottom:8px;font-size:var(--site-font-small)">{e(sk["description"])}</div>' if sk["description"] else ""
-        head = (f'<div class="bh imp-head">'
-                f'<button type=button class=imp-tog aria-label="Toggle skill">▸</button>'
-                f'<input type=checkbox data-group checked>'
-                f'<input type=hidden name=skill_id value="{e(sk["id"])}">'
-                f'<input class=imp-name name="name_{e(sk["id"])}" value="{e(sk["name"])}" required pattern="[A-Za-z0-9._-]+">'
-                f'{rel_chip}{exists_chip}'
-                f'<span class=end><span data-count>{len(sk["files"])}/{len(sk["files"])} files</span> · {size_text(total_bytes)}</span></div>')
-        tree_html = render_import_tree(tree, f"pick_{sk['id']}", checked=True, depth=0, open_depth=1)
-        groups.append(f'<div class="box imp-group collapsed" data-discovered=1>{head}{desc_row}<div class=imp-tree>{tree_html}</div></div>')
-
-    # Full repository browser so any folder/subfolder can be imported, even without SKILL.md.
-    custom_open = not discovered
-    custom_tree = build_file_tree(repo_files)
-    custom_head = (f'<div class="bh imp-head">'
-                   f'<button type=button class=imp-tog aria-label="Toggle repository tree">{"▾" if custom_open else "▸"}</button>'
-                   f'<input type=checkbox data-group>'
-                   f'<b>Browse full repository</b>'
-                   f'<input class=imp-name name=custom_name placeholder="skill name (optional)" pattern="[A-Za-z0-9._-]*">'
-                   f'<span class=end><span data-count>0/{len(repo_files)} files</span></span></div>')
-    custom_body = render_import_tree(custom_tree, "custom_pick", checked=False, depth=0, open_depth=1 if custom_open else 0)
-    groups.append(f'<div class="box imp-group{"" if custom_open else " collapsed"}">{custom_head}<div class=imp-tree>{custom_body}</div></div>')
+    if discovered:
+        single = len(discovered) == 1
+        for sk in discovered:
+            tree = build_file_tree(sk["files"])
+            total_bytes = sum(f["size"] for f in sk["files"])
+            exists_chip = '<span class=chip>updates existing</span>' if sk["exists"] else ""
+            rel_chip = f'<span class=chip>{e(sk["rel_dir"])}/</span>' if sk["rel_dir"] else '<span class=chip>root</span>'
+            desc_row = f'<div class="bb mute" style="padding-top:8px;padding-bottom:8px;font-size:var(--site-font-small)">{e(sk["description"])}</div>' if sk["description"] else ""
+            head = (f'<div class="bh imp-head">'
+                    f'<button type=button class=imp-tog aria-label="Toggle skill">{"▾" if single else "▸"}</button>'
+                    f'<input type=checkbox data-group checked>'
+                    f'<input type=hidden name=skill_id value="{e(sk["id"])}">'
+                    f'<input class=imp-name name="name_{e(sk["id"])}" value="{e(sk["name"])}" required pattern="[A-Za-z0-9._-]+">'
+                    f'{rel_chip}{exists_chip}'
+                    f'<span class=end><span data-count>{len(sk["files"])}/{len(sk["files"])} files</span> · {size_text(total_bytes)}</span></div>')
+            tree_html = render_import_tree(tree, f"pick_{sk['id']}", checked=True, depth=0, open_depth=0)
+            groups.append(f'<div class="box imp-group{"" if single else " collapsed"}" data-discovered=1>{head}{desc_row}<div class=imp-tree>{tree_html}</div></div>')
+    else:
+        custom_tree = build_file_tree(repo_files)
+        custom_head = (f'<div class="bh imp-head">'
+                       f'<button type=button class=imp-tog aria-label="Toggle repository tree">▾</button>'
+                       f'<input type=checkbox data-group>'
+                       f'<b>Repository files</b>'
+                       f'<input class=imp-name name=custom_name placeholder="skill name (optional)" pattern="[A-Za-z0-9._-]*">'
+                       f'<span class=end><span data-count>0/{len(repo_files)} files</span></span></div>')
+        custom_body = render_import_tree(custom_tree, "custom_pick", checked=False, depth=0, open_depth=1)
+        groups.append(f'<div class="box imp-group">{custom_head}<div class=imp-tree>{custom_body}</div></div>')
 
     body = (band + summary_line
             + f'<form method=post action="/skills/import" data-skill-import>'

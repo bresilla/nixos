@@ -453,6 +453,7 @@ class Web(unittest.TestCase):
         repo = os.path.join(SCRATCH, "import-skills-repo")
         os.makedirs(os.path.join(repo, "skills", "diagram-design", "references"), exist_ok=True)
         os.makedirs(os.path.join(repo, "skills", "diagram-design", "scripts"), exist_ok=True)
+        os.makedirs(os.path.join(repo, "skills", "chart-craft"), exist_ok=True)
         os.makedirs(os.path.join(repo, "extra"), exist_ok=True)
         with open(os.path.join(repo, "skills", "diagram-design", "SKILL.md"), "w") as h:
             h.write("---\nname: diagram-design\ndescription: Diagram skill\n---\n# Diagram\n")
@@ -462,6 +463,8 @@ class Web(unittest.TestCase):
         with open(script_path, "w") as h:
             h.write("#!/usr/bin/env python3\n")
         os.chmod(script_path, 0o755)
+        with open(os.path.join(repo, "skills", "chart-craft", "SKILL.md"), "w") as h:
+            h.write("---\nname: chart-craft\ndescription: Chart skill\n---\n# Chart\n")
         with open(os.path.join(repo, "extra", "notes.md"), "w") as h:
             h.write("extra notes\n")
         git_env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
@@ -471,8 +474,19 @@ class Web(unittest.TestCase):
         subprocess.run(["git", "-C", repo, "add", "-f", "."], check=True, env=git_env)
         subprocess.run(["git", "-C", repo, "commit", "-qm", "init"], check=True, env=git_env)
 
+        plain_repo = os.path.join(SCRATCH, "import-plain-repo")
+        os.makedirs(os.path.join(plain_repo, "extra"), exist_ok=True)
+        with open(os.path.join(plain_repo, "extra", "notes.md"), "w") as h:
+            h.write("extra notes\n")
+        subprocess.run(["git", "-C", plain_repo, "init", "-q"], check=True, env=git_env)
+        subprocess.run(["git", "-C", plain_repo, "config", "user.email", "t@example.com"], check=True, env=git_env)
+        subprocess.run(["git", "-C", plain_repo, "config", "user.name", "Test"], check=True, env=git_env)
+        subprocess.run(["git", "-C", plain_repo, "add", "-f", "."], check=True, env=git_env)
+        subprocess.run(["git", "-C", plain_repo, "commit", "-qm", "init"], check=True, env=git_env)
+
         os.environ["WORK_ALLOW_FILE_IMPORT"] = "1"
         try:
+            # Repo with skills/: shows only skills/ (both skills), not unrelated repo files.
             status, _, headers = call("POST", "/skills/import/inspect", form={"url": "file://" + repo})
             self.assertEqual(status, 303)
             loc = headers["Location"]
@@ -482,27 +496,46 @@ class Web(unittest.TestCase):
             status, page_html, _ = call("GET", loc)
             self.assertEqual(status, 200)
             self.assertIn(b"diagram-design", page_html)
+            self.assertIn(b"chart-craft", page_html)
             self.assertIn(b"references/style.md", page_html)
             self.assertIn(b"scripts/render.py", page_html)
-            self.assertIn(b"Browse full repository", page_html)
+            self.assertNotIn(b"extra/notes.md", page_html)
+            self.assertNotIn(b"Repository files", page_html)
 
-            # Import diagram-design without scripts/, plus extra/ as its own skill.
+            # Import both skills at once, excluding scripts/ from diagram-design.
             status, _, headers = call("POST", "/skills/import", form={
                 "token": tok,
-                "skill_id": ["s0"],
-                "name_s0": "diagram-design",
-                "pick_s0": ["SKILL.md", "references/style.md"],
-                "custom_pick": ["extra/notes.md"],
+                "skill_id": ["s0", "s1"],
+                "name_s0": "chart-craft",
+                "pick_s0": ["SKILL.md"],
+                "name_s1": "diagram-design",
+                "pick_s1": ["SKILL.md", "references/style.md"],
             })
             self.assertEqual(status, 303)
             self.assertEqual(headers["Location"], "/skills")
             self.assertEqual([f["path"] for f in work.bundle_files("skill", "diagram-design")],
                              ["SKILL.md", "references/style.md"])
             self.assertEqual(work.bundle_row("skill", "diagram-design")["description"], "Diagram skill")
-            self.assertEqual([f["path"] for f in work.bundle_files("skill", "extra")], ["notes.md"])
-
-            # Token is cleaned up after import.
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "chart-craft")], ["SKILL.md"])
             self.assertEqual(call("GET", loc)[0], 400)
+
+            # Repo with no skills/ or SKILL.md: falls back to full directory tree.
+            status, _, headers = call("POST", "/skills/import/inspect", form={"url": "file://" + plain_repo})
+            self.assertEqual(status, 303)
+            loc2 = headers["Location"]
+            tok2 = parse_qs(urlsplit(loc2).query)["token"][0]
+            status, plain_html, _ = call("GET", loc2)
+            self.assertEqual(status, 200)
+            self.assertIn(b"Repository files", plain_html)
+            self.assertIn(b"extra/notes.md", plain_html)
+
+            status, _, headers = call("POST", "/skills/import", form={
+                "token": tok2,
+                "custom_pick": ["extra/notes.md"],
+            })
+            self.assertEqual(status, 303)
+            self.assertEqual(headers["Location"], "/skills/extra")
+            self.assertEqual([f["path"] for f in work.bundle_files("skill", "extra")], ["notes.md"])
         finally:
             os.environ.pop("WORK_ALLOW_FILE_IMPORT", None)
 

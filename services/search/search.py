@@ -88,7 +88,7 @@ STRIP_WAIT = 2.5
 STYLE = site_ui.STYLE + """
 .home { min-height: 52vh; display: grid; place-content: center; justify-items: center; gap: var(--s5); text-align: center; }
 /* The home page's logo: 200px, drawn as a grid of pixels that gather and scatter in turn. */
-.home .mark.big svg, .home .mark.big canvas { width: 200px; height: 200px; animation: none; }
+.home .mark.big svg, .home .mark.big canvas { width: 240px; height: 240px; animation: none; }
 .home .mark.big canvas { image-rendering: pixelated; }
 .home .hint { max-width: min(720px, 92vw); line-height: 2; }
 .home .mark { display: flex; gap: var(--s3); align-items: center; justify-content: center; font-size: 34px; color: var(--accent-ink); }
@@ -649,7 +649,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const logoBox = document.querySelector(".home .mark.big");
   const svg = logoBox?.querySelector("svg");
   if (svg) {
-    const COLS = 55, ROWS = 46, SIZE = 200, CELL = 4;
+    const COLS = 55, ROWS = 46, SIZE = 240, CELL = 4;
     const art = new Image();
     const src = new XMLSerializer().serializeToString(svg).replace(/fill="[^"]*"/g, 'fill="#000"');
     art.onload = () => {
@@ -668,37 +668,72 @@ document.addEventListener("DOMContentLoaded", () => {
       canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "search");
       svg.replaceWith(canvas);
       const g = canvas.getContext("2d");
-      const css = getComputedStyle(document.documentElement);
-      const pick = (v, fb) => (css.getPropertyValue(v).trim() || fb);
       const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      // Each column falls with its own lag, each pixel with its own jitter, so it arrives like rain.
-      const lag = Array.from({length: COLS}, () => Math.random());
-      for (const c of cells) { c.in = lag[c.x] * .55 + (c.y / ROWS) * .45 + Math.random() * .25; c.out = lag[(c.x * 7) % COLS] * .5 + Math.random() * .5; }
-      const BUILD = 1.6, HOLD = 3.2, BREAK = 1.3, GONE = .6, LOOP = BUILD + HOLD + BREAK + GONE, GLITCH = .32;
+      const on = new Uint8Array(COLS * ROWS);
+      for (const c of cells) on[c.y * COLS + c.x] = 1;
+      // The theme's colours: the ink, the accent, and the accent's opposite for the split ghost.
+      const colour = (v) => { const s = document.createElement("i"); s.style.color = `var(${v})`; document.body.append(s);
+        const m = getComputedStyle(s).color.match(/\\d+/g) || [200, 200, 200]; s.remove(); return m.slice(0, 3).map(Number); };
+      const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+      // The same glitch for ~66ms at a time, so it steps like broken video instead of shimmering.
+      const seeded = (seed) => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+      const DECODE = 1.5, HOLD = 3.8, COLLAPSE = 1.3, OFF = .6, LOOP = DECODE + HOLD + COLLAPSE + OFF;
+      const STEPS = [10, 8, 6, 4, 3, 2, 2, 1];
+      const lit = (x, y, b) => {
+        if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return false;
+        if (b > 1) { x = Math.min(COLS - 1, Math.floor(x / b) * b + (b >> 1)); y = Math.min(ROWS - 1, Math.floor(y / b) * b + (b >> 1)); }
+        return on[y * COLS + x] === 1;
+      };
+      let theme = null, themed = -1;
       const draw = (now) => {
-        const fg = pick("--accent-ink", "#9be36b"), hot = pick("--accent", "#6cf"), ink = pick("--fg", "#ddd");
-        const t = still ? BUILD + 1 : (now / 1000) % LOOP;
-        g.clearRect(0, 0, canvas.width, canvas.height);
-        for (const c of cells) {
-          let shown = false, glitch = false;
-          if (t < BUILD) {
-            const at = c.in * (BUILD - GLITCH);
-            shown = t > at && (t > at + GLITCH || Math.random() < .55);
-            glitch = t < at + GLITCH;
-          } else if (t < BUILD + HOLD) {
-            shown = true;
-            glitch = Math.random() < .0015;
-          } else if (t < BUILD + HOLD + BREAK) {
-            const at = (BUILD + HOLD) + c.out * (BREAK - GLITCH);
-            shown = t < at || (t < at + GLITCH && Math.random() < .5);
-            glitch = t > at - GLITCH;
-          }
-          if (!shown) continue;
-          g.fillStyle = glitch ? (Math.random() < .5 ? hot : fg) : ink;
-          g.globalAlpha = glitch ? .65 + Math.random() * .35 : .9;
-          g.fillRect(c.x * CELL, c.y * CELL, CELL, CELL);
+        if (!theme || now - themed > 1000) { const a = colour("--accent"); theme = [colour("--fg"), a, a.map((v) => 255 - v)]; themed = now; }
+        const [ink, hot, cold] = theme;
+        const t = still ? DECODE + .5 : (now / 1000) % LOOP;
+        const r = seeded(Math.floor(now / 66));
+        // How broken it is: 1 while it decodes or collapses, a short burst now and then while it holds.
+        let b = 1, power = 0, show = 1;
+        if (t < DECODE) {
+          const p = t / DECODE;
+          b = STEPS[Math.min(STEPS.length - 1, Math.floor(p * STEPS.length))]; power = 1 - p * .85; show = p < .12 ? r() * .6 : 1;
+        } else if (t < DECODE + HOLD) {
+          const beat = Math.floor((t - DECODE) / .9), phase = ((t - DECODE) % .9);
+          const fires = seeded(beat * 977)() < .6;
+          power = fires && phase < .14 ? .35 + r() * .35 : 0;
+        } else if (t < DECODE + HOLD + COLLAPSE) {
+          const p = (t - DECODE - HOLD) / COLLAPSE;
+          b = STEPS[Math.max(0, STEPS.length - 1 - Math.floor(p * STEPS.length))]; power = .2 + p * .8; show = p > .82 ? r() * .7 : 1;
+        } else show = 0;
+        // Torn bands: rows that slip sideways together.
+        const shift = new Int8Array(ROWS);
+        const bands = power ? Math.round(power * 5 * r()) + (power > .3 ? 1 : 0) : 0;
+        for (let i = 0; i < bands; i++) {
+          const y0 = Math.floor(r() * ROWS), h = 1 + Math.floor(r() * 6), dx = Math.round((r() * 2 - 1) * (2 + power * 8));
+          for (let y = y0; y < Math.min(ROWS, y0 + h); y++) shift[y] = dx;
         }
-        g.globalAlpha = 1;
+        const split = power ? Math.max(1, Math.round(power * (1 + r() * 3))) : 0;
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        if (show > 0) {
+          const layer = (dx, dy, col, alpha) => {
+            g.fillStyle = rgb(col, alpha);
+            for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++)
+              if (lit(x - dx - shift[y], y - dy, b) && (show >= 1 || r() < show)) g.fillRect(x * CELL, y * CELL, CELL, CELL);
+          };
+          if (split) { layer(-split, 0, hot, .85); layer(split, power > .5 ? 1 : 0, cold, .7); }
+          layer(0, 0, ink, split ? .92 : .95);
+          // Corrupt blocks: small rectangles of static over the head.
+          const blocks = power ? Math.floor(power * 6 * r()) : 0;
+          for (let i = 0; i < blocks; i++) {
+            const bx = Math.floor(r() * COLS), by = Math.floor(r() * ROWS), bw = 2 + Math.floor(r() * 8), bh = 1 + Math.floor(r() * 3);
+            for (let y = by; y < Math.min(ROWS, by + bh); y++) for (let x = bx; x < Math.min(COLS, bx + bw); x++)
+              if (r() < .55) { g.fillStyle = rgb([hot, cold, ink][Math.floor(r() * 3)], .5 + r() * .5); g.fillRect(x * CELL, y * CELL, CELL, CELL); }
+          }
+        }
+        // CRT scanlines: every other line of pixels thinned out.
+        g.globalCompositeOperation = "destination-out";
+        g.fillStyle = "rgba(0,0,0,.28)";
+        for (let y = 1; y < canvas.height; y += 2) g.fillRect(0, y, canvas.width, 1);
+        g.globalCompositeOperation = "source-over";
         if (!still) requestAnimationFrame(draw);
       };
       requestAnimationFrame(draw);

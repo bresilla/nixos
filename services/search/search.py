@@ -76,7 +76,7 @@ MODEL = env("SEARCH_MODEL", "qwen3:8b")
 HISTORY = SECRET.parent / "history"
 KNOWN = {key for key, _, _ in CATEGORIES}
 TIMES = [("", "Any time"), ("day", "Past day"), ("week", "Past week"), ("month", "Past month"), ("year", "Past year")]
-LINKS = [("search", "/", "Search"), ("sites", "/sites", "Sites"), ("engines", "/engines", "Engines")]
+LINKS = [("search", "/", "Search"), ("sites", "/sites", "Sites"), ("settings", "/settings", "Settings"), ("engines", "/engines", "Engines")]
 # Each user's raised, lowered and blocked sites, one JSON file per login name.
 SITES = SECRET.parent / "sites"
 VERDICTS = {"raise", "lower", "block"}
@@ -381,6 +381,32 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
 .recent button:hover { color: var(--accent-ink); }
 .recent .hist-acts { display: inline-flex; }
 
+/* The settings page: a switch per feature, and the model for the quick answer. */
+.switches { display: grid; gap: var(--s2); }
+.switch { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: var(--s4); align-items: center; padding: var(--s3) var(--s4);
+  border: 1px solid var(--line); border-radius: var(--site-radius); background: var(--raised); cursor: pointer; position: relative; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch .knob { width: 38px; height: 22px; border-radius: 999px; background: var(--line-strong); position: relative; transition: background-color .2s ease; }
+.switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--page);
+  transition: transform .2s cubic-bezier(.3, 1.4, .5, 1); }
+.switch input:checked + .knob { background: var(--accent); }
+.switch input:checked + .knob::after { transform: translateX(16px); }
+.switch input:focus-visible + .knob { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.switch .what { display: grid; gap: 2px; }
+.switch .what b { font-weight: normal; }
+.switch .what span { color: var(--mute); font-size: var(--site-font-tiny); }
+.switches.engines { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.switch:has(input:disabled) { cursor: default; opacity: .7; }
+.model-form { display: grid; gap: var(--s3); max-width: 680px; }
+.field { display: grid; grid-template-columns: 7em minmax(0, 1fr) auto; gap: var(--s3); align-items: center; }
+.field input, .field select { height: 36px; padding: 0 var(--s3); font: inherit; color: var(--fg); background: var(--page);
+  border: 1px solid var(--line-strong); border-radius: var(--site-radius); min-width: 0; }
+.field button { height: 36px; padding: 0 var(--s4); font: inherit; border-radius: var(--site-radius); border: 1px solid var(--line-strong);
+  background: var(--panel); color: var(--fg); cursor: pointer; }
+.field button.save { background: var(--accent); color: var(--page); border-color: var(--accent); }
+.model-form .note { color: var(--mute); font-size: var(--site-font-small); }
+.model-form .state.ok { color: var(--accent-ink); } .model-form .state.bad { color: #e66; }
+
 /* The sites page: what is raised, lowered or blocked. */
 .site-list { display: grid; gap: var(--s2); }
 .site-row { display: flex; gap: var(--s3); align-items: center; padding: var(--s2) var(--s4); border: 1px solid var(--line);
@@ -615,6 +641,43 @@ document.addEventListener("DOMContentLoaded", () => {
     if (b.dataset.hist === "forget") b.closest(".chip").remove(); else location.reload();
   }));
 
+  // Settings: switches save as they flip; the model list comes from the Ollama named.
+  const save = async (changes) => {
+    const r = await fetch("/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(changes)});
+    const got = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(got.error || r.status);
+    return got;
+  };
+  document.querySelectorAll("input[data-pref]").forEach((c) => c.addEventListener("change", async () => {
+    try { await save({[c.dataset.pref]: c.checked}); } catch (err) { c.checked = !c.checked; }
+  }));
+  document.querySelectorAll("input[data-engine]").forEach((c) => c.addEventListener("change", async () => {
+    try { await save({engine: c.dataset.engine, on: c.checked}); } catch (err) { c.checked = !c.checked; }
+  }));
+  const form = document.querySelector(".model-form");
+  if (form) {
+    const addr = form.querySelector("#addr"), pick = form.querySelector("#model"), state = form.querySelector(".state");
+    const say = (text, ok) => { state.textContent = text; state.className = "state " + (ok ? "ok" : "bad"); };
+    const load = async () => {
+      say("asking…", true);
+      try {
+        const got = await (await fetch("/settings/models?address=" + encodeURIComponent(addr.value))).json();
+        if (got.error) return say(got.error, false);
+        const now = pick.value || pick.dataset.now;
+        pick.innerHTML = "";
+        for (const m of got.models) { const o = document.createElement("option"); o.value = o.textContent = m; pick.append(o); }
+        if (got.models.includes(now)) pick.value = now;
+        say(`${got.models.length} model${got.models.length === 1 ? "" : "s"} on ${addr.value}`, true);
+      } catch (err) { say("could not ask", false); }
+    };
+    form.querySelector(".test").addEventListener("click", load);
+    form.querySelector(".save").addEventListener("click", async () => {
+      try { const got = await save({ollama: addr.value, model: pick.value}); say(`saved: ${got.model} on ${got.ollama.replace("http://", "")}`, true); }
+      catch (err) { say(String(err.message || err), false); }
+    });
+    if (addr.value) load();
+  }
+
   // An abstract opens in full on a click, and folds again on another.
   document.querySelectorAll(".paper .abstract").forEach((p) => p.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -749,6 +812,104 @@ def rerank(results, sites):
         r["_verdict"] = v
         (up if v == "raise" else down if v == "lower" else mid).append(r)
     return up + mid + down, gone
+
+
+# Each user's switches and their quick answer's model; anything unset takes the default.
+SETTINGS = SECRET.parent / "settings"
+FEATURES = [
+    ("answers", "Worked-out answers", "Arithmetic, units, time zones, colours and hashes above the results."),
+    ("ai", "Quick answer", "The ✦ box: a model writes an answer from the top results, with citations."),
+    ("ai_auto", "Ask automatically", "Start the quick answer by itself when the search ends with ?."),
+    ("strips", "Images and videos in Web", "A strip of pictures and three videos between the web results."),
+    ("yours", "Yours", "My gitea repositories and work's projects, tasks and plans above the results."),
+    ("group", "Group by site", "Later results from the same site go under the first one as links."),
+    ("tools", "Archived and read links", "The Wayback copy, and the page's text in the side panel."),
+    ("rank", "Raise, lower, block", "The buttons on each result; the sites page keeps working either way."),
+]
+DEFAULTS = {**{key: True for key, _, _ in FEATURES}, "ollama": OLLAMA, "model": MODEL, "off": []}
+ENGINES = {"at": 0, "list": []}
+
+
+def engine_list():
+    """searx's engines with their categories, asked again every ten minutes."""
+    if time.time() - ENGINES["at"] > 600 or not ENGINES["list"]:
+        _, data, _ = ask("/config", {})
+        found = [x for x in (data or {}).get("engines") or [] if isinstance(x, dict) and x.get("name")] if isinstance(data, dict) else []
+        if found:
+            ENGINES["list"], ENGINES["at"] = found, time.time()
+    return ENGINES["list"]
+
+
+def tune(params, category, off):
+    """The search for one category, leaving out the engines this user switched off."""
+    out = {**params, "categories": category}
+    if off:
+        keep = [x["name"] for x in engine_list() if x.get("enabled") and category in (x.get("categories") or []) and x["name"] not in off]
+        if keep:
+            out["engines"] = ",".join(keep)
+    return out
+
+
+def settings_file(name):
+    path = sites_file(name)
+    return SETTINGS / path.name if path else None
+
+
+def prefs_of(name):
+    path = settings_file(name)
+    try:
+        saved = json.loads(path.read_text()) if path and path.exists() else {}
+    except (OSError, ValueError):
+        saved = {}
+    out = dict(DEFAULTS)
+    out.update({k: v for k, v in saved.items() if k in DEFAULTS and type(v) is type(DEFAULTS[k])})
+    return out
+
+
+def save_prefs(name, changes):
+    path = settings_file(name)
+    with SITES_LOCK:
+        now = prefs_of(name)
+        now.update(changes)
+        SETTINGS.mkdir(mode=0o700, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: v for k, v in now.items() if v != DEFAULTS[k]}, indent=1))
+        tmp.replace(path)
+    return now
+
+
+NETBIRD = ipaddress.ip_network("100.64.0.0/10")
+
+
+def ollama_address(raw):
+    """http://host:port for an Ollama on one of my NetBird machines, or a reason it is not one."""
+    raw = raw.strip()
+    if not raw:
+        return "", None
+    url = raw if "://" in raw else f"http://{raw}"
+    parts = urlparse(url)
+    if parts.scheme != "http" or not parts.hostname or parts.path not in ("", "/"):
+        return None, "use host:port, like lama.netbird:11434"
+    try:
+        port = parts.port or 11434
+        ips = {a[4][0] for a in socket.getaddrinfo(parts.hostname, port, family=socket.AF_INET)}
+    except (OSError, ValueError):
+        return None, f"{parts.hostname} does not resolve here"
+    if not ips or not all(ipaddress.ip_address(ip) in NETBIRD for ip in ips):
+        return None, "only NetBird machines (100.64.0.0/10) are allowed"
+    return f"http://{parts.hostname}:{port}", None
+
+
+def ollama_models(address):
+    parts = urlparse(address)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+    try:
+        conn.request("GET", "/api/tags")
+        res = conn.getresponse()
+        data = json.loads(res.read() or b"{}") if res.status == 200 else {}
+    finally:
+        conn.close()
+    return sorted(m.get("name", "") for m in data.get("models") or [] if m.get("name"))
 
 
 def own_bang(q):
@@ -1098,7 +1259,7 @@ def sources_for(q):
     return ((data or {}).get("results") or [])[:10] if isinstance(data, dict) else []
 
 
-def quick_answer(q, send):
+def quick_answer(q, send, address, model):
     """Streams the model's answer from the top results, numbered like the sources it cites."""
     found = [r for r in sources_for(q) if r.get("url")][:6]
     send("sources", [{"n": i + 1, "title": html.unescape(str(r.get("title") or r["url"])), "url": r["url"]} for i, r in enumerate(found)])
@@ -1106,13 +1267,13 @@ def quick_answer(q, send):
         return send("done", "Nothing to answer from.")
     listing = "\n\n".join(f"[{i + 1}] {html.unescape(str(r.get('title') or ''))} ({r['url']})\n{html.unescape(str(r.get('content') or ''))}"
                           for i, r in enumerate(found))
-    body = json.dumps({"model": MODEL, "stream": True, "think": False, "options": {"num_predict": 450, "temperature": .2},
+    body = json.dumps({"model": model, "stream": True, "think": False, "options": {"num_predict": 450, "temperature": .2},
                        "messages": [{"role": "system", "content":
                                      "You answer a web search. Use only the numbered sources given. Cite them inline as [1], [2]. "
                                      "Be direct and short: at most about 120 words, plain text, no headings. "
                                      "If the sources do not answer the question, say so in one sentence."},
                                     {"role": "user", "content": f"Question: {q}\n\nSources:\n{listing}"}]})
-    parts = urlparse(OLLAMA)
+    parts = urlparse(address)
     conn = http.client.HTTPConnection(parts.hostname, parts.port or 11434, timeout=90)
     try:
         conn.request("POST", "/api/chat", body=body, headers={"Content-Type": "application/json"})
@@ -1208,7 +1369,7 @@ def controls(url, said):
     return f'<div class=rank data-site="{html.escape(site)}">{buttons}</div>'
 
 
-def hit(r, i=0, signed_in=False):
+def hit(r, i=0, signed_in=False, prefs=DEFAULTS):
     e = html.escape
     url = r.get("url") or ""
     parts = urlparse(url)
@@ -1226,14 +1387,14 @@ def hit(r, i=0, signed_in=False):
     if r.get("author"):
         meta.append(f"<span>{text(r['author'])}</span>")
     meta += [f'<span class=eng>{e(x)}</span>' for x in (r.get("engines") or [r.get("engine")]) if x]
-    if parts.scheme in ("http", "https"):
+    if parts.scheme in ("http", "https") and prefs["tools"]:
         meta.append(f'<a class=tool href="https://web.archive.org/web/2/{e(url)}" rel="noreferrer noopener" title="The Wayback Machine\'s copy">archived</a>')
         meta.append(f'<a class=tool data-read="{e(url)}" href="/read?url={quote(url, safe="")}" title="Read its text here (r)">read</a>')
     more = "".join(f'<a href="{e(m.get("url") or "")}" rel="noreferrer noopener">{text(m.get("title") or m.get("url") or "")}</a>'
                    for m in r.get("_more") or [])
     inner = (f'{head}{f"<p>{text(content)}</p>" if content else ""}'
              f'{f"<div class=sub>{more}</div>" if more else ""}<div class=meta>{"".join(meta)}</div>')
-    rank = controls(url, said) if signed_in else ""
+    rank = controls(url, said) if signed_in and prefs["rank"] else ""
     kind = " lowered" if said == "lower" else ""
     thumb = r.get("thumbnail") or (r.get("img_src") if "video" in (r.get("template") or "") else "")
     if thumb:
@@ -1533,23 +1694,25 @@ def results_page(name, query):
     if when:
         params["time_range"] = when
     signed_in = bool(sites_file(name))
+    prefs = prefs_of(name)
     first_web = category == "general" and pageno == 1 and not q.startswith("!")
     # Asked beside the search itself: images and videos for the strips, and my own things.
     extra = {}
     if first_web:
-        for kind in ("images", "videos"):
-            extra[kind] = POOL.submit(ask, "/search", {**params, "categories": kind})
-        if signed_in:
+        if prefs["strips"]:
+            for kind in ("images", "videos"):
+                extra[kind] = POOL.submit(ask, "/search", tune(params, kind, prefs["off"]))
+        if signed_in and prefs["yours"]:
             extra["repos"] = POOL.submit(own_repos, q)
             extra["work"] = POOL.submit(own_work, q)
     if category == "science":
         status, data, redirect = papers(q, pageno, when)
     elif category == "models":
-        status, data, redirect = models(q, params, pageno)
+        status, data, redirect = models(q, tune(params, "general", prefs["off"]), pageno)
     elif category in SITE_TABS:
-        status, data, redirect = site_tab(q, params, SITE_TABS[category])
+        status, data, redirect = site_tab(q, tune(params, "general", prefs["off"]), SITE_TABS[category])
     else:
-        status, data, redirect = ask("/search", params)
+        status, data, redirect = ask("/search", tune(params, category, prefs["off"]))
     if redirect:
         for f in extra.values():
             f.cancel()
@@ -1579,12 +1742,13 @@ def results_page(name, query):
     results, hidden = rerank(data.get("results") or [], sites)
     if category == "general":
         remember(q, results)
-        results = grouped(results)
+        if prefs["group"]:
+            results = grouped(results)
     found = data.get("number_of_results") or 0
     summary = f'{len(results)} results' + (f' of about {found:,}' if found and found > len(results) else "")
-    main = local_answer(q) if first_web else ""
-    if first_web and OLLAMA:
-        auto = " data-auto=1" if q.rstrip().endswith("?") else ""
+    main = local_answer(q) if first_web and prefs["answers"] else ""
+    if first_web and prefs["ai"] and prefs["ollama"]:
+        auto = " data-auto=1" if prefs["ai_auto"] and q.rstrip().endswith("?") else ""
         main += (f'<div class=ai data-q="{e(q)}"{auto}><button type=button class=ask>✦ Quick answer'
                  f' <kbd>a</kbd></button><div class=said></div><ol class=cites></ol></div>')
     main += yours((strips.get("work") or []) + (strips.get("repos") or []))
@@ -1605,7 +1769,7 @@ def results_page(name, query):
         pictures = strip_images(q, rerank(strips.get("images") or [], sites)[0])
         clips = strip_videos(q, rerank(strips.get("videos") or [], sites)[0])
         for i, r in enumerate(results):
-            main += hit(r, i, signed_in)
+            main += hit(r, i, signed_in, prefs)
             if i == 1:
                 main, pictures = main + pictures, ""
             elif i == 3:
@@ -1637,16 +1801,26 @@ def results_page(name, query):
 
 
 def engines_page(name):
+    """searx's engines; the ones it runs get a switch, so each user can leave some out."""
     e = html.escape
-    status, data, _ = ask("/config", {})
-    engines = (data or {}).get("engines") or []
-    rows = sorted(((x.get("name", ""), ", ".join(x.get("categories") or []), "on" if x.get("enabled") else "off")
-                   for x in engines if isinstance(x, dict)), key=lambda r: (r[2] != "on", r[0]))
-    on = sum(1 for r in rows if r[2] == "on")
-    body = (site_ui.band("Engines", "search", summary=f"{on} of {len(rows)} enabled · "
-                         f'<a href="{SOURCE}">searx source</a> (AGPL-3.0)')
-            + site_ui.section("Engines", site_ui.table(["Engine", "Categories", "State"],
-                                                       [[e(a), e(b), site_ui.pill("ok" if c == "on" else "none", c)] for a, b, c in rows])))
+    engines = engine_list()
+    off = set(prefs_of(name)["off"]) if sites_file(name) else set()
+    running = sorted((x for x in engines if x.get("enabled")), key=lambda x: ((x.get("categories") or ["~"])[0], x["name"]))
+    idle = sorted(x["name"] for x in engines if not x.get("enabled"))
+    groups = {}
+    for x in running:
+        groups.setdefault((x.get("categories") or ["other"])[0], []).append(x)
+    sections = ""
+    for cat, items in groups.items():
+        rows = "".join(
+            f'<label class=switch><input type=checkbox data-engine="{e(x["name"])}"{"" if x["name"] in off else " checked"}'
+            f'{"" if sites_file(name) else " disabled"}><span class=knob></span><span class=what><b>{e(x["name"])}</b>'
+            f'<span>{e(", ".join(x.get("categories") or []))}</span></span></label>' for x in items)
+        sections += site_ui.section(cat.capitalize(), f'<div class="switches engines">{rows}</div>')
+    if idle:
+        sections += site_ui.section("Not run by searx", f'<div class=mute>{e(", ".join(idle))}</div>')
+    body = (site_ui.band("Engines", "search", summary=f"{len(running) - len(off & {x['name'] for x in running})} of {len(running)} on for you · "
+                         f'<a href="{SOURCE}">searx source</a> (AGPL-3.0)') + sections)
     return page("engines", body, name, "/engines", active="engines")
 
 
@@ -1662,6 +1836,30 @@ def reader_body(got):
 
 def reader_page(got, name):
     return page(got.get("title") or "read", f'<div class=readwrap>{reader_body(got)}</div>', name, "/read")
+
+
+def settings_page(name):
+    e = html.escape
+    if not sites_file(name):
+        body = site_ui.band("Settings", "settings") + '<div class=empty>Sign in to change settings.</div>'
+        return page("settings", body, name, "/settings", active="settings")
+    p = prefs_of(name)
+    switches = "".join(
+        f'<label class=switch><input type=checkbox data-pref="{key}"{" checked" if p[key] else ""}>'
+        f'<span class=knob></span><span class=what><b>{e(title)}</b><span>{e(about)}</span></span></label>'
+        for key, title, about in FEATURES)
+    address = p["ollama"].removeprefix("http://")
+    model = (f'<div class=field><label for=addr>Ollama</label><input id=addr value="{e(address)}" placeholder="lama.netbird:11434" spellcheck=false>'
+             f'<button type=button class=test>Load models</button></div>'
+             f'<div class=field><label for=model>Model</label><select id=model data-now="{e(p["model"])}">'
+             f'<option value="{e(p["model"])}">{e(p["model"])}</option></select>'
+             f'<button type=button class=save>Save</button></div>'
+             f'<div class=note>Any NetBird machine by name or address, like <code>tron.netbird:11434</code>; '
+             f'hive lets search reach them on port 11434 only. <span class=state></span></div>')
+    body = (site_ui.band("Settings", "settings", summary="saved for your login; switches take effect on the next search")
+            + site_ui.section("Features", f'<div class=switches>{switches}</div>')
+            + site_ui.section("Quick answer model", f'<div class=model-form>{model}</div>'))
+    return page("settings", body, name, "/settings", active="settings")
 
 
 def sites_page(name):
@@ -1734,7 +1932,7 @@ class Handler(BaseHTTPRequestHandler):
         same = self.headers.get("Sec-Fetch-Site") == "same-origin" or self.headers.get("Origin") == f"https://{DOMAIN}"
         path = urlparse(self.path).path
         bad = lambda: self.reply(400, json.dumps({"error": "bad request"}), "application/json")
-        if path not in ("/sites", "/history") or not same or not sites_file(name):
+        if path not in ("/sites", "/history", "/settings") or not same or not sites_file(name):
             return self.reply(403, json.dumps({"error": "not allowed"}), "application/json")
         try:
             size = min(int(self.headers.get("Content-Length") or 0), 4096)
@@ -1742,6 +1940,25 @@ class Handler(BaseHTTPRequestHandler):
             act = str(body.get("act", ""))
         except (ValueError, AttributeError):
             return bad()
+        if path == "/settings":
+            changes = {k: body[k] for k, _, _ in FEATURES if isinstance(body.get(k), bool)}
+            if "engine" in body:
+                engine = str(body["engine"])
+                if engine not in {x["name"] for x in engine_list()} or not isinstance(body.get("on"), bool):
+                    return bad()
+                off = [x for x in prefs_of(name)["off"] if x != engine] + ([] if body["on"] else [engine])
+                changes["off"] = sorted(off)
+            if "ollama" in body:
+                address, why = ollama_address(str(body["ollama"]))
+                if address is None:
+                    return self.reply(400, json.dumps({"error": why}), "application/json")
+                changes["ollama"] = address
+            if "model" in body:
+                model = str(body["model"]).strip()
+                if len(model) > 100 or not re.fullmatch(r"[\w.:/-]*", model):
+                    return bad()
+                changes["model"] = model
+            return self.reply(200, json.dumps(save_prefs(name, changes)), "application/json")
         if path == "/history":
             if act not in ("on", "off", "clear", "forget"):
                 return bad()
@@ -1753,7 +1970,7 @@ class Handler(BaseHTTPRequestHandler):
         sites = set_site(name, site, act)
         self.reply(200, json.dumps({"site": site, "act": sites.get(site)}), "application/json")
 
-    def stream_answer(self, q):
+    def stream_answer(self, q, address, model):
         """Server-sent events: the sources first, then the answer as it is written."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -1765,7 +1982,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
             self.wfile.flush()
         try:
-            quick_answer(q, send)
+            quick_answer(q, send, address, model)
         except (OSError, ValueError) as error:
             try:
                 send("done", f"The model could not be reached ({type(error).__name__}).")
@@ -1809,9 +2026,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, reader_page(got, name))
         if url.path == "/answer":
             q = (query.get("q") or [""])[0].strip()
-            if not OLLAMA or not q:
+            prefs = prefs_of(name)
+            address, _ = ollama_address(prefs["ollama"])
+            if not prefs["ai"] or not address or not q:
                 return self.reply(404, "no model", "text/plain")
-            return self.stream_answer(q)
+            return self.stream_answer(q, address, prefs["model"])
+        if url.path == "/settings":
+            return self.reply(200, settings_page(name))
+        if url.path == "/settings/models":
+            address, why = ollama_address((query.get("address") or [""])[0])
+            if not address:
+                return self.reply(200, json.dumps({"error": why or "no address"}), "application/json")
+            try:
+                return self.reply(200, json.dumps({"models": ollama_models(address)}), "application/json")
+            except (OSError, ValueError) as error:
+                return self.reply(200, json.dumps({"error": f"no answer from {address} ({type(error).__name__})"}), "application/json")
         if url.path == "/opensearch.xml":
             return self.reply(200, opensearch(), "application/opensearchdescription+xml")
         if url.path == "/favicon.svg":

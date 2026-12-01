@@ -265,10 +265,10 @@ in {
           # The same for work.bresilla.com.
           iifname "ve-work" ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.11.2 tcp dport 443 accept
-          # Search reads gitea's public repositories, work's API and lama's Ollama.
+          # Search reads gitea's public repositories, work's API and Ollama on any NetBird machine.
           iifname "ve-search" ip daddr 10.231.0.2 tcp dport 80 accept
           iifname "ve-search" ip daddr 10.231.11.2 tcp dport 443 accept
-          iifname "ve-search" ip daddr ${(lib.importJSON ../../devices/lama/device.json).netbird} tcp dport 11434 accept
+          iifname "ve-search" oifname "netbird0" ip daddr 100.64.0.0/10 tcp dport 11434 accept
           # VPN servers answer their peers on the LAN from their own ports.
           ${lib.concatStrings (lib.mapAttrsToList (n: net: lib.optionalString (net.lanUdpPorts != [ ]) ''
             iifname "ve-${n}" udp sport { ${lib.concatMapStringsSep ", " toString net.lanUdpPorts} } accept

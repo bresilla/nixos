@@ -10,6 +10,10 @@ let
   gitea = "10.231.0.2";
   work = "10.231.11.2";
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
+  # Every machine's NetBird name, so settings can name an Ollama as tron.netbird and the like.
+  netbirds = lib.filterAttrs (_: ip: ip != null) (lib.mapAttrs (n: _:
+    (lib.importJSON ../../devices/${n}/device.json).netbird or null)
+    (lib.filterAttrs (n: t: t == "directory" && builtins.pathExists ../../devices/${n}/device.json) (builtins.readDir ../../devices)));
 in {
   options.bresilla.server.search.enable = lib.mkEnableOption "web search, search.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -25,6 +29,7 @@ in {
       privateNetwork = true;
       config = {
         imports = [ ./. ];
+        networking.hosts = lib.mapAttrs' (n: ip: lib.nameValuePair ip [ "${n}.netbird" ]) netbirds;
         bresilla.services.search = {
           inherit domain;
           searx = bresilla.searx;

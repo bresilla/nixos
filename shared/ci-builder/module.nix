@@ -11,7 +11,7 @@ let
   emulated = builtins.filter (s: s != pkgs.stdenv.hostPlatform.system) hive.systems;
 in
 {
-  imports = [ ./muros/worker.nix ];
+  imports = [ ./muros/worker.nix ./enroll-innernet.nix ];
 
   options.bresilla.nix.ciBuilder = {
     enable = lib.mkEnableOption "building for build.bresilla.com";
@@ -65,6 +65,10 @@ in
         inherit (cfg) cores maxJobs;
         jobs = { enable = true; features = cfg.jobFeatures; };
       };
+
+      networking.firewall.extraInputRules = ''
+        iifname "${hive.innernet.interface}" ip saddr ${hive.innernet.address} tcp dport 22 accept
+      '';
     }
 
     (lib.mkIf (cfg.tunnel != null) {

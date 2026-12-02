@@ -8,6 +8,7 @@ let
   hostAddress = "10.231.1.1";
   address = "10.231.1.2";
   netbird = config.bresilla.server.overlay.address;
+  inherit (import ../../shared/ci-builder/hive.nix) innernet;
   wireguard = "10.77.0.1";
   wireguardPort = 51821;
   devices = ../../devices;
@@ -62,6 +63,20 @@ in {
       socketConfig.FreeBind = true;
     };
     systemd.services.cache-wireguard = {
+      requires = [ "container@cache.service" ];
+      after = [ "container@cache.service" ];
+      serviceConfig.ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8080";
+    };
+
+    networking.firewall.extraInputRules = ''
+      iifname "${innernet.interface}" ip saddr ${innernet.builders} ip daddr ${innernet.address} tcp dport 8080 accept
+    '';
+    systemd.sockets.cache-innernet = {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "${innernet.address}:8080" ];
+      socketConfig.FreeBind = true;
+    };
+    systemd.services.cache-innernet = {
       requires = [ "container@cache.service" ];
       after = [ "container@cache.service" ];
       serviceConfig.ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8080";

@@ -2,6 +2,7 @@
 # exposes as little as possible to them.
 { config, lib, pkgs, ... }:
 let
+  ciInnernet = (import ../../shared/ci-builder/hive.nix).innernet;
   # Memory and task ceilings per container, so neither can starve the server; only
   # for the containers its enabled services run.
   limits = lib.filterAttrs (name: _: lib.elem name config.bresilla.server.containers) {
@@ -284,6 +285,7 @@ in {
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
           oifname { "cicd0", "netbird0" } ip saddr 10.231.0.0/16 masquerade
+          iifname "ve-ci" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 snat ip to ${ciInnernet.address}
         }
       '';
     };

@@ -116,7 +116,7 @@ vim.api.nvim_create_autocmd("BufEnter", {
 })
 
 vim.cmd([[au BufNewFile,BufRead *.envrc   set syntax=sh]])
-vim.cmd([[au BufNewFile,BufRead *.fol     set filetype=fol]])
+vim.filetype.add({ extension = { fol = 'fol' } })
 -- === FOCUS === "
 -- vim.cmd([[au WinLeave * set nocursorline nocursorcolumn norelativenumber]])
 -- vim.cmd([[au WinEnter * set cursorline cursorcolumn relativenumber]])

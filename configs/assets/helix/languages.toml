@@ -29,3 +29,25 @@ language-servers = [
     "zls",
     "gpt"
 ]
+
+[language-server.fol]
+command = "folc"
+args = ["tool", "lsp"]
+
+[[language]]
+name = "fol"
+scope = "source.fol"
+injection-regex = "fol"
+file-types = ["fol"]
+roots = ["build.fol", "fol.work.yaml", "package.yaml"]
+comment-tokens = ["//"]
+block-comment-tokens = [
+    { start = "/*", end = "*/" },
+    { start = "`", end = "`" },
+]
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["fol"]
+
+[[grammar]]
+name = "fol"
+source = { local = { path = "/home/bresilla/.cache/fol" } }

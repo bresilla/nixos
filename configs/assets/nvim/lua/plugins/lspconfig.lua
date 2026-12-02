@@ -151,30 +151,28 @@ return {
     })
     vim.lsp.enable('lua_ls')
 
-    -- Resolve `fol` to an absolute path so the LSP starts even when nvim was
-    -- launched outside the project's direnv/nix shell (where `fol` is only on
-    -- PATH inside the repo). PATH first (picks up the active dev build), then
-    -- the dev-build fallbacks.
     local function fol_binary()
-      local on_path = vim.fn.exepath('fol')
+      local on_path = vim.fn.exepath('folc')
       if on_path ~= '' then
         return on_path
       end
       for _, candidate in ipairs({
-        vim.fn.expand('~/data/code/bresilla/fol/target/debug/fol'),
-        vim.fn.expand('~/data/code/bresilla/fol/target/release/fol'),
+        vim.fn.expand('~/data/code/bresilla/fol/target/debug/folc'),
+        vim.fn.expand('~/data/code/bresilla/fol/target/release/folc'),
       }) do
         if vim.fn.executable(candidate) == 1 then
           return candidate
         end
       end
-      return 'fol'
+      if vim.env.FOL_HOME and vim.env.FOL_HOME ~= '' then
+        local fol_bin = vim.fn.exepath('fol')
+        if fol_bin ~= '' then
+          return fol_bin
+        end
+      end
+      return 'folc'
     end
 
-    -- The bundled `std` package lives in the fol repo's `lang/library`; the LSP
-    -- needs it as an explicit package-store root to resolve `use std: pkg = ...`
-    -- (otherwise every std-using file fails with R1001 and semantic completion
-    -- degrades). Include the flag only when the store directory exists.
     local fol_std_store = vim.fn.expand('~/data/code/bresilla/fol/lang/library')
     local fol_cmd = { fol_binary(), 'tool', 'lsp' }
     if vim.fn.isdirectory(fol_std_store) == 1 then
@@ -182,11 +180,56 @@ return {
     end
 
     vim.lsp.config('fol', {
-      cmd = fol_cmd,
+      cmd = function(dispatchers, config)
+        return vim.lsp.rpc.start(fol_cmd, dispatchers, { cwd = config.root_dir })
+      end,
       filetypes = { 'fol' },
-      root_markers = { 'build.fol', 'fol.work.yaml', 'package.yaml', '.git' },
+      root_markers = { 'build.fol', 'fol.work.yaml', 'package.yaml' },
+      root_dir = function(bufnr, on_dir)
+        local root = vim.fs.root(bufnr, { 'build.fol', 'fol.work.yaml', 'package.yaml' })
+        if root then
+          on_dir(root)
+        end
+      end,
     })
     vim.lsp.enable('fol')
+
+    local function show_fol_goals()
+      local bufnr = vim.api.nvim_get_current_buf()
+      local clients = vim.lsp.get_clients({ bufnr = bufnr, name = 'fol' })
+      if #clients == 0 then
+        vim.notify('No FOL language server attached', vim.log.levels.WARN)
+        return
+      end
+      local pos = vim.api.nvim_win_get_cursor(0)
+      local params = {
+        textDocument = vim.lsp.util.make_text_document_params(bufnr),
+        position = { line = pos[1] - 1, character = pos[2] },
+      }
+      clients[1]:request('fol/goals', params, function(err, result)
+        if err then
+          vim.notify('fol/goals error: ' .. tostring(err.message or err), vim.log.levels.ERROR)
+          return
+        end
+        if not result or not result.rendered or result.rendered == '' then
+          vim.notify('No proof goals at cursor', vim.log.levels.INFO)
+          return
+        end
+        local lines = vim.split(result.theorem .. '\n\n' .. result.rendered, '\n', { plain = true })
+        vim.lsp.util.open_floating_preview(lines, 'fol', { border = 'rounded' })
+      end, bufnr)
+    end
+
+    vim.api.nvim_create_user_command('FolGoals', show_fol_goals, { desc = 'Show FOL proof goals at cursor' })
+    vim.api.nvim_create_autocmd('FileType', {
+      pattern = 'fol',
+      callback = function(args)
+        vim.keymap.set('n', '<leader>lg', show_fol_goals, {
+          buffer = args.buf,
+          desc = 'Show FOL proof goals',
+        })
+      end,
+    })
 
     -- Stig - Documentation checker for C/C++
     -- vim.lsp.enable('stig')

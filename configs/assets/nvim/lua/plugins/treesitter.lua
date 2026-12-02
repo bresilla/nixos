@@ -13,32 +13,71 @@ return {
             local install = require('nvim-treesitter.install')
             local parser_config = parsers.get_parser_configs()
 
-            -- Path of the installed, compiled parser (if any) on the runtimepath.
+            local function resolve_fol_cmd()
+                for _, name in ipairs({ 'folc' }) do
+                    local on_path = vim.fn.exepath(name)
+                    if on_path ~= '' then
+                        return on_path
+                    end
+                end
+                for _, candidate in ipairs({
+                    vim.fn.expand('~/data/code/bresilla/fol/target/debug/folc'),
+                    vim.fn.expand('~/data/code/bresilla/fol/target/release/folc'),
+                }) do
+                    if vim.fn.executable(candidate) == 1 then
+                        return candidate
+                    end
+                end
+                if vim.env.FOL_HOME and vim.env.FOL_HOME ~= '' then
+                    local fol_bin = vim.fn.exepath('fol')
+                    if fol_bin ~= '' then
+                        return fol_bin
+                    end
+                end
+                return nil
+            end
+
+            local function resolve_cc()
+                for _, name in ipairs({ 'cc', 'gcc', 'clang' }) do
+                    local on_path = vim.fn.exepath(name)
+                    if on_path ~= '' then
+                        return on_path
+                    end
+                end
+                return nil
+            end
+
             local function installed_parser_path()
                 return vim.api.nvim_get_runtime_file('parser/fol.so', false)[1]
             end
 
-            -- mtime (seconds) of the `fol` executable, or nil if unavailable.
+            local function target_parser_path()
+                local existing = installed_parser_path()
+                if existing then
+                    return existing
+                end
+                local ts_dir = vim.fn.stdpath('data') .. '/lazy/nvim-treesitter/parser'
+                vim.fn.mkdir(ts_dir, 'p')
+                return ts_dir .. '/fol.so'
+            end
+
             local function fol_binary_mtime()
-                local exe = vim.fn.exepath('fol')
-                if exe == '' then
+                local exe = resolve_fol_cmd()
+                if not exe then
                     return nil
                 end
                 local st = vim.loop.fs_stat(exe)
                 return st and st.mtime.sec or nil
             end
 
-            -- The compiled parser is stale when the `fol` binary is newer than
-            -- the installed `fol.so` (the grammar may have changed). Also stale
-            -- when no parser is installed yet.
             local function fol_parser_is_stale()
-                local binary_mtime = fol_binary_mtime()
-                if not binary_mtime then
-                    return false
-                end
                 local parser = installed_parser_path()
                 if not parser then
                     return true
+                end
+                local binary_mtime = fol_binary_mtime()
+                if not binary_mtime then
+                    return false
                 end
                 local st = vim.loop.fs_stat(parser)
                 if not st then
@@ -48,17 +87,18 @@ return {
             end
 
             local function ensure_fol_tree_bundle(force)
-                if vim.fn.executable('fol') ~= 1 then
-                    return false
-                end
-
                 if not force and vim.fn.filereadable(fol_tree_parser) == 1 then
                     return true
                 end
 
+                local fol_bin = resolve_fol_cmd()
+                if not fol_bin then
+                    return vim.fn.filereadable(fol_tree_parser) == 1
+                end
+
                 vim.fn.mkdir(fol_tree_root, 'p')
                 local result = vim.system(
-                    { 'fol', 'tool', 'tree', 'generate', fol_tree_root },
+                    { fol_bin, 'tool', 'tree', 'generate', fol_tree_root },
                     { text = true }
                 ):wait()
 
@@ -74,10 +114,38 @@ return {
                         'Failed to generate the FOL tree-sitter bundle:\n' .. message,
                         vim.log.levels.ERROR
                     )
-                    return false
+                    return vim.fn.filereadable(fol_tree_parser) == 1
                 end
 
                 return vim.fn.filereadable(fol_tree_parser) == 1
+            end
+
+            local function compile_fol_parser()
+                local cc = resolve_cc()
+                if not cc or vim.fn.filereadable(fol_tree_parser) ~= 1 then
+                    return false
+                end
+                local dest = target_parser_path()
+                local tmp = dest .. '.tmp'
+                local result = vim.system(
+                    { cc, '-shared', '-fPIC', '-O0', '-I' .. fol_tree_root .. '/src', fol_tree_parser, '-o', tmp },
+                    { text = true }
+                ):wait()
+                if result.code ~= 0 then
+                    vim.fn.delete(tmp)
+                    vim.notify(
+                        'Failed to compile FOL tree-sitter parser:\n' .. (result.stderr or ''),
+                        vim.log.levels.ERROR
+                    )
+                    return false
+                end
+                vim.fn.rename(tmp, dest)
+
+                local helix_grammars = vim.fn.expand('~/.local/share/helix/grammars')
+                if vim.fn.isdirectory(helix_grammars) == 1 then
+                    vim.loop.fs_copyfile(dest, helix_grammars .. '/fol.so')
+                end
+                return true
             end
 
             local function install_command(command_name, opts)
@@ -88,12 +156,19 @@ return {
 
             local function wrap_fol_install(command_name, user_command_name)
                 vim.api.nvim_create_user_command(user_command_name, function(opts)
+                    local rest = {}
                     for _, lang in ipairs(opts.fargs) do
-                        if lang == 'fol' and not ensure_fol_tree_bundle() then
-                            return
+                        if lang == 'fol' then
+                            if ensure_fol_tree_bundle(opts.bang) then
+                                compile_fol_parser()
+                            end
+                        else
+                            table.insert(rest, lang)
                         end
                     end
-                    install_command(command_name, opts)
+                    if #rest > 0 then
+                        install_command(command_name, { bang = opts.bang, fargs = rest })
+                    end
                 end, {
                     bang = true,
                     nargs = '+',
@@ -114,41 +189,31 @@ return {
 
             local tree = require('nvim-treesitter.configs')
             tree.setup {
-                -- A list of parser names, or "all" (the listed parsers MUST always be installed)
                 ensure_installed = { "c", "cpp", "lua", "vim", "vimdoc", "query", "markdown", "markdown_inline" },
                 sync_install = false,
                 auto_install = false,
-                ignore_install = { "javascript" },              
-                -- parser_install_dir = "/some/path/to/store/parsers", -- Remember to run vim.opt.runtimepath:append("/some/path/to/store/parsers")!
+                ignore_install = { "javascript" },
                 highlight = {
-                  enable = true,
-                  -- disable files biger than 200kb
-                  disable = function(lang, buf)
-                      local max_filesize = 200 * 1024 -- 200 KB
-                      local ok, stats = pcall(vim.loop.fs_stat, vim.api.nvim_buf_get_name(buf))
-                      if ok and stats and stats.size > max_filesize then
-                          return true
-                      end
-                  end,
-                  additional_vim_regex_highlighting = false,
+                    enable = true,
+                    disable = function(lang, buf)
+                        local max_filesize = 200 * 1024
+                        local ok, stats = pcall(vim.loop.fs_stat, vim.api.nvim_buf_get_name(buf))
+                        if ok and stats and stats.size > max_filesize then
+                            return true
+                        end
+                    end,
+                    additional_vim_regex_highlighting = false,
                 },
-              }
+            }
 
             wrap_fol_install('TSInstall', 'TSInstall')
             wrap_fol_install('TSInstallSync', 'TSInstallSync')
 
-            -- Keep the FOL grammar in sync with the current `fol` binary:
-            --   * regenerate the cached bundle when the parser is stale (the fol
-            --     binary is newer than the compiled parser) or missing,
-            --   * expose queries/fol/*.scm via the runtimepath so tree-sitter
-            --     highlighting, locals, and symbols resolve (without this the
-            --     parser compiles and files parse, but no colors show),
-            --   * force-recompile the parser whenever it is stale or missing.
             local fol_stale = fol_parser_is_stale()
             if ensure_fol_tree_bundle(fol_stale) then
-                vim.opt.runtimepath:append(fol_tree_root)
+                vim.opt.runtimepath:prepend(fol_tree_root)
                 if fol_stale or not parsers.has_parser('fol') then
-                    install.commands.TSInstallSync['run!']('fol')
+                    compile_fol_parser()
                 end
             end
         end,

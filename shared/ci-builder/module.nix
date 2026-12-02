@@ -11,7 +11,7 @@ let
   emulated = builtins.filter (s: s != pkgs.stdenv.hostPlatform.system) hive.systems;
 in
 {
-  imports = [ ./muros/worker.nix ./enroll-innernet.nix ];
+  imports = [ ./muros/worker.nix ];
 
   options.bresilla.nix.ciBuilder = {
     enable = lib.mkEnableOption "building for build.bresilla.com";

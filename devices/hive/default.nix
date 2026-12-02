@@ -3,7 +3,7 @@ let
   link = lib.importJSON ../nest/link.json;
 in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../../shared/services/network/gate.nix ];
   networking.hostName = "hive";
 
   # The services hive hosts (services/), and the modules its own hardware uses.

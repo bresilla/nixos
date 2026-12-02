@@ -64,6 +64,21 @@ in {
       };
     })
     (lib.mkIf (!isGate) {
+      systemd.services.skynet0-peer-endpoint = {
+        description = "Publish Gate as ${host}'s Innernet endpoint";
+        wantedBy = [ "multi-user.target" ];
+        requires = [ "innernet-skynet0.service" ];
+        after = [ "innernet-skynet0.service" ];
+        partOf = [ "innernet-skynet0.service" ];
+        unitConfig.ConditionPathExists = "/etc/innernet/skynet0.conf";
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          Restart = "on-failure";
+          RestartSec = 10;
+          ExecStart = "${pkgs.innernet}/bin/innernet override-endpoint --yes --endpoint gate.bresilla.com:${port} skynet0";
+        };
+      };
       networking.wireguard.interfaces.gate0 = {
         postSetup = ''
           ${ip} route replace 10.232.0.1/32 dev gate0

@@ -258,7 +258,7 @@ in {
           iifname "ve-vault" ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.5.2 tcp dport 443 accept
           # The same for net.bresilla.com.
-          iifname "ve-innernet" ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "gate0" ip saddr 10.231.7.2 ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.7.2 tcp dport 443 accept
           # The same for status.bresilla.com.
           iifname "ve-status" ip daddr 10.231.6.2 tcp dport 8443 accept

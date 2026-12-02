@@ -5,6 +5,7 @@ let
 in {
   services.pangolin = {
     enable = true;
+    package = import ../../services/pangolin { inherit pkgs; };
     baseDomain = "bresilla.com";
     dashboardDomain = "gate.bresilla.com";
     letsEncryptEmail = "trim.bresilla@gmail.com";

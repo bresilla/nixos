@@ -20,6 +20,6 @@ in console.overrideAttrs (old: {
     printf 'export const SITE_LOGO: string = %s\n' "$logo" > $t/components/site-logo.ts
     substitute ${./theme/adapter.js} adapter.js --replace-fail @LOGO@ "$logo"
     cat ${siteUi}/theme.js adapter.js > $t/public/bresilla.js
-    cat ${siteUi}/tokens.css ${siteUi}/id-header.css ${./theme/console.css} >> app/globals.css
+    cat ${siteUi}/tokens.css ${siteUi}/surfaces-brand.css ${siteUi}/id-header.css ${./theme/console.css} >> app/globals.css
   '';
 })

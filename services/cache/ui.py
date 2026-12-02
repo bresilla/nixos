@@ -68,18 +68,7 @@ section.set details.reveal:last-child { margin-bottom: 0; }
 @media (max-width: 720px) { section.set > div:has(> table) { overflow-x: auto; } td .path { min-width: 10em; } }
 """
 
-SCRIPT = site_ui.SCRIPT + """
-document.addEventListener("click", (event) => {
-  const id = event.target.dataset?.copy;
-  if (!id) return;
-  const text = document.getElementById(id).textContent;
-  const button = event.target;
-  navigator.clipboard?.writeText(text).then(() => {
-    button.classList.add("done");
-    setTimeout(() => button.classList.remove("done"), 1200);
-  }, () => getSelection().selectAllChildren(document.getElementById(id)));
-});
-"""
+SCRIPT = site_ui.SCRIPT
 
 ICONS = site_ui.ICONS
 

@@ -1,33 +1,19 @@
-/* RustFS's console in the look of git, cache, build and id: the shared tokens
-   mapped onto the shadcn variables its components draw with. The random accent
-   lives in --brand, since shadcn's own --accent is the hover surface. */
-:root {
-  --brand: hsl(var(--site-accent-hue) var(--site-accent-saturation) var(--site-accent-lightness));
-  --bg: var(--site-light-bg);
-  --fg: var(--site-light-fg);
-  --mute: var(--site-light-mute);
-  --tint: var(--site-light-tint);
-}
-.dark { --bg: var(--site-dark-bg); --fg: var(--site-dark-fg); --mute: var(--site-dark-mute); --tint: var(--site-dark-tint); }
+/* RustFS shadcn token mappings over shared surfaces-brand.css. */
 :root, .dark {
-  --line: color-mix(in srgb, var(--brand) 25%, transparent);
-  --hover: color-mix(in srgb, var(--brand) var(--site-hover-tint), var(--bg));
-  --surface: color-mix(in srgb, var(--brand) calc(var(--tint) * 1.5), var(--bg));
-  --raised: color-mix(in srgb, var(--brand) calc(var(--tint) * 2.5), var(--bg));
-  --background: color-mix(in srgb, var(--brand) var(--tint), var(--bg));
+  --surface: var(--raised);
+  --background: var(--page);
   --foreground: var(--fg);
   --card: var(--surface);
   --card-foreground: var(--fg);
-  --popover: var(--raised);
+  --popover: var(--panel);
   --popover-foreground: var(--fg);
   --primary: var(--brand);
-  /* Text on the accent: black on a light hue, white on a dark one. */
-  --primary-foreground: oklch(from var(--brand) clamp(0, (0.72 - l) * 1000, 1) 0 0);
-  --secondary: var(--raised);
+  --primary-foreground: var(--on-accent);
+  --secondary: var(--panel);
   --secondary-foreground: var(--fg);
-  --muted: var(--raised);
+  --muted: var(--panel);
   --muted-foreground: var(--mute);
-  --accent: var(--hover);
+  --accent: color-mix(in srgb, var(--brand) var(--site-hover-tint), var(--bg));
   --accent-foreground: var(--fg);
   --border: var(--line);
   --input: color-mix(in srgb, var(--brand) 40%, transparent);
@@ -72,7 +58,7 @@ header.site .who a.mute:hover { color: var(--fg); }
 
 /* The sidebar speaks the header's language: the header's surface, small uppercase
    group labels, items running up to its dividing line, the chosen one marked on that line. */
-.site-body [data-slot="sidebar-inner"] { background: var(--raised); }
+.site-body [data-slot="sidebar-inner"] { background: var(--panel); }
 .site-body [data-slot="sidebar-content"] { padding: 16px 0 8px 12px; gap: 4px; }
 .site-body [data-slot="sidebar-content"] [data-slot="scroll-area"] { padding-right: 0 !important; }
 .site-body [data-slot="sidebar-group"] { padding: 0 !important; margin-bottom: 8px; }
@@ -105,7 +91,7 @@ header.site .who a.mute:hover { color: var(--fg); }
 /* Sign in: the same framed card as id's and the vault's, with room inside and a soft shadow. */
 .site-login { display: flex; justify-content: center; padding: 96px 24px 64px; }
 .site-login-card { width: 100%; max-width: 420px; padding: 40px; box-sizing: border-box; border: 1px solid var(--line);
-  border-radius: 12px; background: var(--raised);
+  border-radius: 12px; background: var(--panel);
   box-shadow: 0 12px 40px -24px oklch(from var(--brand) l c h / 0.45); }
 .site-login-card h1 { font-size: 30px; line-height: 1.2; font-weight: normal; letter-spacing: -0.01em; margin: 0 0 8px; }
 .site-login-card .space-y-7 > * + * { margin-top: 24px; }

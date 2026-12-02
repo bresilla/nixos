@@ -1,11 +1,7 @@
-  /* One random hue per page load; every primary shade derives from it. */
+  /* Gitea primary color scale derived from shared --accent and --on-accent. */
   :root {
-    --accent: hsl(var(--site-accent-hue) var(--site-accent-saturation) var(--site-accent-lightness));
-    /* Accent as text: darker on light pages, lighter on dark ones, always readable. */
-    --accent-ink: light-dark(oklch(from var(--accent) min(l, 0.5) c h), oklch(from var(--accent) max(l, 0.74) c h));
     --color-primary: var(--accent);
-    /* Text on the accent: black on a light hue, white on a dark one. */
-    --color-primary-contrast: oklch(from var(--accent) clamp(0, (0.72 - l) * 1000, 1) 0 0);
+    --color-primary-contrast: var(--on-accent);
     --color-primary-alpha-10: color-mix(in oklch, var(--accent) 10%, transparent);
     --color-primary-alpha-20: color-mix(in oklch, var(--accent) 20%, transparent);
     --color-primary-alpha-30: color-mix(in oklch, var(--accent) 30%, transparent);
@@ -92,6 +88,8 @@
   /* The header's own links only: the menus they open keep rows of their own. */
   #navbar .navbar-left > .item, #navbar .navbar-right > .item { height: var(--site-nav-height); min-height: 0; padding: 0 var(--site-nav-pad) !important;
     border-radius: var(--site-nav-radius); font-size: var(--site-font-size); }
+  #navbar .navbar-left > .site-switch-btn { padding: 0 8px !important; color: var(--color-text-light-2); }
+  #navbar .navbar-left > .site-switch-btn:hover { color: var(--color-text); background: color-mix(in srgb, var(--accent) var(--site-nav-hover), transparent); }
   #navbar #navbar-logo { padding: 0 !important; height: auto; }
   #navbar-logo img { width: var(--site-logo-size); height: var(--site-logo-size); }
   #navbar-logo::after { content: "git"; margin-left: var(--site-brand-gap); color: var(--color-text); font-size: var(--site-font-size);

@@ -45,7 +45,14 @@ function Account() {
 export function SiteHeader({ signedIn = false }: { signedIn?: boolean }) {
   return (
     <header className="site">
-      <span className="site-logo" dangerouslySetInnerHTML={{ __html: SITE_LOGO }} />
+      <button
+        type="button"
+        className="site-logo site-switch-btn"
+        data-site-switcher
+        aria-label="Switch service"
+        title="Switch service (Ctrl+K)"
+        dangerouslySetInnerHTML={{ __html: SITE_LOGO }}
+      />
       <Link href="/">{getThemeManifest().brand.name}</Link>
       <nav />
       <div className="who">{signedIn ? <Account /> : null}</div>

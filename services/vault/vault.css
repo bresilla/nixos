@@ -1,24 +1,6 @@
-/* The web vault in the look of git, cache and build: the shared accent, tints and
-   fonts mapped onto its colour tokens. Its older RGB-triplet tokens, which CSS
-   can't derive from these, are set by adapter.js. */
-:root {
-  --accent: hsl(var(--site-accent-hue) var(--site-accent-saturation) var(--site-accent-lightness));
-  /* Text on the accent: black on a light hue, white on a dark one. */
-  --on-accent: oklch(from var(--accent) clamp(0, (0.72 - l) * 1000, 1) 0 0);
-  /* Accent as text: darker on light pages, lighter on dark ones, always readable. */
-  --accent-ink: light-dark(oklch(from var(--accent) min(l, 0.5) c h), oklch(from var(--accent) max(l, 0.74) c h));
-  --color-fg-contrast: var(--on-accent);
-  --tint: var(--site-light-tint);
-  --bg: var(--site-light-bg);
-  --fg: var(--site-light-fg);
-  --mute: var(--site-light-mute);
-}
-.theme_dark { --tint: var(--site-dark-tint); --bg: var(--site-dark-bg); --fg: var(--site-dark-fg); --mute: var(--site-dark-mute); }
+/* Vaultwarden token mappings over shared surfaces.css. */
 :root, .theme_light, .theme_dark {
-  --page: color-mix(in srgb, var(--accent) var(--tint), var(--bg));
-  --panel: color-mix(in srgb, var(--accent) calc(var(--tint) * 2.5), var(--bg));
-  --line: color-mix(in srgb, var(--accent) 25%, transparent);
-  --hover: color-mix(in srgb, var(--accent) var(--site-hover-tint), transparent);
+  --color-fg-contrast: var(--on-accent);
   --font-sans: var(--site-font);
   --font-mono: var(--site-code-font);
 

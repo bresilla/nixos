@@ -1,27 +1,12 @@
-/* Kanidm in the look of git, cache and build: the same rules as cache's page
-   (its STYLE), mapped onto the Bootstrap parts Kanidm's pages are made of. */
-:root {
-  --accent: hsl(var(--site-accent-hue) var(--site-accent-saturation) var(--site-accent-lightness));
-  /* Text on the accent: black on a light hue, white on a dark one. */
-  --on-accent: oklch(from var(--accent) clamp(0, (0.72 - l) * 1000, 1) 0 0);
-  /* Accent as text: darker on light pages, lighter on dark ones, always readable. */
-  --accent-ink: light-dark(oklch(from var(--accent) min(l, 0.5) c h), oklch(from var(--accent) max(l, 0.74) c h));
-  --tint: var(--site-light-tint);
-  --bg: var(--site-light-bg);
-  --fg: var(--site-light-fg);
-  --mute: var(--site-light-mute);
-  --line: color-mix(in srgb, var(--accent) 25%, transparent);
-  --hover: color-mix(in srgb, var(--accent) var(--site-hover-tint), transparent);
-}
-[data-bs-theme="dark"] { --tint: var(--site-dark-tint); --bg: var(--site-dark-bg); --fg: var(--site-dark-fg); --mute: var(--site-dark-mute); }
+/* Kanidm Bootstrap token mappings over shared surfaces.css. */
 :root, [data-bs-theme="light"], [data-bs-theme="dark"] {
-  --bs-body-bg: color-mix(in srgb, var(--accent) var(--tint), var(--bg));
+  --bs-body-bg: var(--page);
   --bs-body-color: var(--fg);
   --bs-emphasis-color: var(--fg);
   --bs-secondary-color: var(--mute);
   --bs-tertiary-color: var(--mute);
-  --bs-secondary-bg: color-mix(in srgb, var(--accent) calc(var(--tint) * 2.5), var(--bg));
-  --bs-tertiary-bg: color-mix(in srgb, var(--accent) calc(var(--tint) * 1.5), var(--bg));
+  --bs-secondary-bg: var(--panel);
+  --bs-tertiary-bg: var(--raised);
   --bs-border-color: var(--line);
   --bs-border-color-translucent: var(--line);
   --bs-border-radius: 6px;
@@ -35,7 +20,6 @@
   --bs-font-monospace: var(--site-code-font);
   --bs-body-font-size: var(--site-font-size);
   --bs-body-line-height: var(--site-line-height);
-  color-scheme: light dark;
 }
 html { min-height: 100%; overscroll-behavior: none; background: var(--bs-body-bg);
   accent-color: var(--accent); scrollbar-color: color-mix(in srgb, var(--accent) 60%, transparent) transparent; }

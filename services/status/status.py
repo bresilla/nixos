@@ -99,26 +99,17 @@ def load_dump(name):
         return {}
 
 STYLE = site_ui.STYLE + """
-/* The by machine / by function switch beside the account. */
-.switch { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-right: var(--s3); }
-.switch a { padding: 0 10px; line-height: 24px; font-size: var(--site-font-tiny); color: var(--mute); text-decoration: none; }
-.switch a.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); }
-/* Adding a target: only the fields of the kind picked show. */
+header .who .seg a { height: 24px; padding: 0 10px; font-size: var(--site-font-tiny); }
 form:has(input[name=kind][value=btrbk]:checked) .for-restic,
 form:has(input[name=kind][value=restic]:checked) .for-btrbk { display: none; }
 .key-box { display: flex; gap: var(--s2); align-items: flex-start; }
 .key-box pre { flex: 1; }
 .steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s2); }
 """
-# Fresh every 30 s, but never while a panel is open or a field is being filled in.
 SCRIPT = site_ui.SCRIPT + """setInterval(() => {
   const busy = document.querySelector("details.reveal[open]") || document.activeElement?.matches("input, select, textarea");
   if (!busy) location.reload();
-}, 30000);
-document.addEventListener("click", (event) => {
-  const id = event.target.closest("[data-copy]")?.dataset.copy;
-  if (id) navigator.clipboard?.writeText(document.getElementById(id).textContent);
-});"""
+}, 30000);"""
 
 
 def load(name):
@@ -1055,9 +1046,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, title, body, name, view, active):
         links = [(k, f"/{k}", s[0]) for k, s in VIEWS[view][1].items()]
-        switch = "".join(f'<a href="/-/view/{v}" class="{"on" if v == view else ""}">{e(label)}</a>' for v, (label, _) in VIEWS.items())
+        switch = site_ui.segmented([(f"/-/view/{v}", label, v == view) for v, (label, _) in VIEWS.items()])
         page = site_ui.page(site="status", title=title, body=body, links=links, active=active, name=name, here=self.path,
-                            style=STYLE, script=SCRIPT, account_extra=f'<span class=switch>{switch}</span>' if name else "").encode()
+                            style=STYLE, script=SCRIPT, account_extra=switch if name else "").encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))

@@ -26,7 +26,7 @@ let
     cp ${siteUi}/logo-black.svg $img/logo.svg
     substituteInPlace templates/custom/header.tmpl \
       --replace-fail @SITE_SCRIPT@ "$(cat ${siteUi}/theme.js)" \
-      --replace-fail @SITE_STYLE@ "$(cat ${siteUi}/tokens.css)" \
+      --replace-fail @SITE_STYLE@ "$(cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/palette.css)" \
       --replace-fail @GITEA_STYLE@ "$(cat ${./theme.css})"
     cp $img/logo.svg $img/favicon.svg
     rsvg-convert -w 512 $img/logo.svg -o $img/logo.png

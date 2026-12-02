@@ -12,7 +12,7 @@ let
     "${siteUi}:${builtins.hashFile "sha256" ./vault.css}:${builtins.hashFile "sha256" ./adapter.js}");
   theme = pkgs.runCommand "vault-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
     mkdir -p $out
-    cat ${siteUi}/tokens.css ${siteUi}/id-header.css ${./vault.css} > $out/vault.css
+    cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/id-header.css ${./vault.css} > $out/vault.css
     logo=$(sed '1{/^<?xml/d}' ${siteUi}/logo.svg \
       | sed -E 's/fill="#[0-9a-fA-F]+"/fill="currentColor"/g' | jq -Rs .)
     substitute ${./adapter.js} adapter.js --replace-fail @LOGO@ "$logo"

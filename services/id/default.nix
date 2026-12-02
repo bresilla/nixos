@@ -10,7 +10,7 @@ let
   secrets = "/var/lib/kanidm-secrets";
   theme = pkgs.runCommand "id-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
     mkdir -p $out
-    cat ${siteUi}/tokens.css ${siteUi}/id-header.css ${./override.css} > $out/override.css
+    cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/id-header.css ${./override.css} > $out/override.css
     logo=$(sed '1{/^<?xml/d}' ${siteUi}/logo.svg \
       | sed -E 's/fill="#[0-9a-fA-F]+"/fill="currentColor"/g' | jq -Rs .)
     substitute ${./hue.js} adapter.js \

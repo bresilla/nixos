@@ -35,19 +35,7 @@ VIEW = threading.local()
 lock = threading.Lock()
 e = html.escape
 
-SCRIPT = site_ui.SCRIPT + """
-document.addEventListener("click", (event) => {
-  const id = event.target.closest("[data-copy]")?.dataset.copy;
-  if (id) navigator.clipboard?.writeText(document.getElementById(id).textContent);
-  const save = event.target.closest("[data-save]");
-  if (save) {
-    const blob = new Blob([document.getElementById(save.dataset.save).textContent], {type: "application/toml"});
-    const link = Object.assign(document.createElement("a"), {href: URL.createObjectURL(blob), download: save.dataset.name});
-    link.click();
-    URL.revokeObjectURL(link.href);
-  }
-});
-"""
+SCRIPT = site_ui.SCRIPT
 
 
 def query(sql, args=()):
@@ -110,34 +98,14 @@ def ago(t):
 STYLE = site_ui.STYLE + """
 td code, .nowrap { white-space: nowrap; }
 td .sub { display: block; color: var(--mute); font-size: var(--site-font-small); margin-top: 2px; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: var(--s2); vertical-align: middle;
-  background: transparent; border: 1px solid var(--mute); box-sizing: border-box; }
-.dot.on { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
-.dot.wait { background: #d89614; border-color: #d89614; }
-.dot.no { border-color: var(--bad); }
 .stats.card { display: flex; }
-.top { margin-bottom: var(--s5); }
 .scroll + section.set, table + section.set, .card + .scroll { margin-top: var(--s6); }
-.facts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; margin-top: var(--s2); color: var(--mute); font-size: var(--site-font-small); }
+.facts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; color: var(--mute); font-size: var(--site-font-small); }
 .facts a { color: var(--mute); text-decoration: none; padding: 1px var(--s2); border-radius: var(--site-radius-small); }
 .facts a.on { color: var(--fg); background: color-mix(in srgb, var(--accent) var(--site-nav-active), transparent); }
 .facts a:hover { color: var(--fg); background: var(--hover); }
 .fields label.choice { display: flex; flex-direction: row; align-items: center; gap: var(--s2); color: var(--fg); font-size: var(--site-font-size); }
 .fields label.choice input { width: auto; flex: none; }
-
-details.menu { position: relative; display: inline-block; }
-details.menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; height: 28px;
-  padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--site-radius-small);
-  color: var(--accent-ink); font-size: var(--site-font-small); user-select: none; }
-details.menu > summary::-webkit-details-marker { display: none; }
-details.menu > summary:hover, details.menu[open] > summary { background: var(--hover); }
-details.menu > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; width: 260px; display: grid; gap: var(--s2);
-  padding: var(--s3); background: var(--raised); border: 1px solid var(--line); border-radius: var(--site-radius);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 12%, transparent); text-align: left; }
-details.menu form { display: flex; gap: var(--s2); margin: 0; }
-details.menu input { flex: 1; min-width: 0; }
-details.menu button { width: 100%; }
-details.menu form:has(input) button { width: auto; }
 table.matrix th, table.matrix td { text-align: center; }
 table.matrix th:first-child, table.matrix td:first-child { text-align: left; }
 table.matrix form { margin: 0; display: inline; }
@@ -148,8 +116,7 @@ table.matrix button.ghost { color: var(--mute); }
 .fields .wide { grid-column: 1 / -1; }
 .fields input, .fields select { width: 100%; box-sizing: border-box; }
 @media (max-width: 720px) {
-  .fields { grid-template-columns: 1fr; } .hide-narrow { display: none; } .top { align-items: flex-start; }
-  .scroll { overflow-x: auto; } details.menu > div { position: static; width: auto; margin-top: var(--s1); }
+  .fields { grid-template-columns: 1fr; } .hide-narrow { display: none; }
 }
 """
 
@@ -167,12 +134,13 @@ def layout(title, body, nav, flash=""):
                         here=getattr(VIEW, "path", "/"), flash=flash, style=STYLE, script=SCRIPT)
 
 
-def head(title, action=""):
-    """Title, the network it is about (and the others, to switch), its range and endpoint."""
+def head(title, action="", *, crumbs=()):
+    """Renders the page band with network switcher, CIDR, endpoint, and optional action."""
     rng, end = network()
     nets = "".join(f'<a href="/{n}/" class="{"on" if n == VIEW.net else ""}">{e(n)}</a>' for n in NETS)
     facts = " <span>·</span> ".join([nets, f'<span>{e(rng)}</span>'] + ([f'<span>{e(end)}</span>'] if end else []))
-    return f'<div class=top><div><h1>{e(title)}</h1><div class=facts>{facts}</div></div>{action}</div>'
+    summary = f'<div class=facts>{facts}</div>{action}'
+    return site_ui.band(title, "globe", crumbs=crumbs, summary=summary)
 
 
 def csrf(who):
@@ -180,14 +148,14 @@ def csrf(who):
 
 
 def status(disabled, redeemed, expires, seen):
-    """A dot and a word for where a peer stands, and when that was last true."""
+    """Formats peer status with a shared state dot and timestamp."""
     if disabled:
-        return '<span class="dot no"></span>disabled', ""
+        return f'{site_ui.dot("fail")}disabled', ""
     if not redeemed:
-        return '<span class="dot wait"></span>invited', f'until {time.strftime("%b %d %H:%M", time.localtime(expires or 0))}'
+        return f'{site_ui.dot("warn")}invited', f'until {time.strftime("%b %d %H:%M", time.localtime(expires or 0))}'
     if seen and time.time() - seen < ONLINE:
-        return '<span class="dot on"></span>online', f"handshake {ago(seen)}"
-    return '<span class=dot></span>offline', (f"last seen {ago(seen)}" if seen else "not seen yet")
+        return f'{site_ui.dot("ok")}online', f"handshake {ago(seen)}"
+    return f'{site_ui.dot("none")}offline', (f"last seen {ago(seen)}" if seen else "not seen yet")
 
 
 def menu(*items):
@@ -205,8 +173,8 @@ def peers_page(who, flash):
     for name, ip, cidr_id, key, disabled, redeemed, expires, admin in rows:
         info = wg.get(key, {})
         word, when = status(disabled, redeemed, expires, info.get("handshake", 0))
-        online += "dot on" in word
-        invited += "dot wait" in word
+        online += "st ok" in word
+        invited += "st warn" in word
         disabled_count += bool(disabled)
         toggle = "enable" if disabled else "disable"
         actions = menu(
@@ -227,16 +195,16 @@ def peers_page(who, flash):
     table = (f'<div class=scroll><table><tr><th>Peer</th><th>Address</th><th>Status</th><th class=hide-narrow>Endpoint</th>'
              f'<th class="num hide-narrow">Traffic</th><th></th></tr>{body}</table></div>') if rows else \
         '<div class="card empty">No peers yet. Invite the first one.</div>'
-    action = '<a href="/-/new"><button>New peer</button></a>'
+    action = site_ui.btn("/-/new", "New peer", "plus", primary=True)
     return layout("peers", head("Peers", action) + stats + table, "peers", flash)
 
 
 def new_page(who, flash, invite="", peer=""):
     if invite:
-        body = (f'<div class=crumbs><a href="/">Peers ›</a></div>{head(f"Invitation for {peer}")}'
+        body = (f'{head(f"Invitation for {peer}", crumbs=[("/", "Peers")])}'
                 '<div class=flash>Save it now: it holds the peer\'s first key and is not shown again.</div>'
                 f'{step(1, "Download the invitation")}'
-                f'<p><button data-save=invite data-name="{e(peer)}.toml">Download {e(peer)}.toml</button></p>'
+                f'<p><button data-save=invite data-type="application/toml" data-name="{e(peer)}.toml">Download {e(peer)}.toml</button></p>'
                 f'{step(2, "Install it on the machine")}'
                 f'<div class=cmd><button class=iconbtn title=copy data-copy=install>{site_ui.ICONS["copy"]}</button>'
                 f'<pre id=install>sudo innernet install --default-name --no-write-hosts {e(peer)}.toml\n'
@@ -248,7 +216,7 @@ def new_page(who, flash, invite="", peer=""):
         return layout("new peer", body, "peers", flash)
     options = "".join(f'<option value="{e(c[1])}">{e(c[1])} · {e(c[2])}/{c[3]}</option>' for c in groups())
     expiry = "".join(f'<option value="{k}"{" selected" if k == "7d" else ""}>{v}</option>' for k, v in EXPIRY.items())
-    body = (f'<div class=crumbs><a href="/">Peers ›</a></div>{head("New peer")}'
+    body = (f'{head("New peer", crumbs=[("/", "Peers")])}'
             f'<form method=post action="/-/new" class=card style="max-width:720px;margin-top:var(--s6)">{csrf(who)}<div class=fields>'
             '<label class=wide>Name, as the machine\'s hostname'
             '<input name=name required placeholder="fair" pattern="[a-z0-9][a-z0-9-]*" autofocus></label>'

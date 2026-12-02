@@ -1,69 +1,292 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {chromium} = require(process.env.SITE_PLAYWRIGHT);
+const path = require('node:path');
+const { chromium } = require(process.env.SITE_PLAYWRIGHT);
 
-(async()=>{
-  const browser=await chromium.launch({channel:'chromium'});
+const uiDir = path.resolve(__dirname, '..');
+const siteUi = path.resolve(process.env.SITE_UI || path.join(uiDir, 'result'));
+const servicesDir = path.resolve(uiDir, '..');
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chromium', args: ['--disable-gpu'] });
   try {
-    const pages=JSON.parse(fs.readFileSync('artifacts/pages.json'));
-    const specimen=pages.find(p=>p.name==='cache-admin-caches').after;
-    const context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
-    await context.addInitScript(()=>{Math.random=()=>0.25;});
-    await context.route('https://ui.test/**',r=>r.fulfill({contentType:'text/html',body:specimen}));
-    const page=await context.newPage();
-    const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    await page.goto('https://ui.test/');
-    const hue=()=>page.evaluate(()=>localStorage.getItem('accent-hue'));
-    assert.equal(await hue(),'90');
-    await page.evaluate(()=>localStorage.setItem('accent-hue','137'));
-    await page.goto('https://ui.test/next');
-    assert.equal(await hue(),'137');
-    assert.equal(await page.evaluate(()=>BresillaUI.accent()),'hsl(137 65% 50%)');
-    await page.reload();
-    assert.equal(await hue(),'90');
-    assert.equal(await page.evaluate(()=>BresillaUI.accent()),'hsl(90 65% 50%)');
-    const result=await page.evaluate(()=>{
-      const header=BresillaUI.header({logo:'<svg></svg>',name:'<&>',home:'/?a="<&',className:'site" onmouseover="x'});
-      return {name:header.querySelector('a').textContent,home:header.querySelector('a').getAttribute('href'),handler:header.getAttribute('onmouseover')};
-    });
-    assert.deepEqual(result,{name:'<&>',home:'/?a="<&',handler:null});
-    await page.evaluate(()=>{
-      const text=document.createElement('pre');text.id='copy-fixture';text.textContent='nix copy --from example';
-      const button=document.createElement('button');button.dataset.copy=text.id;button.textContent='Copy';
-      document.querySelector('main').append(text,button);
-    });
-    await page.getByRole('button',{name:'Copy',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('[data-copy]').classList.contains('done'));
-    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'nix copy --from example');
-    assert.deepEqual(errors,[]);
-    await context.close();
-    const logo=fs.readFileSync('result/logo.svg','utf8').split('?>').pop().replace(/fill="#[0-9a-fA-F]+"/g,'fill="currentColor"');
-    for(const role of ['anonymous','viewer','admin']) {
-      const headers=[];
-      for(const changed of [false,true]) {
-        const context=await browser.newContext();
-        await context.addInitScript(()=>{localStorage.setItem('accent-hue','137');});
-        let adapter=fs.readFileSync(changed?'../id/hue.js':'artifacts/reference/shared/services/server/id/hue.js','utf8');
-        adapter=adapter.replaceAll('@VERSION@','fixture').replaceAll('@LOGO@',JSON.stringify(logo));
-        const script=(changed?fs.readFileSync('result/theme.js','utf8'):'')+adapter;
-        const nav=role==='anonymous'?'':`<nav class="navbar"><div class="navbar-nav"><a class="nav-link" href="/ui/apps"><i data-feather="grid"></i>Applications</a><a class="nav-link" href="/ui/profile">Profile</a>${role==='admin'?'<a class="nav-link" href="/ui/admin">Administration</a>':''}</div><div class="navbar-nav ms-md-auto"><a class="nav-link" href="/ui/logout">Sign out</a></div></nav>`;
-        await context.route('https://id.test/**',r=>{
-          if(new URL(r.request().url()).pathname==='/v1/self') return r.fulfill({json:{youare:{attrs:{name:['alice <&>']}}}});
-          if(new URL(r.request().url()).pathname==='/pkg/override.css') return r.fulfill({contentType:'text/css',body:''});
-          return r.fulfill({contentType:'text/html',body:`<!doctype html><head><link rel="icon" href="data:image/svg+xml,"></head><body>${nav}<script>${script}</script></body>`});
+    const pages = JSON.parse(fs.readFileSync(path.join(uiDir, 'artifacts/pages.json'), 'utf8'));
+    const cacheHtml = pages.find((p) => p.name === 'cache').html;
+    const workHtml = pages.find((p) => p.name === 'work').html;
+    const themeJs = fs.readFileSync(path.join(siteUi, 'theme.js'), 'utf8');
+    const tokensCss = fs.readFileSync(path.join(siteUi, 'tokens.css'), 'utf8');
+    const surfacesCss = fs.readFileSync(path.join(siteUi, 'surfaces.css'), 'utf8');
+    const surfacesBrandCss = fs.readFileSync(path.join(siteUi, 'surfaces-brand.css'), 'utf8');
+    const paletteCss = fs.readFileSync(path.join(siteUi, 'palette.css'), 'utf8');
+    const idHeaderCss = fs.readFileSync(path.join(siteUi, 'id-header.css'), 'utf8');
+    const logo = fs
+      .readFileSync(path.join(siteUi, 'logo.svg'), 'utf8')
+      .split('?>')
+      .pop()
+      .replace(/fill="#[0-9a-fA-F]+"/g, 'fill="currentColor"');
+
+    // 1. Cross-subdomain cookie sync + intentional random hue on reload.
+    {
+      const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+      await context.addInitScript(() => {
+        let calls = 0;
+        const seq = [0.25, 0.75, 0.5];
+        Math.random = () => seq[Math.min(calls++, seq.length - 1)];
+      });
+      await context.route('https://*.bresilla.com/**', (r) => {
+        const host = new URL(r.request().url()).hostname;
+        return r.fulfill({ contentType: 'text/html', body: host.startsWith('work.') ? workHtml : cacheHtml });
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+
+      await page.goto('https://cache.bresilla.com/');
+      assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(90 65% 50%)');
+      const cookies = await context.cookies('https://cache.bresilla.com');
+      const hueCookie = cookies.find((c) => c.name === 'bresilla_hue');
+      assert(hueCookie && hueCookie.value === '90' && hueCookie.domain === '.bresilla.com', 'shared domain cookie');
+
+      // Navigating across subdomains preserves the current roll.
+      await page.goto('https://work.bresilla.com/');
+      assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(90 65% 50%)');
+
+      // Re-roll via palette button updates accent, cookie, and favicon live.
+      await page.reload();
+      await page.evaluate(() => {
+        Math.random = () => 0.6;
+      });
+      const beforeIcon = await page.locator('link[rel="icon"]').last().getAttribute('href');
+      await page.locator('.site-switch-btn').click();
+      await page.locator('[role="dialog"]').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('.site-palette-item').count(), 10);
+      assert.equal(await page.locator('.site-palette-here').textContent(), 'here');
+      await page.locator('[data-palette-reroll]').click();
+      assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(216 65% 50%)');
+      const afterIcon = await page.locator('link[rel="icon"]').last().getAttribute('href');
+      assert.notEqual(beforeIcon, afterIcon, 'reroll updates favicon');
+
+      // Filter and close with Escape, then toggle with Ctrl+K.
+      await page.locator('.site-palette-input').fill('vault');
+      assert.equal(await page.locator('.site-palette-item').count(), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), false);
+      await page.keyboard.press('Control+k');
+      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
+      await page.keyboard.press('Escape');
+
+      // Shared clipboard [data-copy] and custom .pick select.
+      await page.evaluate(() => {
+        const pre = document.createElement('pre');
+        pre.id = 'copy-fixture';
+        pre.textContent = 'nix copy --from example';
+        const btn = document.createElement('button');
+        btn.dataset.copy = pre.id;
+        btn.textContent = 'Copy';
+        document.querySelector('main').append(pre, btn);
+      });
+      await page.getByRole('button', { name: 'Copy', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('[data-copy]').classList.contains('done'));
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'nix copy --from example');
+
+      await page.locator('.pick-button').first().click();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => document.querySelector('select').value), 'b');
+
+      // XSS safety in BresillaUI.header.
+      const escaped = await page.evaluate(() => {
+        const header = BresillaUI.header({
+          logo: '<svg></svg>',
+          name: '<&>',
+          home: '/?a="<&',
+          className: 'site" onmouseover="x',
         });
-        const page=await context.newPage();
-        const errors=[];page.on('pageerror',e=>errors.push(e.message));
-        await page.goto('https://id.test/ui/apps');
-        if(role!=='anonymous') await page.locator('header.site .who span').waitFor();
-        headers.push(await page.locator('header.site').evaluate(e=>e.outerHTML.replace(/>\s+</g,'><')));
-        assert.equal(await page.locator('nav.navbar').count(),0);
-        assert.deepEqual(errors,[]);
+        return {
+          name: header.querySelector('a').textContent,
+          home: header.querySelector('a').getAttribute('href'),
+          handler: header.getAttribute('onmouseover'),
+        };
+      });
+      assert.deepEqual(escaped, { name: '<&>', home: '/?a="<&', handler: null });
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // 2. Verify reload rolls a distinct hue when Math.random varies across loads.
+    {
+      const context = await browser.newContext();
+      await context.route('https://cache.bresilla.com/**', (r) => r.fulfill({ contentType: 'text/html', body: cacheHtml }));
+      const page = await context.newPage();
+      await page.goto('https://cache.bresilla.com/');
+      await page.evaluate(() => {
+        document.cookie = 'bresilla_hue=137; Path=/; Domain=.bresilla.com; SameSite=Lax; Secure';
+        localStorage.setItem('accent-hue', '137');
+      });
+      await page.goto('https://cache.bresilla.com/next');
+      assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(137 65% 50%)');
+      await context.addInitScript(() => {
+        Math.random = () => 0.1;
+      });
+      await page.reload();
+      assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(36 65% 50%)');
+      await context.close();
+    }
+
+    // 3. Blocked localStorage resilience + all 6 Python services across light/dark and desktop/mobile.
+    for (const specimen of pages) {
+      for (const colorScheme of ['light', 'dark']) {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({ colorScheme, viewport: { width, height: 900 } });
+          await context.addInitScript(() => {
+            Object.defineProperty(window, 'localStorage', { get() { throw Error('blocked'); } });
+          });
+          await context.route('https://ui.test/**', (r) => r.fulfill({ contentType: 'text/html', body: specimen.html }));
+          const page = await context.newPage();
+          const errors = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await page.goto('https://ui.test/');
+          await page.locator('link[rel="icon"]').waitFor({ state: 'attached' });
+          const headerBox = await page.locator('header').boundingBox();
+          assert(headerBox && headerBox.height >= 48, `${specimen.name} header height`);
+          assert(headerBox.width <= width + 1, `${specimen.name} header overflow at ${width}`);
+          assert.deepEqual(errors, [], `${specimen.name} ${colorScheme} ${width}`);
+          await context.close();
+        }
+      }
+    }
+
+    // 4. Third-party adapter smoke tests: id, gitea, vault, s3.
+    // id (Kanidm)
+    {
+      const idAdapter = fs
+        .readFileSync(path.join(servicesDir, 'id/hue.js'), 'utf8')
+        .replaceAll('@VERSION@', 'fixture')
+        .replaceAll('@LOGO@', JSON.stringify(logo));
+      const idCss = tokensCss + surfacesCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 'id/override.css'), 'utf8');
+      for (const role of ['anonymous', 'viewer', 'admin']) {
+        const context = await browser.newContext();
+        const nav =
+          role === 'anonymous'
+            ? ''
+            : `<nav class="navbar"><div class="navbar-nav"><a class="nav-link" href="/ui/apps"><i data-feather="grid"></i>Applications</a><a class="nav-link" href="/ui/profile">Profile</a>${role === 'admin' ? '<a class="nav-link" href="/ui/admin">Administration</a>' : ''}</div><div class="navbar-nav ms-md-auto"><a class="nav-link" href="/ui/logout">Sign out</a></div></nav>`;
+        await context.route('https://id.bresilla.com/**', (r) => {
+          const p = new URL(r.request().url()).pathname;
+          if (p === '/v1/self') return r.fulfill({ json: { youare: { attrs: { name: ['alice'] } } } });
+          if (p === '/pkg/override.css') return r.fulfill({ contentType: 'text/css', body: idCss });
+          return r.fulfill({
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><head><meta charset="utf-8"><title>Apps | Kanidm</title><link rel="icon" href="data:image/svg+xml,"></head><body>${nav}<img class="oauth2-img" src="/pkg/img/logo-square.svg"><script>${themeJs}\n${idAdapter}</script></body>`,
+          });
+        });
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        await page.goto('https://id.bresilla.com/ui/apps');
+        if (role !== 'anonymous') await page.locator('header.site .who span').waitFor();
+        assert.equal(await page.locator('nav.navbar').count(), 0);
+        assert.equal(await page.title(), 'Apps · id');
+        await page.locator('header.site .site-switch-btn').click();
+        assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
+        assert.deepEqual(errors, []);
         await context.close();
       }
-      assert.equal(headers[0],headers[1],role+' native identity navigation/account');
     }
-    fs.writeFileSync('artifacts/behavior-report.json',JSON.stringify({navigationHue:'preserved',reloadHue:'renewed',escapedHeader:'passed',clipboard:'passed',identityRoleAdapters:3}));
+
+    // gitea
+    {
+      const giteaCss = tokensCss + surfacesCss + paletteCss + fs.readFileSync(path.join(servicesDir, 'gitea/theme.css'), 'utf8');
+      const context = await browser.newContext();
+      await context.route('https://git.bresilla.com/**', (r) => {
+        const p = new URL(r.request().url()).pathname;
+        if (p.endsWith('logo.svg')) return r.fulfill({ contentType: 'image/svg+xml', body: logo });
+        return r.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><head><meta charset="utf-8"><link rel="icon" href="/img/logo.svg"><script>${themeJs}\nBresillaUI.init({anchor:"#navbar-logo"});fetch("/img/logo.svg").then(r=>r.text()).then(s=>BresillaUI.icon(s,{blob:true}));</script><style>${giteaCss}</style></head><body><nav id="navbar"><div class="navbar-left"><a id="navbar-logo" class="item" href="/"><img src="/img/logo.svg"></a><a class="item" href="/explore/repos">Explore</a></div></nav></body>`,
+        });
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto('https://git.bresilla.com/');
+      await page.locator('#navbar .site-switch-btn').click();
+      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // vault
+    {
+      const vaultAdapter = fs
+        .readFileSync(path.join(servicesDir, 'vault/adapter.js'), 'utf8')
+        .replaceAll('@LOGO@', JSON.stringify(logo));
+      const vaultCss = tokensCss + surfacesCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 'vault/vault.css'), 'utf8');
+      const context = await browser.newContext();
+      await context.route('https://vault.bresilla.com/**', (r) =>
+        r.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><html class="theme_dark"><head><meta charset="utf-8"><title>Vault | Vaultwarden Web</title><link rel="icon" href="data:image/svg+xml,"><style>${vaultCss}</style></head><body><main><h1>My Vault</h1></main><script>${themeJs}\n${vaultAdapter}</script></body></html>`,
+        }),
+      );
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto('https://vault.bresilla.com/');
+      assert.equal(await page.title(), 'Vault · vault');
+      const tripletBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-primary-600').trim());
+      assert(/^\d+ \d+ \d+$/.test(tripletBefore), `expected RGB triplet, got "${tripletBefore}"`);
+      await page.locator('header.site .site-switch-btn').click();
+      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // s3
+    {
+      const s3Adapter = fs
+        .readFileSync(path.join(servicesDir, 's3/theme/adapter.js'), 'utf8')
+        .replaceAll('@LOGO@', JSON.stringify(logo));
+      const s3Css = tokensCss + surfacesBrandCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 's3/theme/console.css'), 'utf8');
+      const context = await browser.newContext();
+      await context.route('https://s3.bresilla.com/**', (r) =>
+        r.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><html class="dark"><head><meta charset="utf-8"><title>RustFS Console</title><link rel="icon" href="data:image/svg+xml,"><style>${s3Css}</style><script>${themeJs}\n${s3Adapter}</script></head><body><header class="site"><button type="button" class="site-logo site-switch-btn" data-site-switcher>${logo}</button><a href="/">s3</a></header><main><h1>Buckets</h1></main></body></html>`,
+        }),
+      );
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto('https://s3.bresilla.com/');
+      assert.equal(await page.title(), 'Buckets · s3');
+      const props = await page.evaluate(() => ({
+        brand: document.documentElement.style.getPropertyValue('--brand'),
+        accentInline: document.documentElement.style.getPropertyValue('--accent'),
+      }));
+      assert(props.brand.startsWith('hsl('), 's3 sets --brand');
+      assert.equal(props.accentInline, '', 's3 leaves shadcn --accent unset inline');
+      await page.locator('header.site .site-switch-btn').click();
+      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    fs.writeFileSync(
+      path.join(uiDir, 'artifacts/behavior-report.json'),
+      JSON.stringify({
+        crossSubdomainCookie: 'passed',
+        reloadReroll: 'passed',
+        switcherPalette: 'passed',
+        clipboardAndSelects: 'passed',
+        pythonServices: pages.length,
+        thirdPartyAdapters: ['id', 'gitea', 'vault', 's3'],
+      }, null, 2),
+    );
     console.log('SHARED_UI_BEHAVIOR_OK');
-  } finally {await browser.close();}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

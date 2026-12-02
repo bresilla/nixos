@@ -1,6 +1,6 @@
 <script nonce="{{ctx.CspScriptNonce}}">
 @SITE_SCRIPT@
-BresillaUI.accent();
+BresillaUI.init({anchor: "#navbar-logo"});
 fetch("{{AssetUrlPrefix}}/img/logo.svg").then(r => r.text()).then(svg => BresillaUI.icon(svg, {blob: true}));
 </script>
 <style>

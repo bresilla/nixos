@@ -50,6 +50,7 @@
   document.body.append(probe);
   paint();
   new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ["class"] });
+  document.addEventListener("bresilla:accent", paint);
 
   document.body.prepend(BresillaUI.header({ logo, name: "vault", home: "/", className: "site" }));
   BresillaUI.icon(logo);

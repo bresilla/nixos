@@ -31,7 +31,7 @@
   }
   document.body.prepend(header);
 
-  const url = BresillaUI.icon(logo);
+  let url = BresillaUI.icon(logo);
   const tint = () => {
     for (const img of document.querySelectorAll('img[src*="logo-square.svg"], img.oauth2-img')) {
       if (img.src !== url) img.src = url;
@@ -39,6 +39,10 @@
   };
   tint();
   document.body.addEventListener("htmx:afterSettle", tint);
+  document.addEventListener("bresilla:accent", () => {
+    url = BresillaUI.icon(logo);
+    tint();
+  });
   // The tab: Kanidm's page name without "Kanidm", as "page · id".
   BresillaUI.title("id", (raw) => raw.replace(/kanidm/gi, "").replace(/^[\s|·:-]+|[\s|·:-]+$/g, ""));
 })();

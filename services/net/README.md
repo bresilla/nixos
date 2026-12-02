@@ -8,6 +8,7 @@ then `skynet1`, …
 |---|---|
 | Network | `skynet0`, `10.20.0.0/16`, server `10.20.0.1` |
 | Endpoint | `ddns.bresilla.net:42793` (UDP, forwarded by the router to hive, then to the container) |
+| Hive host peer | `10.20.1.1`, with `ddns.bresilla.net:42795` (UDP forwarded to the host) |
 | Page | `https://net.bresilla.com/<network>/`, only from inside; net admins on id.bresilla.com |
 | Groups | `servers` 10.20.1.0/24, `laptops` .2, `ci` .3, `devices` .4 |
 | Code | `default.nix` (container), `net.py` (page), `host.nix` (the host side; hive enables it) |
@@ -27,6 +28,9 @@ table itself, as innernet's admin API does.
 4. Keep the machine's identity: `sudo cat /etc/innernet/skynet0.conf | gopass insert -m services/<host>/innernet/skynet0`.
    On a reinstall, putting it back at `/etc/innernet/skynet0.conf` (mode 0600)
    rejoins without a new invitation.
+
+Hive's host peer uses `services/hive/innernet/skynet0/peer`. The coordinating
+server and its database have their own entries under the same prefix.
 
 Without the page, the same on hive: `sudo nixos-container run innernet -- innernet-server add-peer skynet0 …`.
 

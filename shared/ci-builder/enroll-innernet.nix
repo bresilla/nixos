@@ -101,4 +101,15 @@ lib.mkIf (builtins.hasAttr host hosts && config.bresilla.services.innernet.enabl
     wantedBy = [ "paths.target" ];
     pathConfig.PathChanged = "${inviteBase}.sig";
   };
+
+  systemd.services.skynet0-peer-endpoint = lib.mkIf (host == "hive") {
+    path = tools;
+    postStart = ''
+      age ${recipients} -o "${stateDir}/peer.age.new" /etc/innernet/skynet0.conf
+      chmod 0644 "${stateDir}/peer.age.new"
+      mv -f "${stateDir}/peer.age.new" "${stateDir}/peer.age"
+      /run/current-system/sw/bin/nixos-container run innernet -- systemctl start net-backup-skynet0
+      systemctl start net-backup-copy-skynet0
+    '';
+  };
 }

@@ -23,12 +23,27 @@ let
   };
   hostAddress = "10.231.7.1";
   address = "10.231.7.2";
+  peerPort = 42795;
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   ports = lib.mapAttrsToList (_: n: n.port) networks;
   inside = net: "/var/lib/nixos-containers/innernet/var/lib/net-backup/${net}";
   # Readable by bresilla for gopass; only encrypted copies ever land here.
   outside = net: "/var/lib/net-backup/${net}";
+  peerEndpoint = {
+    description = "Advertise Hive's Innernet peer endpoint";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "innernet-skynet0.service" ];
+    after = [ "innernet-skynet0.service" "container@innernet.service" ];
+    partOf = [ "innernet-skynet0.service" ];
+    unitConfig.ConditionPathExists = "/etc/innernet/skynet0.conf";
+    path = [ pkgs.innernet ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; Restart = "on-failure"; RestartSec = 10; };
+    script = ''
+      innernet set-listen-port --yes --listen-port ${toString peerPort} skynet0
+      innernet override-endpoint --yes --endpoint ddns.bresilla.net:${toString peerPort} skynet0
+    '';
+  };
 in {
   options.bresilla.server.net.enable = lib.mkEnableOption "innernet and its page, net.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -38,6 +53,7 @@ in {
       internalInterfaces = [ "ve-innernet" ];
       forwardPorts = map (port: { sourcePort = port; destination = "${address}:${toString port}"; proto = "udp"; }) ports;
     };
+    networking.firewall.interfaces.${config.bresilla.server.uplink}.allowedUDPPorts = [ peerPort ];
     # innernet makes and changes its interfaces itself, so this container alone keeps
     # network control, over its own namespace.
     bresilla.server.containerNet.innernet = { host = hostAddress; local = address; netAdmin = true; lanUdpPorts = ports; };
@@ -45,7 +61,7 @@ in {
     # Each new encrypted copy goes out for gopass and to net's share on nest: the
     # database by date for 3 days in data/, the server key as it is now in config/.
     bresilla.server.shares."net" = "net";
-    systemd.services = lib.mapAttrs' (net: _: lib.nameValuePair "net-backup-copy-${net}" {
+    systemd.services = { skynet0-peer-endpoint = peerEndpoint; } // lib.mapAttrs' (net: _: lib.nameValuePair "net-backup-copy-${net}" {
       description = "Copy ${net}'s encrypted key and database out of its container";
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.coreutils pkgs.findutils pkgs.util-linux pkgs.diffutils ];

@@ -27,7 +27,7 @@ let
   signNamespace = "bresilla-skynet0-invite";
   signers = pkgs.writeText "skynet0-invite-signers" "hive ${hosts.hive.sshKey}\n";
   recipients = lib.escapeShellArgs (lib.concatMap (recipient: [ "-r" recipient ]) (import ../users/recipients.nix));
-  tools = with pkgs; [ age age-plugin-yubikey coreutils innernet iproute2 openssh util-linux ];
+  tools = with pkgs; [ age age-plugin-yubikey coreutils pkgs.innernet iproute2 openssh util-linux ];
   makeInvite = name: peer: ''
     if [ ! -s "${stateDir}/${name}.age.sig" ]; then
       invitation="/var/lib/innernet-server/skynet0-${name}.invite"

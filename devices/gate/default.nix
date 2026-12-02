@@ -3,7 +3,7 @@ let
   mac = "ea:e8:d4:c6:fb:87";
 in
 {
-  imports = [ (modulesPath + "/profiles/qemu-guest.nix") ./storage.nix ];
+  imports = [ (modulesPath + "/profiles/qemu-guest.nix") ./storage.nix ./pangolin.nix ];
   networking.hostName = "gate";
 
   services.qemuGuest.enable = true;

@@ -51,6 +51,7 @@ in {
         content = ''
           chain ingress {
             type nat hook prerouting priority dstnat - 1; policy accept;
+            iifname "gate0" ip daddr 179.67.215.154 udp dport 42793 dnat to 10.231.7.2:42793
             iifname { "eth0", "gate0" } ip daddr 179.67.215.154 udp dport 42795 dnat to 10.232.0.2:42795
             iifname { "eth0", "gate0" } ip daddr 179.67.215.154 udp dport 42796 dnat to 10.232.0.3:42796
           }
@@ -60,10 +61,20 @@ in {
             oifname "eth0" ip saddr 10.232.0.3 udp sport 42796 snat to 179.67.215.154:42796
             iifname "gate0" oifname "gate0" ct status dnat masquerade
           }
+          chain forward {
+            type filter hook forward priority filter; policy accept;
+            ct state established,related accept
+            iifname "gate0" ip saddr 10.232.0.2 udp sport 42795 accept
+            iifname "gate0" ip saddr 10.232.0.3 udp sport 42796 accept
+            iifname "gate0" ip saddr { 10.232.0.2, 10.231.6.2 } ip daddr 10.231.7.2 tcp dport 443 accept
+            iifname "gate0" ip saddr 10.232.0.2 ip daddr 10.231.7.2 tcp dport 8180 accept
+            iifname "gate0" drop
+          }
         '';
       };
     })
     (lib.mkIf (!isGate) {
+      systemd.network.config.networkConfig.ManageForeignRoutingPolicyRules = false;
       systemd.services.skynet0-peer-endpoint = {
         description = "Publish Gate as ${host}'s Innernet endpoint";
         wantedBy = [ "multi-user.target" ];
@@ -84,9 +95,9 @@ in {
           ${ip} route replace 10.232.0.1/32 dev gate0
           ${ip} route replace 10.231.7.2/32 dev gate0
           ${ip} route replace default dev gate0 src ${self.ip} table ${port}
-          ${ip} rule add priority ${port} ipproto udp sport ${port} table ${port}
+          ${ip} rule add priority 70 ipproto udp sport ${port} table ${port}
         '';
-        postShutdown = "${ip} rule del priority ${port} ipproto udp sport ${port} table ${port} || true";
+        postShutdown = "${ip} rule del priority 70 ipproto udp sport ${port} table ${port} || true";
       };
       networking.firewall.extraReversePathFilterRules = ''iifname "gate0" udp dport ${port} accept'';
       networking.firewall.interfaces.gate0.allowedUDPPorts = [ self.port ];

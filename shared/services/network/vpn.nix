@@ -138,7 +138,7 @@ in
       systemd.services = lib.listToAttrs (map (net: let
         migrated = net == "skynet0";
         throughGate = migrated && relayed;
-        endpoint = if throughGate then "10.231.7.2:42793" else "gate.bresilla.com:42793";
+        endpoint = "gate.bresilla.com:42793";
         file = "/etc/innernet/${net}.conf";
       in {
         name = "innernet-${net}";
@@ -167,6 +167,19 @@ in
                 ${pkgs.innernet}/bin/innernet down ${net}
               fi
               mv -T "$work" "$file"
+            fi
+            cache=/var/lib/innernet/${net}.json
+            if test -s "$cache"; then
+              tmp=$(mktemp "$cache.XXXXXX")
+              trap 'rm -f "$work" "$tmp"' EXIT
+              ${pkgs.jq}/bin/jq '
+                .peers |= map(
+                  if .name == "innernet-server" then .endpoint="gate.bresilla.com:42793" | .candidates=[]
+                  elif .name == "hive" then .endpoint="gate.bresilla.com:42795" | .candidates=[]
+                  elif .name == "core" then .endpoint="gate.bresilla.com:42796" | .candidates=[]
+                  else . end)
+              ' "$cache" > "$tmp"
+              mv -T "$tmp" "$cache"
             fi
             dst=/var/lib/innernet-gopass
             install -d -m 0755 "$dst"

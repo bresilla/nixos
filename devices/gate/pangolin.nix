@@ -19,6 +19,21 @@ in {
     web.address = lib.mkForce "179.67.215.154:80";
     websecure.address = lib.mkForce "179.67.215.154:443";
   };
+  networking.firewall.allowedUDPPorts = [ 21820 ];
+  systemd.services.pangolin-key-backup = {
+    description = "Encrypt Gerbil's tunnel identity for gopass";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "gerbil.service" ];
+    requires = [ "gerbil.service" ];
+    path = with pkgs; [ age age-plugin-yubikey coreutils ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      umask 077
+      age ${recipients} -o /var/lib/pangolin-backup/gerbil.age.new /var/lib/pangolin/config/key
+      chmod 0644 /var/lib/pangolin-backup/gerbil.age.new
+      mv -T /var/lib/pangolin-backup/gerbil.age.new /var/lib/pangolin-backup/gerbil.age
+    '';
+  };
   systemd.services.pangolin-secret = {
     before = [ "pangolin.service" "gerbil.service" ];
     requiredBy = [ "pangolin.service" "gerbil.service" ];

@@ -1,88 +1,29 @@
-# net.bresilla.com: innernet on hive
+# Innernet on Gate
 
-[innernet](https://github.com/tonarino/innernet) networks coordinated from the `innernet`
-container on hive. Each network is its own interface of the same name: `skynet0`,
-then `skynet1`, …
+The `innernet` container on Gate coordinates `skynet0`. Its existing peers, groups and addresses live in the coordinator's SQLite database. Its administration page is available over the overlay at `https://net.bresilla.com/` and uses Hive's OIDC provider and certificate authority.
 
-| | |
+| Purpose | Endpoint |
 |---|---|
-| Network | `skynet0`, `10.20.0.0/16`, server `10.20.0.1` |
-| Endpoint | `ddns.bresilla.net:42793` (UDP, forwarded by the router to hive, then to the container) |
-| Hive host peer | `10.20.1.1`, with `ddns.bresilla.net:42795` (UDP forwarded to the host) |
-| Page | `https://net.bresilla.com/<network>/`, only from inside; net admins on id.bresilla.com |
-| Groups | `servers` 10.20.1.0/24, `laptops` .2, `ci` .3, `devices` .4 |
-| Code | `default.nix` (container), `net.py` (page), `host.nix` (the host side; hive enables it) |
+| Coordinator | `gate.bresilla.com:42793/udp`, overlay `10.20.0.1` |
+| Outbound WireGuard tunnels from Hive and Core | `gate.bresilla.com:42800/udp` |
+| Hive peer | `10.20.1.1`, reachable through Gate on UDP 42795 |
+| Core peer | `10.20.2.1`, reachable through Gate on UDP 42796 |
+| Builders | Tron `10.20.3.8`, Lama `10.20.3.9` |
 
-The page reads innernet's database and `wg show`; peers and groups change only
-through `innernet-server`'s own commands. Access between groups is the one thing
-that command has no subcommand for, so the page writes innernet's `associations`
-table itself, as innernet's admin API does.
+Gate forwards each home peer's UDP port along its outbound WireGuard tunnel. Hive and Core route Innernet's UDP traffic back through Gate and suppress local endpoint candidates. The independent CI tunnel `cicd0` has its own configuration in `shared/ci-builder/hive.nix`.
 
-## Joining a machine
+## Joining a peer
 
-1. On the page, **New peer**: name, group, how long the invitation lasts.
-2. Download `<name>.toml`, copy it to the machine, and run there:
-   `sudo innernet install --default-name --no-write-hosts <name>.toml`
-3. `sudo systemctl start innernet-skynet0`: the unit every machine has
-   (`shared/services/network/vpn.nix`) and which starts by itself from then on.
-4. Keep the machine's identity: `sudo cat /etc/innernet/skynet0.conf | gopass insert -m services/<host>/innernet/skynet0`.
-   On a reinstall, putting it back at `/etc/innernet/skynet0.conf` (mode 0600)
-   rejoins without a new invitation.
+1. Sign in to the administration page, select **New peer**, choose a group and download the invitation.
+2. On the peer, run `sudo innernet install --default-name --no-write-hosts <invitation.toml>`, then `sudo systemctl start innernet-skynet0`.
+3. Keep the identity in gopass under `services/<host>/innernet/skynet0`. Hive's peer uses `services/hive/innernet/skynet0/peer`. The fleet unit exports the encrypted configuration at `/var/lib/innernet-gopass/skynet0.age`.
 
-Hive's host peer uses `services/hive/innernet/skynet0/peer`. The coordinating
-server and its database have their own entries under the same prefix.
+The same administration commands run inside Gate's container, for example `sudo nixos-container run innernet -- innernet-server add-peer skynet0`.
 
-Without the page, the same on hive: `sudo nixos-container run innernet -- innernet-server add-peer skynet0 …`.
+## Backup and recovery
 
-## Backups
+Gate encrypts the server configuration and a SQLite dump to the two gopass recipients. Hive mirrors the ciphertext hourly to Nest's `net/config/skynet0` and `net/data/skynet0`. Run `bash services/net/to-gopass.sh` from Core to save the current pair at `services/gate/innernet/skynet0/{server,db}`.
 
-After every change worth keeping the container encrypts two files to the two
-YubiKeys (the same recipients as gopass):
+On a replacement Gate, stop the old coordinator before starting the replacement with the same identity. With the new container stopped, restore the server configuration under `/etc/innernet-server/skynet0.conf` and import the SQL dump into `/var/lib/innernet-server/skynet0.db` within its root at `/var/lib/nixos-containers/innernet`. Restore the OAuth proxy environment to `/var/lib/oidc/proxy.env`. Keep all three files root-owned with mode 0600. The host checks for the server configuration and database before starting the container. A standby deployment can hold startup by creating `/var/lib/innernet-gate/hold`.
 
-- `server.age`: `/etc/innernet-server/skynet0.conf`, the server's private key;
-- `db.age`: a SQL dump of `/var/lib/innernet-server/skynet0.db`, without the
-  peers' changing endpoints.
-
-Hive copies them to `/var/lib/net-backup/skynet0/` and, by date for 3 days, to
-nest (`/mnt/nest/net/data/<network>/<date>/`, with `server.age` in
-`/mnt/nest/net/config/<network>/`). Into gopass, from the laptop:
-
-```sh
-bash services/net/to-gopass.sh
-```
-
-which commits them as `services/hive/innernet/skynet0/{server,db}`.
-
-## Rebuilding on another hive
-
-With the same endpoint and server key, every machine reconnects by itself.
-
-```sh
-# on the laptop, with a YubiKey
-gopass show services/hive/innernet/skynet0/server > server.conf
-gopass show services/hive/innernet/skynet0/db > db.sql
-# on the new hive, before the net container first starts (or with it stopped)
-c=/var/lib/nixos-containers/innernet
-sudo install -D -m 0600 server.conf $c/etc/innernet-server/skynet0.conf
-sudo install -d $c/var/lib/innernet-server
-sudo sqlite3 $c/var/lib/innernet-server/skynet0.db < db.sql
-sudo systemctl start container@innernet
-```
-
-The container creates a network only when it has no config, so a restored one is
-kept as it is. Then point the router's UDP 42793 at the new hive.
-
-## Another network
-
-Networks are `skynet<n>` (anything else fails the build), each its own interface,
-port and database. Add one to `networks` in `services/net/host.nix`,
-for example
-
-```nix
-skynet1 = { cidr = "10.21.0.0/16"; port = 42794; groups.lab = "10.21.1.0/24"; };
-```
-
-with a port that is not 51821 (CI's), forward that UDP port on the router, and
-deploy. The page switches between networks; machines join with the same steps,
-the unit being `innernet-skynet1` (add it to `bresilla.services.innernet.networks`).
-Back it up with `to-gopass.sh skynet1`.
+The outer WireGuard keys are in `services/{gate,hive,core}/wireguard/gate0` in gopass. Restore each to `/var/lib/wireguard/gate0.key` on its owner with mode 0600.

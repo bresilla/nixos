@@ -46,6 +46,10 @@ in {
         backup.recipients = import ../../shared/users/recipients.nix;
       };
       systemd.services.innernet-skynet0-init.enable = false;
+      systemd.services.net-backup-skynet0 = {
+        wantedBy = [ "multi-user.target" ];
+        after = [ "innernet-server-skynet0.service" ];
+      };
       networking.firewall.extraInputRules = ''iifname "eth0" ip saddr 10.232.0.2 tcp dport 8180 accept'';
       services.caddy.virtualHosts."http://${address}:8180".extraConfig = ''
         bind ${address}
@@ -58,6 +62,11 @@ in {
           install -m 0644 "/var/lib/net-backup/skynet0/$f.age" "/var/lib/net-export/skynet0/$f.age.new"
           mv -T "/var/lib/net-export/skynet0/$f.age.new" "/var/lib/net-export/skynet0/$f.age"
         done
+        umask 077
+        ${pkgs.age}/bin/age ${lib.escapeShellArgs (lib.concatMap (r: [ "-r" r ]) (import ../../shared/users/recipients.nix))} \
+          -o /var/lib/net-export/skynet0/oidc.age.new /var/lib/oidc/proxy.env
+        chmod 0644 /var/lib/net-export/skynet0/oidc.age.new
+        mv -T /var/lib/net-export/skynet0/oidc.age.new /var/lib/net-export/skynet0/oidc.age
       '';
     };
   };

@@ -108,6 +108,11 @@ cmd_set() {
     read -rsp "$BADGE login password of ${B}$user${N}, to keep the keyrings' key: " asked < /dev/tty; echo
     key=$(unseal "$user" "$asked") || fail "that is not the login password; nothing changed"
   fi
+  if [[ -z $key && $(fmt_of "$user") == argon2 ]]; then
+    local current
+    read -rsp "$BADGE current pattern of ${B}$user${N}, to keep the keyrings' key: " current < /dev/tty; echo
+    key=$(from_pattern "$user" "$current") || fail "that is not the current pattern; nothing changed"
+  fi
   if [[ -n $key && $(fmt_of "$user") == argon2 ]]; then new=$key kept=1
   else old=$key; new=$(head -c 32 /dev/urandom | base64 -w0); fi
   uid=$(id -u "$user")
@@ -135,6 +140,11 @@ cmd_set() {
       paths+=("$path") labels+=("$label") keys+=("$key")
     done <<< "$listed"
   fi
+  # The login password must open the key too, or a password login after a reboot cannot.
+  if [[ -z $asked && ! ( -n $kept && -r $dir/$user.pw ) ]]; then
+    read -rsp "$BADGE login password of ${B}$user${N}, so it opens the keyrings too: " asked < /dev/tty; echo
+  fi
+  [[ -z $asked ]] || login_ok "$user" "$asked" || fail "that is not the login password; nothing changed"
 
   kind=$(kind_of "$pattern")
   salt=$(head -c 16 /dev/urandom | base64 -w0 | tr '+/' '-_')
@@ -153,15 +163,15 @@ cmd_set() {
   printf '%s\n' "$kind" > "$dir/$user.kind"
   chown root:root "$dir/$user.kind"
   chmod 0644 "$dir/$user.kind"
-  # The key locked with the login password: kept with the key, else made now or
-  # at the next typed password.
+  # The key locked with the login password: kept with the key, else made now.
   rm -f "$dir/$user.seal" "$dir/$user.key"
-  if [[ -n $asked ]] && login_ok "$user" "$asked"; then seal "$user" "$new" "$asked"
-  elif [[ -z $kept ]]; then rm -f "$dir/$user.pw"
-  fi
+  [[ -z $asked ]] || seal "$user" "$new" "$asked"
   stash "$user" "$new"
   say "${G}saved${N} for ${B}$user${N}: screens will show a ${C}$kind${N}"
-  [[ -n $kept ]] && say "keyrings keep opening with patty"
+  if [[ -n $kept ]]; then
+    say "keyrings keep opening with patty"
+    [[ -S /run/user/$uid/bus ]] && printf '%s\n' "$new" | as_user unlock 2>/dev/null && say "keyrings ${G}open${N} now"
+  fi
   local i
   for i in "${!paths[@]}"; do
     if printf '%s\n%s\n' "${keys[i]}" "$new" | as_user change "${paths[i]}" 2>/dev/null; then

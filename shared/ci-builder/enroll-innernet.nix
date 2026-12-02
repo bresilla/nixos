@@ -84,6 +84,9 @@ lib.mkIf (builtins.hasAttr host hosts && config.bresilla.services.innernet.enabl
         fetch "${inviteBase}.sig" > "$work/invite.age.sig"
         ssh-keygen -Y verify -f ${signers} -I hive -n ${signNamespace} -s "$work/invite.age.sig" < "$work/invite.age"
         age -d -i ${hostKey} -o "$work/invite.toml" "$work/invite.age"
+        ${lib.optionalString (host == "hive") ''
+          ${pkgs.gnused}/bin/sed -i 's/^external-endpoint = .*/external-endpoint = "10.231.7.2:42793"/' "$work/invite.toml"
+        ''}
         innernet install --default-name --no-write-hosts --delete-invite "$work/invite.toml"
       fi
       systemctl start innernet-skynet0

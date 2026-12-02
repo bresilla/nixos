@@ -11,9 +11,6 @@ let
   wireguard = config.bresilla.services.wireguard;
   vpn = config.bresilla.services.vpnClients;
   innernet = config.bresilla.services.innernet;
-  relayPorts = { hive = 42795; core = 42796; };
-  host = config.networking.hostName;
-  relayed = builtins.hasAttr host relayPorts;
   recipients = lib.escapeShellArgs (lib.concatMap (r: [ "-r" r ]) (import ../../users/recipients.nix));
   # What the NixOS firewall opens globally and on netbird0, as nft set elements.
   fw = config.networking.firewall;
@@ -137,15 +134,15 @@ in
       environment.systemPackages = [ pkgs.innernet ];
       systemd.services = lib.listToAttrs (map (net: let
         migrated = net == "skynet0";
-        throughGate = migrated && relayed;
         endpoint = "gate.bresilla.com:42793";
         file = "/etc/innernet/${net}.conf";
+        # Skip VPN addresses when publishing peer connection candidates.
+        overlayRanges = [ "10.20.0.0/16" "10.77.0.0/24" "100.64.0.0/10" "172.30.0.0/24" ];
       in {
         name = "innernet-${net}";
         value = {
           description = "innernet network ${net}";
-          after = [ "network-online.target" "nss-lookup.target" ] ++ lib.optional throughGate "wireguard-gate0.target";
-          requires = lib.optional throughGate "wireguard-gate0.target";
+          after = [ "network-online.target" "nss-lookup.target" ];
           wants = [ "network-online.target" "nss-lookup.target" ];
           wantedBy = [ "multi-user.target" ];
           unitConfig.ConditionPathExists = file;
@@ -158,10 +155,8 @@ in
             trap 'rm -f "$work"' EXIT
             ${pkgs.gnused}/bin/sed -E \
               -e 's|^external-endpoint = .*|external-endpoint = "${endpoint}"|' \
-              ${lib.optionalString throughGate ''-e '/^listen-port = /d' -e '/^\[interface\]$/a listen-port = ${toString relayPorts.${host}}' ''} \
               "$file" > "$work"
             ${pkgs.gnugrep}/bin/grep -Fxq 'external-endpoint = "${endpoint}"' "$work"
-            ${lib.optionalString throughGate ''${pkgs.gnugrep}/bin/grep -Fxq 'listen-port = ${toString relayPorts.${host}}' "$work"''}
             if ! ${pkgs.diffutils}/bin/cmp -s "$work" "$file"; then
               if ${pkgs.iproute2}/bin/ip link show ${net} >/dev/null 2>&1; then
                 ${pkgs.innernet}/bin/innernet down ${net}
@@ -175,8 +170,6 @@ in
               ${pkgs.jq}/bin/jq '
                 .peers |= map(
                   if .name == "innernet-server" then .endpoint="gate.bresilla.com:42793" | .candidates=[]
-                  elif .name == "hive" then .endpoint="gate.bresilla.com:42795" | .candidates=[]
-                  elif .name == "core" then .endpoint="gate.bresilla.com:42796" | .candidates=[]
                   else . end)
               ' "$cache" > "$tmp"
               mv -T "$tmp" "$cache"
@@ -189,7 +182,8 @@ in
           '';
           serviceConfig = {
             # /etc/hosts belongs to NixOS; names come from shared/system/hosts.nix.
-            ExecStart = "${pkgs.innernet}/bin/innernet up ${net} --daemon --interval 60 --no-write-hosts ${lib.optionalString throughGate "--no-nat-traversal --exclude-nat-candidates 0.0.0.0/0 --exclude-nat-candidates ::/0"}";
+            ExecStart = "${pkgs.innernet}/bin/innernet up ${net} --daemon --interval 60 --no-write-hosts"
+              + lib.optionalString migrated (lib.concatMapStrings (cidr: " --exclude-nat-candidates ${cidr}") overlayRanges);
             Restart = "always";
             RestartSec = 10;
           };

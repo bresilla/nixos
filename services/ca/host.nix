@@ -19,9 +19,10 @@ in {
   config = lib.mkIf (ready && cfg.enable) {
     bresilla.server.containers = [ "ca" ];
     networking.firewall.interfaces.${overlay.interface}.allowedTCPPorts = [ port ];
+    networking.firewall.extraInputRules = ''iifname "skynet0" ip saddr 10.20.0.1 ip daddr 10.20.1.1 tcp dport ${toString port} accept'';
     systemd.sockets.ca-overlay = {
       wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${overlay.address}:${toString port}" ];
+      listenStreams = [ "${overlay.address}:${toString port}" "10.20.1.1:${toString port}" ];
       socketConfig.FreeBind = true;
     };
     systemd.services.ca-overlay = {
@@ -44,7 +45,7 @@ in {
           allow = [ "*.bresilla.com" ];
           # Before signing for the vault, it checks the vault's own port.
           hosts."vault.bresilla.com" = "10.231.5.2";
-          hosts."net.bresilla.com" = "10.231.7.2";
+          hosts."net.bresilla.com" = "10.20.0.1";
           hosts."status.bresilla.com" = "10.231.8.2";
           hosts."work.bresilla.com" = "10.231.11.2";
           root = pki + "/bresilla-root.crt";

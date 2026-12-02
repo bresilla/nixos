@@ -1,10 +1,26 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   link = lib.importJSON ../nest/link.json;
+  peerPort = 42795;
 in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../../shared/services/network/gate.nix ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ];
   networking.hostName = "hive";
+  networking.firewall.interfaces.${config.bresilla.server.uplink}.allowedUDPPorts = [ peerPort ];
+  systemd.services.innernet-hive-endpoint = {
+    description = "Publish Hive's DDNS endpoint to Innernet peers";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "innernet-skynet0.service" ];
+    after = [ "innernet-skynet0.service" ];
+    partOf = [ "innernet-skynet0.service" ];
+    unitConfig.ConditionPathExists = "/etc/innernet/skynet0.conf";
+    path = [ pkgs.innernet ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; Restart = "on-failure"; RestartSec = 10; };
+    script = ''
+      innernet set-listen-port --yes --listen-port ${toString peerPort} skynet0
+      innernet override-endpoint --yes --endpoint ddns.bresilla.net:${toString peerPort} skynet0
+    '';
+  };
 
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {

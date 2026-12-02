@@ -22,7 +22,7 @@ let
   certs = [
     "vault.bresilla.com=10.231.5.2:443"
     "cert.bresilla.com=10.231.6.2:8443"
-    "net.bresilla.com=10.231.7.2:443"
+    "net.bresilla.com=10.20.0.1:443"
     "${domain}=${address}:443"
     "id.bresilla.com=id.bresilla.com:443"
     "git.bresilla.com=git.bresilla.com:443"

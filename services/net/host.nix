@@ -7,7 +7,8 @@ in {
     bresilla.server.shares.net = "net";
     systemd.services.net-backup-copy-skynet0 = {
       description = "Mirror Gate's encrypted Innernet backups to Nest";
-      after = [ "wireguard-gate0.target" ];
+      wants = [ "innernet-skynet0.service" ];
+      after = [ "innernet-skynet0.service" ];
       unitConfig.RequiresMountsFor = [ "${mount}/net" ];
       serviceConfig = { Type = "oneshot"; UMask = "0077"; };
       path = with pkgs; [ curl coreutils findutils gnugrep ];
@@ -16,7 +17,7 @@ in {
         install -d -m 0755 "$dst"
         for file in server db; do
           curl --fail --silent --show-error --noproxy '*' --max-time 20 \
-            "http://10.231.7.2:8180/skynet0/$file.age" -o "$dst/$file.age.new"
+            "http://10.20.0.1:8180/skynet0/$file.age" -o "$dst/$file.age.new"
           grep -aFxq -m1 'age-encryption.org/v1' "$dst/$file.age.new"
           chmod 0644 "$dst/$file.age.new"
           mv -T "$dst/$file.age.new" "$dst/$file.age"

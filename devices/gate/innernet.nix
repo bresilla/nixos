@@ -36,10 +36,9 @@ in {
           envFile = "/var/lib/oidc/proxy.env";
           adminClaim = "net_role";
         };
-        checkers = [ "10.231.6.2" "10.232.0.2" ];
         ca = {
           name = "cert.bresilla.com";
-          address = "10.231.6.2";
+          address = "10.20.1.1";
           directory = "https://cert.bresilla.com:8443/acme/acme/directory";
           root = pki + "/bresilla-root.crt";
         };
@@ -50,9 +49,8 @@ in {
         wantedBy = [ "multi-user.target" ];
         after = [ "innernet-server-skynet0.service" ];
       };
-      networking.firewall.extraInputRules = ''iifname "eth0" ip saddr 10.232.0.2 tcp dport 8180 accept'';
-      services.caddy.virtualHosts."http://${address}:8180".extraConfig = ''
-        bind ${address}
+      networking.firewall.extraInputRules = ''iifname "skynet0" ip saddr 10.20.1.1 ip daddr 10.20.0.1 tcp dport 8180 accept'';
+      services.caddy.virtualHosts."http://:8180".extraConfig = ''
         root * /var/lib/net-export
         file_server
       '';

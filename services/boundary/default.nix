@@ -275,8 +275,7 @@ in {
           iifname "ve-vault" ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.5.2 tcp dport 443 accept
           # The same for net.bresilla.com.
-          iifname "gate0" ip saddr 10.231.7.2 ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr 10.231.7.2 tcp dport 443 accept
+          iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 accept
           # The same for status.bresilla.com.
           iifname "ve-status" ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr 10.231.8.2 tcp dport 443 accept
@@ -303,6 +302,7 @@ in {
           type nat hook postrouting priority srcnat; policy accept;
           oifname { "cicd0", "netbird0" } ip saddr 10.231.0.0/16 masquerade
           iifname "ve-ci" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 snat ip to ${ciInnernet.address}
+          iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 snat ip to ${ciInnernet.address}
         }
       '';
     };

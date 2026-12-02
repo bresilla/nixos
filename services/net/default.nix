@@ -54,7 +54,6 @@ in
         options.address = lib.mkOption { type = lib.types.str; };
       });
     };
-    checkers = lib.mkOption { type = lib.types.listOf lib.types.str; description = "The only addresses let in on the link: the CA, and hive for the status page."; };
     backup.recipients = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = "age recipients the servers' keys and databases are encrypted to, as gopass's.";
@@ -72,13 +71,11 @@ in
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
 
-    # WireGuard from anywhere; the page and each network's API only from inside it,
-    # the page also for the CA's check.
+    # Peers reach the page and coordinator API over their enrolled interface.
     networking.nftables.enable = true;
     networking.firewall = {
       allowedUDPPorts = lib.mapAttrsToList (_: n: n.port) cfg.networks;
       interfaces = lib.mapAttrs (_: n: { allowedTCPPorts = [ 443 n.port ]; }) cfg.networks;
-      extraInputRules = "iifname \"eth0\" ip saddr { ${lib.concatStringsSep ", " cfg.checkers} } tcp dport 443 accept";
     };
   }
 

@@ -56,7 +56,7 @@ lib.mkIf (builtins.hasAttr host hosts && config.bresilla.services.innernet.enabl
       container() { /run/current-system/sw/bin/nixos-container run innernet -- "$@"; }
       work=$(mktemp -d)
       trap 'rm -rf -- "$work"' EXIT
-      timeout 30 bash -c '
+      timeout 30 ${pkgs.bash}/bin/bash -c '
         until /run/current-system/sw/bin/nixos-container run innernet -- systemctl is-active --quiet innernet-server-skynet0; do sleep 1; done
       '
       ${lib.concatStrings (lib.mapAttrsToList makeInvite hosts)}

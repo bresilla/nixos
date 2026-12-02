@@ -46,6 +46,17 @@
  					{{if .IsArchived}}
  						<span class="ui basic label not-mobile">{{ctx.Locale.Tr "repo.desc.archived"}}</span>
  						<div class="repo-icon only-mobile" data-tooltip-content="{{ctx.Locale.Tr "repo.desc.archived"}}">{{svg "octicon-archive" 18}}</div>
+@@ -144,10 +143,0 @@
+-					{{$projectsUnit := .Repository.MustGetUnit ctx ctx.Consts.RepoUnitTypeProjects}}
+-					{{if and (not ctx.Consts.RepoUnitTypeProjects.UnitGlobalDisabled) (.Permission.CanRead ctx.Consts.RepoUnitTypeProjects) ($projectsUnit.ProjectsConfig.IsProjectsAllowed "repo")}}
+-						<a href="{{.RepoLink}}/projects" class="{{if .IsProjectsPage}}active {{end}}item">
+-							{{svg "octicon-project"}} {{ctx.Locale.Tr "repo.projects"}}
+-							{{if .Repository.NumOpenProjects}}
+-								<span class="ui small label">{{CountFmt .Repository.NumOpenProjects}}</span>
+-							{{end}}
+-						</a>
+-					{{end}}
+-
 --- a/repo/home_sidebar_bottom.tmpl
 +++ b/repo/home_sidebar_bottom.tmpl
 @@ -1,13 +1,8 @@

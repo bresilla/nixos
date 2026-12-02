@@ -21,6 +21,8 @@ let
     patch --fuzz=0 --no-backup-if-mismatch -p1 -d templates < ${./templates.patch}
     ${lib.concatMapStrings (h: "cat ${lib.concatMapStringsSep " " (f: "${f}") (cfg.parts.${h} or [ ])} /dev/null > templates/custom/${h}.tmpl\n    ") hooks}
     img=public/assets/img
+    install -Dm644 ${./book/book.css} public/assets/css/repo-book.css
+    install -Dm644 ${./book/book.js} public/assets/js/repo-book.js
     cp ${siteUi}/logo-black.svg $img/logo.svg
     substituteInPlace templates/custom/header.tmpl \
       --replace-fail @SITE_SCRIPT@ "$(cat ${siteUi}/theme.js)" \

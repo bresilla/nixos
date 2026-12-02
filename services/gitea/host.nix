@@ -47,7 +47,7 @@ in {
       config = {
         imports = [ ./. ];
         # v28 from unstable: the 26.05 channel stays on 1.27, which gets no more fixes.
-        services.gitea.package = pkgsUnstable.gitea;
+        services.gitea.package = import ./book/package.nix { inherit (pkgsUnstable) gitea fetchFromGitHub; };
         # Nothing outside can reach the node, so it keeps its own connections to the
         # main seeds open: they only fetch over a connection while it is up.
         services.radicle.settings.node.connect = [

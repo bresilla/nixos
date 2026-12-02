@@ -6,12 +6,7 @@ Public addresses 179.67.215.154 and 2a02:4780:7e:606e::1, set statically
 
 Its disk is the provider's NixOS image: one ext4 partition, no LVM.
 
-Gate serves Pangolin at `https://gate.bresilla.com`. Its first administrator uses
-the setup token in `services/gate/pangolin/setup-token` in gopass. Pangolin's
-server secret is backed up under the same prefix. Public web requests use
-TCP 80 and 443. Site and client tunnels use UDP 51820 and 21820.
-
-Gate also hosts the Innernet coordinator and forwards Hive's and Core's
+Gate hosts the Innernet coordinator and forwards Hive's and Core's
 Innernet endpoints over their outbound tunnels. See [Innernet](../../services/net/README.md).
 
 ## Install

@@ -1,6 +1,6 @@
 # Shared site presentation
 
-Build, cache, status, net, the vault, Gitea, Kanidm, RustFS and Pangolin consume this Nix package. It
+Build, cache, status, net, the vault, Gitea, Kanidm and RustFS consume this Nix package. It
 does not replace their backends, authentication, navigation, permissions or page-specific
 controls.
 
@@ -23,9 +23,6 @@ is documented at <https://docs.gitea.com/administration/customizing-gitea/>.
 RustFS's console is rebuilt (`s3/console.nix`): its `themes/<id>` hook takes the
 header components, `s3/console.patch` puts the header over its pages, and
 `s3/theme/console.css` maps shared tokens to its shadcn variables.
-Gate builds Pangolin with `services/pangolin/default.nix`. Its React layouts use
-the shared header styles and its native dashboard controls. The color mapping
-for forms, menus, tables and the sidebar lives in `services/pangolin/theme.css`.
 
 Native body styles and layout differences remain in the service adapters.
 This package adds no Node service or frontend framework.

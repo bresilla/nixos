@@ -464,15 +464,6 @@
                 "default"
             ]
         },
-        "$HOME/.local/bin/newt": {
-            "path": "$HOME/.local/bin/newt",
-            "url": "https://github.com/fosrl/newt",
-            "provider": "github",
-            "description": "Pangolin tunneled site \u0026 network connector",
-            "tags": [
-                "net"
-            ]
-        },
         "$HOME/.local/bin/nom": {
             "path": "$HOME/.local/bin/nom",
             "url": "https://github.com/guyfedwards/nom",
@@ -506,15 +497,6 @@
             "description": "Get up and running with Kimi-K2.6, GLM-5.1, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and other models.",
             "tags": [
                 "other"
-            ]
-        },
-        "$HOME/.local/bin/olm": {
-            "path": "$HOME/.local/bin/olm",
-            "url": "https://github.com/fosrl/olm",
-            "provider": "github",
-            "description": "A remote access machine VPN client for Pangolin",
-            "tags": [
-                "net"
             ]
         },
         "$HOME/.local/bin/opencode": {

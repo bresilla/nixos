@@ -90,24 +90,6 @@ in {
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
     };
-    systemd.services.muros-innernet-migration = {
-      description = "Test and move CI builders to Innernet";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "murosd.service" ];
-      requires = [ "murosd.service" ];
-      unitConfig.ConditionPathExists = "!/var/lib/muros-innernet-migration/done";
-      path = [ config.nix.package pkgs.openssh ];
-      environment.CI_ORIGIN = "https://${cfg.domain}";
-      serviceConfig = {
-        Type = "oneshot";
-        LoadCredential = [ "builder-key:/var/lib/ci/builder_ed25519" ];
-        StateDirectory = "muros-innernet-migration";
-      };
-      script = ''
-        ${pkgs.python3}/bin/python ${frontend}/innernet_migration.py
-        touch /var/lib/muros-innernet-migration/done
-      '';
-    };
     # Gitea webhooks in, commit statuses and tag releases out.
     services.muros-forge = {
       enable = true;

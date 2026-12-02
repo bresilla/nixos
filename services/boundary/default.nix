@@ -94,8 +94,8 @@ let
     inside route add ${net.host} dev eth0
     inside route add default via ${net.host}
     ${ip} link set ve-${name} up
-    ${ip} addr add ${net.host} dev ve-${name}
-    ${ip} route add ${net.local} dev ve-${name}
+    ${ip} addr replace ${net.host}/32 dev ve-${name}
+    ${ip} route replace ${net.local}/32 dev ve-${name}
   '';
 in {
   options.bresilla.server.containers = lib.mkOption {
@@ -142,6 +142,23 @@ in {
   };
 
   config = {
+    systemd.network.networks = lib.mapAttrs' (name: net: lib.nameValuePair "79-hive-${name}" {
+      matchConfig = { Name = "ve-${name}"; Kind = "veth"; };
+      linkConfig.RequiredForOnline = "no";
+      address = [ "0.0.0.0/28" "${net.host}/32" ];
+      networkConfig = {
+        LinkLocalAddressing = "yes";
+        DHCPServer = true;
+        IPMasquerade = "both";
+        LLDP = true;
+        EmitLLDP = "customer-bridge";
+        IPv6AcceptRA = false;
+        IPv6SendRA = true;
+        KeepConfiguration = "static";
+      };
+      dhcpServerConfig = { PersistLeases = "runtime"; LocalLeaseDomain = "_dhcp"; };
+      routes = [{ Destination = "${net.local}/32"; Scope = "link"; }];
+    }) nets;
     assertions = [{
       assertion = lib.all (n: lib.elem n names) config.bresilla.server.containers;
       message = "every container needs its limits in services/boundary, which also confine it";

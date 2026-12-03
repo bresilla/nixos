@@ -549,7 +549,7 @@ def builders_page(user, flash):
     add_machine = site_ui.reveal("Add machine", (
         '<form method=post action="/-/builders/machine" class=fields>'
         '<label for=new-name>name</label><input id=new-name name=name placeholder="a-z 0-9 -" required>'
-        '<label for=new-address>address</label><input id=new-address name=address placeholder="e.g. 10.77.0.10" required>'
+        '<label for=new-address>address</label><input id=new-address name=address placeholder="e.g. 10.20.3.8" required>'
         '<label>ssh user</label><input name=user value=nix-ssh>'
         '<label>jobs</label><input name=jobs value=4><label>speed</label><input name=speed value=1>'
         '<label>features</label><input name=features value="big-parallel,kvm,nixos-test,benchmark">'
@@ -563,7 +563,7 @@ def builders_page(user, flash):
                             note="each builds on one machine; the next build uses a change here")
             + add_system
             + site_ui.section("Machines", '<p class=mute>Reached over SSH as nix-ssh with this container\'s key. Any IP '
-                              'address hive reaches works (LAN, NetBird, cicd0); set a machine up with <code>ci-builder setup</code>, '
+                              'address Hive reaches works (Innernet, LAN or NetBird). Set a machine up with <code>ci-builder setup</code>, '
                               'or <code>bresilla.nix.ciBuilder</code> on NixOS.</p>'
                               + (f'<div class="grid machines">{tiles}</div>' if tiles else '<div class=empty>no machines yet</div>')
                               + add_machine))

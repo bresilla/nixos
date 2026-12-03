@@ -137,7 +137,7 @@ in
         endpoint = "gate.bresilla.com:42793";
         file = "/etc/innernet/${net}.conf";
         # Skip VPN addresses when publishing peer connection candidates.
-        overlayRanges = [ "10.20.0.0/16" "10.77.0.0/24" "100.64.0.0/10" "172.30.0.0/24" ];
+        overlayRanges = [ "10.20.0.0/16" "100.64.0.0/10" "172.30.0.0/24" ];
       in {
         name = "innernet-${net}";
         value = {

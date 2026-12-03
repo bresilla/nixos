@@ -9,16 +9,11 @@ let
   address = "10.231.1.2";
   netbird = config.bresilla.server.overlay.address;
   inherit (import ../../shared/ci-builder/hive.nix) innernet;
-  wireguard = "10.77.0.1";
-  wireguardPort = 51821;
-  devices = ../../devices;
-  builders = lib.mapAttrs (host: _: lib.importJSON (devices + "/${host}/ci-builder.json"))
-    (lib.filterAttrs (host: t: t == "directory" && builtins.pathExists (devices + "/${host}/ci-builder.json")) (builtins.readDir devices));
 in {
   options.bresilla.server.cache.enable = lib.mkEnableOption "the binary cache, cache.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "cache" ];
-    bresilla.server.keep.cache = [ "/var/lib/wireguard/wg-ci.key" "/var/lib/nixos-containers/cache/var/lib/atticd.env" "/var/lib/nixos-containers/cache/var/lib/cache-ui.env" ];
+    bresilla.server.keep.cache = [ "/var/lib/nixos-containers/cache/var/lib/atticd.env" "/var/lib/nixos-containers/cache/var/lib/cache-ui.env" ];
     bresilla.server.keepTo.cache = "${mnt}/cache/config";
     # Chunks live on nest; databases, pins and secrets stay in the container on hive's mirror.
     bresilla.server.shares."cache" = "cache";
@@ -30,42 +25,6 @@ in {
 
     bresilla.server.tunnel.ingress = {
       "cache.bresilla.com" = "http://${address}:8080";
-    };
-
-    # The CI builders' way in, through UDP 51821 forwarded on the router.
-    networking.wireguard.interfaces.cicd0 = {
-      ips = [ "${wireguard}/24" ];
-      listenPort = wireguardPort;
-      privateKeyFile = "/var/lib/wireguard/wg-ci.key";
-      generatePrivateKeyFile = true;
-      # Builders the ci container sends builds to (devices/<host>/ci-builder.json); they
-      # dial in and keep it open.
-      peers = lib.mapAttrsToList (name: b: { inherit name; inherit (b) publicKey; allowedIPs = [ "${b.address}/32" ]; }) builders;
-    };
-    networking.firewall.allowedUDPPorts = [ wireguardPort ];
-    # Peers reach the cache and nothing else on hive or the LAN.
-    networking.firewall.interfaces.cicd0.allowedTCPPorts = [ 8080 ];
-    networking.nftables.tables.cicd0 = {
-      family = "inet";
-      content = ''
-        chain forward {
-          type filter hook forward priority filter;
-          iifname "cicd0" ct state established,related accept
-          iifname "cicd0" drop
-        }
-      '';
-    };
-
-    # Pushes over Cloudflare's 100 MB cap come straight in, and only here.
-    systemd.sockets.cache-wireguard = {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${wireguard}:8080" ];
-      socketConfig.FreeBind = true;
-    };
-    systemd.services.cache-wireguard = {
-      requires = [ "container@cache.service" ];
-      after = [ "container@cache.service" ];
-      serviceConfig.ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8080";
     };
 
     networking.firewall.extraInputRules = ''

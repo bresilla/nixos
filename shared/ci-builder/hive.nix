@@ -1,7 +1,4 @@
 {
-  publicKey = "896Ixz1b/zfbokGfM7rM+uFPVBt+/Wte7Oz92xqPLAI=";
-  endpoint = "ddns.bresilla.net:51821";
-  address = "10.77.0.1";
   innernet = {
     interface = "skynet0";
     address = "10.20.1.1";

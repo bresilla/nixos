@@ -296,11 +296,9 @@ in {
           oifname "ve-*" ct status dnat accept
           oifname "ve-*" drop
         }
-        # CI containers reach builders as hive: over cicd0, NetBird or the LAN
-        # (the LAN through networking.nat), at whatever address the builders page has.
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
-          oifname { "cicd0", "netbird0" } ip saddr 10.231.0.0/16 masquerade
+          oifname "netbird0" ip saddr 10.231.0.0/16 masquerade
           iifname "ve-ci" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 snat ip to ${ciInnernet.address}
           iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 snat ip to ${ciInnernet.address}
         }

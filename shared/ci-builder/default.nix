@@ -29,16 +29,11 @@ let
 in
 pkgs.writeShellApplication {
   name = "ci-builder";
-  runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.wireguard-tools ];
+  runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused ];
   text = ''
     BINFMT=${binfmt}
     PLATFORMS="${toString emulated}"
     SANDBOX_LIST="${sandboxList}"
     CI_KEY="${hive.ciKey}"
-    HIVE_KEY="${hive.publicKey}"
-    HIVE_ENDPOINT="${hive.endpoint}"
-    HIVE_ADDRESS="${hive.address}"
-    WG_QUICK=${pkgs.wireguard-tools}/bin/wg-quick
-    TOOLS_PATH=${lib.makeBinPath [ pkgs.wireguard-tools pkgs.iproute2 pkgs.coreutils pkgs.gnugrep pkgs.gnused ]}
   '' + builtins.readFile ./ci-builder.sh;
 }

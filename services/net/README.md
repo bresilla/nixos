@@ -9,7 +9,7 @@ The `innernet` container on Gate coordinates `skynet0`. Its existing peers, grou
 | Core peer | `10.20.2.1` |
 | Builders | Tron `10.20.3.8`, Lama `10.20.3.9` |
 
-Core, Hive, Tron and Lama connect to Gate through `skynet0`. Innernet exchanges peer endpoints at runtime so the machines can connect directly. Hive fetches the coordinator's encrypted backups over `skynet0`. The separate CI tunnel `cicd0` currently uses `ddns.bresilla.net:51821` from `shared/ci-builder/hive.nix`.
+Core, Hive, Tron and Lama connect to Gate through `skynet0`. Hive reaches the CI builders over SSH on this network, and they reach its binary cache at `10.20.1.1:8080`. Hive also fetches the coordinator's encrypted backups over `skynet0`.
 
 ## Joining a peer
 

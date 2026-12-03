@@ -1,0 +1,12 @@
+diff --git a/packages/db/src/schema/auth.ts b/packages/db/src/schema/auth.ts
+--- a/packages/db/src/schema/auth.ts
++++ b/packages/db/src/schema/auth.ts
+@@ -278,6 +278,8 @@ export const jwks = pgTable("jwks", {
+   publicKey: text("public_key").notNull(),
+   privateKey: text("private_key").notNull(),
+   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+   expiresAt: timestamp("expires_at", { withTimezone: true }),
++  alg: text("alg"),
++  crv: text("crv"),
+ });
+ 

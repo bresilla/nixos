@@ -62,6 +62,7 @@
         }
         # WiFiman Teleport: Ubiquiti ships the daemon for x86_64 only.
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          tunnet-dashboard = pkgs.callPackage ./compiled/tunnet { };
           wifiman-desktopd = pkgs.callPackage ./extracted/wifiman-desktopd.nix { };
           wifiman = pkgs.callPackage ./compiled/wifiman.nix { };
         }

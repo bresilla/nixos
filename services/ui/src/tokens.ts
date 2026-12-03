@@ -54,6 +54,7 @@ export const TOKENS = {
 export type Tokens = typeof TOKENS;
 
 export const SERVICES: readonly ServiceEntry[] = [
+  { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/", icon: "globe", scope: "public", description: "Tunnet dashboard" },
   { id: "git", name: "git", host: "git.bresilla.com", url: "https://git.bresilla.com/", icon: "repo", scope: "public", description: "Repositories & wikis" },
   { id: "build", name: "build", host: "build.bresilla.com", url: "https://build.bresilla.com/", icon: "builds", scope: "public", description: "CI builds & builders" },
   { id: "cache", name: "cache", host: "cache.bresilla.com", url: "https://cache.bresilla.com/", icon: "database", scope: "public", description: "Nix binary caches" },

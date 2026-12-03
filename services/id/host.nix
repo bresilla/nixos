@@ -4,6 +4,7 @@ let
   cfg = config.bresilla.server.id;
   address = "10.231.3.2";
   sites = {
+    gate = { name = "gate"; landing = "https://gate.bresilla.com"; callback = "https://gate.bresilla.com/api/auth/sso/callback/kanidm"; group = "gate"; };
     gitea = { name = "git"; landing = "https://git.bresilla.com"; callback = "https://git.bresilla.com/user/oauth2/id/callback"; group = "git"; };
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };
@@ -40,10 +41,10 @@ in {
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 "$d"
-        for s in gitea cache build s3 vault net status search work cache-cookie build-cookie net-cookie status-cookie search-cookie work-cookie; do
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} cache-cookie build-cookie net-cookie status-cookie search-cookie work-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
-        for s in gitea cache build s3 vault net status search work; do install -D -m 0600 "$d/$s" "${root "id"}/$s"; done
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)}; do install -D -m 0600 "$d/$s" "${root "id"}/$s"; done
         install -D -m 0600 "$d/gitea" "${root "gitea"}/gitea"
         install -d -m 0700 "${root "s3"}"
         (umask 077; printf 'RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=%s\n' "$(< "$d/s3")" > "${root "s3"}/s3.env")

@@ -1,0 +1,1100 @@
+diff --git a/apps/dashboard/src/components/app/user-menu.tsx b/apps/dashboard/src/components/app/user-menu.tsx
+index b416c4d..b29ecd7 100644
+--- a/apps/dashboard/src/components/app/user-menu.tsx
++++ b/apps/dashboard/src/components/app/user-menu.tsx
+@@ -55,7 +55,7 @@ export function UserMenu({ className }: { className?: string }) {
+     await signOut({
+       fetchOptions: {
+         onSuccess: () => {
+-          window.location.href = "/login";
++          window.location.href = "/login?signedOut=1";
+         },
+       },
+     });
+diff --git a/apps/dashboard/src/routes/_app/organization.tsx b/apps/dashboard/src/routes/_app/organization.tsx
+index d745c58..6317603 100644
+--- a/apps/dashboard/src/routes/_app/organization.tsx
++++ b/apps/dashboard/src/routes/_app/organization.tsx
+@@ -50,8 +50,6 @@ import {
+   useInternalCaMutations,
+   useOrgSettings,
+   useOrgSettingsMutations,
+-  useSsoSettings,
+-  useSsoSettingsMutations,
+   useTunnelSettings,
+   useTunnelSettingsMutations,
+ } from "@/lib/queries/management";
+@@ -253,8 +251,6 @@ function OrganizationSettingsPage() {
+   const isCloudBilling = useFeature("openSignUp");
+   const { data: canUpdate = false } = useCan(orgId, "organization", "update");
+   const { data: canDelete = false } = useCan(orgId, "organization", "delete");
+-  const { data: canManageSso = false } = useCan(orgId, "sso", "update");
+-  const hasOidcSso = usePlanFeature("oidcSso");
+   const hasCustomDomains = usePlanFeature("customDomains");
+   const [section, setSection] = useState<SettingsSection>("general");
+   const [successOpen, setSuccessOpen] = useState(false);
+@@ -272,12 +268,10 @@ function OrganizationSettingsPage() {
+     useTunnelSettings(orgId);
+   const { data: orgSettings, isPending: orgSettingsPending } =
+     useOrgSettings(orgId);
+-  const { data: ssoProvider, isPending: ssoPending } = useSsoSettings(orgId);
+   const { data: edges } = useEdges(orgId);
+   const caMutations = useInternalCaMutations(orgId);
+   const settingsMutations = useTunnelSettingsMutations(orgId);
+   const orgSettingsMutations = useOrgSettingsMutations(orgId);
+-  const ssoMutations = useSsoSettingsMutations(orgId);
+ 
+   const [defaultEdgeId, setDefaultEdgeId] = useState("auto");
+   const [defaultTtl, setDefaultTtl] = useState("");
+@@ -304,13 +298,6 @@ function OrganizationSettingsPage() {
+   const [agentPostureIntervalSecs, setAgentPostureIntervalSecs] =
+     useState("300");
+ 
+-  const [ssoDomain, setSsoDomain] = useState("");
+-  const [issuerUrl, setIssuerUrl] = useState("");
+-  const [clientId, setClientId] = useState("");
+-  const [clientSecret, setClientSecret] = useState("");
+-  const [discoveryUrl, setDiscoveryUrl] = useState("");
+-  const [scopes, setScopes] = useState("openid profile email");
+-  const [removeSsoOpen, setRemoveSsoOpen] = useState(false);
+ 
+   const sections = (
+     [
+@@ -382,23 +369,6 @@ function OrganizationSettingsPage() {
+     setAgentPostureIntervalSecs(String(policy.posture?.intervalSecs ?? 300));
+   }, [orgSettings]);
+ 
+-  useEffect(() => {
+-    if (!ssoProvider) {
+-      setSsoDomain("");
+-      setIssuerUrl("");
+-      setClientId("");
+-      setDiscoveryUrl("");
+-      setScopes("openid profile email");
+-      setClientSecret("");
+-      return;
+-    }
+-    setSsoDomain(ssoProvider.domain);
+-    setIssuerUrl(ssoProvider.issuer);
+-    setClientId(ssoProvider.clientId ?? "");
+-    setDiscoveryUrl(ssoProvider.discoveryEndpoint ?? "");
+-    setScopes(ssoProvider.scopes.join(" ") || "openid profile email");
+-    setClientSecret("");
+-  }, [ssoProvider]);
+ 
+   useEffect(() => {
+     if (!activeOrg) return;
+@@ -549,33 +519,6 @@ function OrganizationSettingsPage() {
+     }
+   }
+ 
+-  async function saveSsoSettings(e: React.FormEvent) {
+-    e.preventDefault();
+-    try {
+-      await ssoMutations.upsert.mutateAsync({
+-        issuer: issuerUrl.trim(),
+-        domain: ssoDomain.trim(),
+-        clientId: clientId.trim(),
+-        ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+-        discoveryEndpoint: discoveryUrl.trim() || null,
+-        scopes: scopes.trim().split(/\s+/).filter(Boolean),
+-      });
+-      toast.success("SSO settings saved");
+-      setClientSecret("");
+-    } catch (err) {
+-      toast.error(err instanceof Error ? err.message : "Failed to save");
+-    }
+-  }
+-
+-  async function removeSsoSettings() {
+-    try {
+-      await ssoMutations.remove.mutateAsync();
+-      toast.success("SSO provider removed");
+-      setRemoveSsoOpen(false);
+-    } catch (err) {
+-      toast.error(err instanceof Error ? err.message : "Failed to remove");
+-    }
+-  }
+ 
+   return (
+     <>
+@@ -1217,138 +1160,8 @@ function OrganizationSettingsPage() {
+           ) : null}
+ 
+           {section === "sso" ? (
+-            <SettingsPanel
+-              title="Single sign-on"
+-              description="Register an external OIDC identity provider for this organization. Dashboard login and SSH check-mode re-auth use Better Auth SSO."
+-              footer={
+-                canManageSso && hasOidcSso ? (
+-                  <div className="flex flex-wrap gap-2">
+-                    <Button
+-                      type="submit"
+-                      form="org-sso-form"
+-                      disabled={ssoMutations.upsert.isPending}
+-                      size="sm"
+-                    >
+-                      {ssoMutations.upsert.isPending
+-                        ? "Saving..."
+-                        : ssoProvider
+-                          ? "Update SSO provider"
+-                          : "Register SSO provider"}
+-                    </Button>
+-                    {ssoProvider ? (
+-                      <Button
+-                        type="button"
+-                        variant="outline"
+-                        size="sm"
+-                        onClick={() => setRemoveSsoOpen(true)}
+-                        disabled={ssoMutations.remove.isPending}
+-                      >
+-                        Remove
+-                      </Button>
+-                    ) : null}
+-                  </div>
+-                ) : null
+-              }
+-            >
+-              <PlanGate
+-                locked={!hasOidcSso}
+-                title="Available on Team"
+-                description="Upgrade to Team to configure OIDC single sign-on."
+-                requiredPlan="team"
+-                upgradeLabel="Upgrade"
+-              >
+-                {ssoPending ? (
+-                  <Skeleton className="h-40 w-full" />
+-                ) : (
+-                  <form
+-                    id="org-sso-form"
+-                    className="space-y-5"
+-                    onSubmit={(e) => void saveSsoSettings(e)}
+-                  >
+-                    {ssoProvider ? (
+-                      <p className="text-muted-foreground text-xs">
+-                        Provider ID:{" "}
+-                        <code className="text-foreground">
+-                          {ssoProvider.providerId}
+-                        </code>
+-                      </p>
+-                    ) : null}
+-
+-                    <FieldBlock label="Email domain" htmlFor="sso-domain">
+-                      <Input
+-                        id="sso-domain"
+-                        value={ssoDomain}
+-                        onChange={setSsoDomain}
+-                        placeholder="company.com"
+-                        disabled={!canManageSso || !hasOidcSso}
+-                        required
+-                      />
+-                    </FieldBlock>
+-
+-                    <FieldBlock label="Issuer URL" htmlFor="issuer-url">
+-                      <Input
+-                        id="issuer-url"
+-                        value={issuerUrl}
+-                        onChange={setIssuerUrl}
+-                        placeholder="https://accounts.example.com"
+-                        disabled={!canManageSso || !hasOidcSso}
+-                        required
+-                      />
+-                    </FieldBlock>
+-
+-                    <div className="grid gap-5 sm:grid-cols-2">
+-                      <FieldBlock label="Client ID" htmlFor="client-id">
+-                        <Input
+-                          id="client-id"
+-                          value={clientId}
+-                          onChange={setClientId}
+-                          disabled={!canManageSso || !hasOidcSso}
+-                          required
+-                        />
+-                      </FieldBlock>
+-                      <FieldBlock label="Client secret" htmlFor="client-secret">
+-                        <Input
+-                          id="client-secret"
+-                          type="password"
+-                          value={clientSecret}
+-                          onChange={setClientSecret}
+-                          placeholder={
+-                            ssoProvider?.clientSecretSet
+-                              ? "Leave blank to keep current"
+-                              : "Secret"
+-                          }
+-                          disabled={!canManageSso || !hasOidcSso}
+-                          autoComplete="new-password"
+-                          required={!ssoProvider?.clientSecretSet}
+-                        />
+-                      </FieldBlock>
+-                    </div>
+-
+-                    <FieldBlock
+-                      label="Discovery URL (optional)"
+-                      htmlFor="discovery-url"
+-                      hint="Defaults to /.well-known/openid-configuration on the issuer."
+-                    >
+-                      <Input
+-                        id="discovery-url"
+-                        value={discoveryUrl}
+-                        onChange={setDiscoveryUrl}
+-                        placeholder="Defaults to /.well-known/openid-configuration"
+-                        disabled={!canManageSso || !hasOidcSso}
+-                      />
+-                    </FieldBlock>
+-
+-                    <FieldBlock label="Scopes" htmlFor="sso-scopes">
+-                      <Input
+-                        id="sso-scopes"
+-                        value={scopes}
+-                        onChange={setScopes}
+-                        disabled={!canManageSso || !hasOidcSso}
+-                      />
+-                    </FieldBlock>
+-                  </form>
+-                )}
+-              </PlanGate>
++            <SettingsPanel title="Single sign-on" description="Gate signs in through Hive’s Kanidm.">
++              <a href="https://id.bresilla.com">id.bresilla.com</a>
+             </SettingsPanel>
+           ) : null}
+ 
+@@ -1426,16 +1239,6 @@ function OrganizationSettingsPage() {
+         }}
+       />
+ 
+-      <ConfirmDialog
+-        open={removeSsoOpen}
+-        onOpenChange={setRemoveSsoOpen}
+-        title="Remove SSO provider"
+-        description="SSH check-mode will fall back to Tunnet session authentication. Dashboard SSO login for this org domain will stop working."
+-        confirmLabel="Remove SSO"
+-        destructive
+-        loading={ssoMutations.remove.isPending}
+-        onConfirm={() => void removeSsoSettings()}
+-      />
+ 
+       <SubscriptionSuccessDialog
+         open={successOpen}
+diff --git a/apps/dashboard/src/routes/_app/settings/index.tsx b/apps/dashboard/src/routes/_app/settings/index.tsx
+index 3ca292c..9092583 100644
+--- a/apps/dashboard/src/routes/_app/settings/index.tsx
++++ b/apps/dashboard/src/routes/_app/settings/index.tsx
+@@ -1,12 +1,9 @@
+ import { createFileRoute, useNavigate } from "@tanstack/react-router";
+ import { Button } from "@tunnet/ui/components/button";
+-import { Input } from "@tunnet/ui/components/input";
+-import { Label } from "@tunnet/ui/components/label";
+ import { useEffect, useState } from "react";
+-import { toast } from "sonner";
+ import { AuthorizeCliDialog } from "@/components/app/device-authorize";
+ import { PageHeader } from "@/components/app/page-header";
+-import { authClient, signOut, useSession } from "@/lib/auth-client";
++import { signOut, useSession } from "@/lib/auth-client";
+ 
+ export const Route = createFileRoute("/_app/settings/")({
+   validateSearch: (search: Record<string, unknown>) => ({
+@@ -20,9 +17,6 @@ function UserSettingsPage() {
+   const navigate = useNavigate();
+   const { user_code: userCodeFromUrl } = Route.useSearch();
+   const { data: session } = useSession();
+-  const [currentPassword, setCurrentPassword] = useState("");
+-  const [newPassword, setNewPassword] = useState("");
+-  const [loading, setLoading] = useState(false);
+   const [cliOpen, setCliOpen] = useState(Boolean(userCodeFromUrl));
+   const [cliInitialCode, setCliInitialCode] = useState(userCodeFromUrl);
+ 
+@@ -44,29 +38,11 @@ function UserSettingsPage() {
+     }
+   }
+ 
+-  async function changePassword(e: React.FormEvent) {
+-    e.preventDefault();
+-    setLoading(true);
+-    const { error } = await authClient.changePassword({
+-      currentPassword,
+-      newPassword,
+-      revokeOtherSessions: false,
+-    });
+-    setLoading(false);
+-    if (error) {
+-      toast.error(error.message ?? "Failed to change password");
+-      return;
+-    }
+-    toast.success("Password updated");
+-    setCurrentPassword("");
+-    setNewPassword("");
+-  }
+-
+   async function handleSignOut() {
+     await signOut({
+       fetchOptions: {
+         onSuccess: () => {
+-          window.location.href = "/login";
++          window.location.href = "/login?signedOut=1";
+         },
+       },
+     });
+@@ -121,45 +97,6 @@ function UserSettingsPage() {
+           </div>
+         </section>
+ 
+-        <section className="overflow-hidden rounded-xl border border-border/80 bg-card">
+-          <div className="border-b border-border/70 px-5 py-4 sm:px-6">
+-            <h2 className="text-sm font-semibold tracking-tight">
+-              Change password
+-            </h2>
+-          </div>
+-          <div className="px-5 py-5 sm:px-6">
+-            <form
+-              className="max-w-md space-y-4"
+-              onSubmit={(e) => void changePassword(e)}
+-            >
+-              <div className="space-y-2">
+-                <Label htmlFor="current-password">Current password</Label>
+-                <Input
+-                  id="current-password"
+-                  type="password"
+-                  value={currentPassword}
+-                  onChange={setCurrentPassword}
+-                  required
+-                />
+-              </div>
+-              <div className="space-y-2">
+-                <Label htmlFor="new-password">New password</Label>
+-                <Input
+-                  id="new-password"
+-                  type="password"
+-                  minLength={8}
+-                  value={newPassword}
+-                  onChange={setNewPassword}
+-                  required
+-                />
+-              </div>
+-              <Button type="submit" size="sm" disabled={loading}>
+-                {loading ? "Updating..." : "Update password"}
+-              </Button>
+-            </form>
+-          </div>
+-        </section>
+-
+         <section className="overflow-hidden rounded-xl border border-border/80 bg-card">
+           <div className="border-b border-border/70 px-5 py-4 sm:px-6">
+             <h2 className="text-sm font-semibold tracking-tight">Session</h2>
+diff --git a/apps/dashboard/src/routes/_app/users.tsx b/apps/dashboard/src/routes/_app/users.tsx
+index f3570a8..480be03 100644
+--- a/apps/dashboard/src/routes/_app/users.tsx
++++ b/apps/dashboard/src/routes/_app/users.tsx
+@@ -36,7 +36,6 @@ import {
+   DownloadIcon,
+   MailIcon,
+   MoreHorizontalIcon,
+-  PlusIcon,
+ } from "lucide-react";
+ import { useEffect, useMemo, useState } from "react";
+ import { toast } from "sonner";
+@@ -55,10 +54,6 @@ import { useFeature } from "@/hooks/use-entitlements";
+ import { inviteBlockedReason, useOrgPlan } from "@/hooks/use-org-plan";
+ import { useCan } from "@/hooks/use-permission";
+ import { authClient, useActiveOrganization } from "@/lib/auth-client";
+-import {
+-  createManagementClient,
+-  ManagementApiError,
+-} from "@/lib/management-client";
+ import { queryKeys } from "@/lib/query-keys";
+ import {
+   formatMemberRole,
+@@ -78,12 +73,10 @@ function UsersPage() {
+   const orgId = activeOrg?.id;
+   const { data: canManage = false } = useCan(orgId, "member", "update");
+   const cloudInvites = useFeature("openSignUp");
+-  const canCreateUsers = !cloudInvites;
+   const { data: orgPlan } = useOrgPlan();
+   const queryClient = useQueryClient();
+   const [inviteOpen, setInviteOpen] = useState(false);
+   const [upgradeOpen, setUpgradeOpen] = useState(false);
+-  const [createOpen, setCreateOpen] = useState(false);
+   const [removeMemberId, setRemoveMemberId] = useState<string | null>(null);
+   const [changeRoleMember, setChangeRoleMember] = useState<{
+     id: string;
+@@ -430,12 +423,6 @@ function UsersPage() {
+                   </Button>
+                 )
+               ) : null}
+-              {canCreateUsers ? (
+-                <Button onClick={() => setCreateOpen(true)}>
+-                  <PlusIcon className="mr-2 size-4" />
+-                  Create user
+-                </Button>
+-              ) : null}
+             </div>
+           ) : null
+         }
+@@ -510,9 +497,7 @@ function UsersPage() {
+                 ? "Invite someone to join your organization."
+                 : search || roleFilter !== "all"
+                   ? "Try adjusting your search or filters."
+-                  : canCreateUsers
+-                    ? "Create a user account to get started."
+-                    : "Invite your team to get started."
++                  : cloudInvites ? "Invite your team to get started." : "Access is managed in Kanidm."
+             }
+             action={
+               canManage && !showingInvitations ? (
+@@ -523,10 +508,6 @@ function UsersPage() {
+                   >
+                     Invite
+                   </Button>
+-                ) : canCreateUsers ? (
+-                  <Button onClick={() => setCreateOpen(true)}>
+-                    Create user
+-                  </Button>
+                 ) : undefined
+               ) : undefined
+             }
+@@ -588,15 +569,6 @@ function UsersPage() {
+         />
+       ) : null}
+ 
+-      {canCreateUsers ? (
+-        <CreateUserDialog
+-          orgId={orgId}
+-          open={createOpen}
+-          onOpenChange={setCreateOpen}
+-          onSuccess={invalidate}
+-        />
+-      ) : null}
+-
+       <ConfirmDialog
+         open={removeMemberId !== null}
+         onOpenChange={(open) => !open && setRemoveMemberId(null)}
+@@ -753,136 +725,6 @@ function InviteDialog({
+   );
+ }
+ 
+-function CreateUserDialog({
+-  orgId,
+-  open,
+-  onOpenChange,
+-  onSuccess,
+-}: {
+-  orgId: string | undefined;
+-  open: boolean;
+-  onOpenChange: (open: boolean) => void;
+-  onSuccess: () => void;
+-}) {
+-  const { data: roles = ["member", "admin"] } = useAssignableRoles(orgId);
+-  const [name, setName] = useState("");
+-  const [email, setEmail] = useState("");
+-  const [password, setPassword] = useState("");
+-  const [memberRole, setMemberRole] = useState("member");
+-  const [loading, setLoading] = useState(false);
+-
+-  async function handleSubmit(e: React.FormEvent) {
+-    e.preventDefault();
+-    if (!orgId) return;
+-    setLoading(true);
+-    try {
+-      const client = createManagementClient(orgId);
+-      await client.createUser({
+-        name: name.trim(),
+-        email: email.trim(),
+-        password,
+-        role: memberRole,
+-      });
+-      toast.success("User created");
+-      setName("");
+-      setEmail("");
+-      setPassword("");
+-      onOpenChange(false);
+-      onSuccess();
+-    } catch (err) {
+-      toast.error(
+-        err instanceof ManagementApiError || err instanceof Error
+-          ? err.message
+-          : "Failed to create user",
+-      );
+-    } finally {
+-      setLoading(false);
+-    }
+-  }
+-
+-  return (
+-    <Dialog open={open} onOpenChange={onOpenChange}>
+-      <DialogContent>
+-        <form onSubmit={(e) => void handleSubmit(e)}>
+-          <DialogHeader>
+-            <DialogTitle>Create user</DialogTitle>
+-          </DialogHeader>
+-          <div className="space-y-4 py-4">
+-            <p className="text-muted-foreground text-sm">
+-              Creates an account and adds them to this organization. Share the
+-              password securely.
+-            </p>
+-            <div className="space-y-2">
+-              <Label htmlFor="create-name">Name</Label>
+-              <Input
+-                id="create-name"
+-                value={name}
+-                onChange={setName}
+-                required
+-              />
+-            </div>
+-            <div className="space-y-2">
+-              <Label htmlFor="create-email">Email</Label>
+-              <Input
+-                id="create-email"
+-                type="email"
+-                value={email}
+-                onChange={setEmail}
+-                required
+-              />
+-            </div>
+-            <div className="space-y-2">
+-              <Label htmlFor="create-password">Password</Label>
+-              <Input
+-                id="create-password"
+-                type="password"
+-                value={password}
+-                onChange={setPassword}
+-                required
+-                minLength={8}
+-                autoComplete="new-password"
+-              />
+-            </div>
+-            <div className="space-y-2">
+-              <Label>Role</Label>
+-              <Select
+-                value={memberRole}
+-                onValueChange={(v) => {
+-                  if (v) setMemberRole(v);
+-                }}
+-              >
+-                <SelectTrigger>
+-                  <SelectValue />
+-                </SelectTrigger>
+-                <SelectContent>
+-                  {roles.map((r) => (
+-                    <SelectItem key={r} value={r}>
+-                      {formatMemberRole(r)}
+-                    </SelectItem>
+-                  ))}
+-                </SelectContent>
+-              </Select>
+-            </div>
+-          </div>
+-          <DialogFooter>
+-            <Button
+-              type="button"
+-              variant="outline"
+-              onClick={() => onOpenChange(false)}
+-            >
+-              Cancel
+-            </Button>
+-            <Button type="submit" disabled={loading}>
+-              <PlusIcon className="mr-2 size-4" />
+-              {loading ? "Creating..." : "Create user"}
+-            </Button>
+-          </DialogFooter>
+-        </form>
+-      </DialogContent>
+-    </Dialog>
+-  );
+-}
+-
+ function useAssignableRoles(orgId: string | undefined) {
+   return useQuery({
+     queryKey: orgId
+diff --git a/apps/management/src/api/ssh-auth-browser.ts b/apps/management/src/api/ssh-auth-browser.ts
+index 95d6543..d5a08ce 100644
+--- a/apps/management/src/api/ssh-auth-browser.ts
++++ b/apps/management/src/api/ssh-auth-browser.ts
+@@ -115,19 +115,11 @@ async function finishWithSession(args: {
+     );
+   }
+ 
+-  const provider = await db.query.ssoProvider.findFirst({
+-    where: eq(schema.ssoProvider.organizationId, args.organizationId),
+-  });
+-  const method: "oidc" | "saml" | "session" = provider?.samlConfig
+-    ? "saml"
+-    : provider?.oidcConfig
+-      ? "oidc"
+-      : "session";
+ 
+   await completeChallenge({
+     token: args.token,
+     email: session.user.email ?? null,
+-    method,
++    method: "session",
+   });
+   return htmlPage(
+     "Authenticated",
+@@ -182,43 +174,6 @@ export const sshAuthBrowserRoutes = new Elysia()
+       );
+     }
+ 
+-    const provider = await db.query.ssoProvider.findFirst({
+-      where: eq(schema.ssoProvider.organizationId, challenge.organizationId),
+-    });
+-
+-    if (provider) {
+-      try {
+-        const callbackURL = `${apiOrigin()}/auth/ssh/complete?token=${encodeURIComponent(token)}`;
+-        const result = await auth.api.signInSSO({
+-          body: {
+-            providerId: provider.providerId,
+-            organizationSlug: org.slug,
+-            callbackURL,
+-          },
+-        });
+-        const url =
+-          result &&
+-          typeof result === "object" &&
+-          "url" in result &&
+-          typeof (result as { url?: unknown }).url === "string"
+-            ? (result as { url: string }).url
+-            : null;
+-        if (url) {
+-          return redirect(url);
+-        }
+-        return htmlPage(
+-          "SSO error",
+-          "<h1>SSO configuration error</h1><p>No authorization URL returned.</p>",
+-        );
+-      } catch (e) {
+-        return htmlPage(
+-          "SSO error",
+-          `<h1>SSO configuration error</h1><p>${e instanceof Error ? e.message : "Unknown error"}</p>`,
+-        );
+-      }
+-    }
+-
+-    // Fallback: Better Auth session for org members.
+     const finished = await finishWithSession({
+       token,
+       organizationId: challenge.organizationId,
+diff --git a/apps/management/src/api/v1/index.ts b/apps/management/src/api/v1/index.ts
+index c875ce9..60a88a3 100644
+--- a/apps/management/src/api/v1/index.ts
++++ b/apps/management/src/api/v1/index.ts
+@@ -18,7 +18,6 @@ import { kubernetesRoutes } from "./kubernetes";
+ import { networksRoutes } from "./networks";
+ import { nodeGroupsRoutes } from "./node-groups";
+ import { orgSettingsRoutes } from "./org-settings";
+-import { orgUsersRoutes } from "./org-users";
+ import { policiesRoutes } from "./policies";
+ import { policyDocumentRoutes } from "./policy-document";
+ import { policyEntitiesRoutes } from "./policy-entities";
+@@ -67,7 +66,6 @@ export const apiV1 = new Elysia({ prefix: "/api/v1" })
+   .use(tunnelsRoutes)
+   .use(tunnelSettingsRoutes)
+   .use(orgSettingsRoutes)
+-  .use(orgUsersRoutes)
+   .use(ssoSettingsRoutes)
+   .use(internalCaRoutes)
+   .use(servesRoutes)
+diff --git a/apps/management/src/api/v1/sso-settings.ts b/apps/management/src/api/v1/sso-settings.ts
+index c8c745e..7e32c71 100644
+--- a/apps/management/src/api/v1/sso-settings.ts
++++ b/apps/management/src/api/v1/sso-settings.ts
+@@ -1,59 +1,15 @@
+-import { upsertOrganizationSsoProviderBody } from "@tunnet/api/management";
+ import { schema } from "@tunnet/db";
+ import { and, eq } from "drizzle-orm";
+ import { Elysia } from "elysia";
+ 
+-import { auth } from "../../auth";
+-import { writeAudit } from "../../lib/audit";
+ import { db } from "../../lib/db";
+-import { requirePlanFeature } from "../../lib/org-billing";
+ import { toIso } from "../../lib/serialize";
+-import { getAuth, requireAuth, requirePermission } from "./middleware/authz";
++import { getAuth, requireAuth } from "./middleware/authz";
+ import { notFound } from "./middleware/session";
+ 
+-type OidcConfigStored = {
+-  clientId?: string;
+-  clientSecret?: string;
+-  discoveryEndpoint?: string;
+-  scopes?: string[];
+-  pkce?: boolean;
+-};
+-
+-function parseOidcConfig(raw: string | null): OidcConfigStored {
+-  if (!raw) return {};
+-  try {
+-    return JSON.parse(raw) as OidcConfigStored;
+-  } catch {
+-    return {};
+-  }
+-}
+-
+-function serializeProvider(row: typeof schema.ssoProvider.$inferSelect) {
+-  const oidc = parseOidcConfig(row.oidcConfig);
+-  return {
+-    id: row.id,
+-    providerId: row.providerId,
+-    issuer: row.issuer,
+-    domain: row.domain,
+-    organizationId: row.organizationId,
+-    configured: Boolean(row.oidcConfig),
+-    clientId: oidc.clientId ?? null,
+-    clientSecretSet: Boolean(oidc.clientSecret),
+-    discoveryEndpoint: oidc.discoveryEndpoint ?? null,
+-    scopes: oidc.scopes ?? ["openid", "profile", "email"],
+-    pkce: oidc.pkce ?? true,
+-  };
+-}
+ 
+ export const ssoSettingsRoutes = new Elysia()
+   .use(requireAuth)
+-  .get("/organizations/:orgId/sso-settings", async ({ authContext }) => {
+-    const authCtx = getAuth({ authContext });
+-    const row = await db.query.ssoProvider.findFirst({
+-      where: eq(schema.ssoProvider.organizationId, authCtx.organizationId),
+-    });
+-    return { provider: row ? serializeProvider(row) : null };
+-  })
+   .get(
+     "/organizations/:orgId/devices/:endpointId/ssh-auth",
+     async ({ authContext, params }) => {
+@@ -77,169 +33,4 @@ export const ssoSettingsRoutes = new Elysia()
+         identityEmail: check?.identityEmail ?? null,
+       };
+     },
+-  )
+-  .group("", (app) =>
+-    app
+-      .use(requirePermission({ sso: ["update"] }))
+-      .put(
+-        "/organizations/:orgId/sso-settings",
+-        async ({ authContext, body, request }) => {
+-          const authCtx = getAuth({ authContext });
+-          await requirePlanFeature(authCtx.organizationId, "oidcSso");
+-          const parsed = upsertOrganizationSsoProviderBody.parse(body);
+-
+-          const org = await db.query.organization.findFirst({
+-            where: eq(schema.organization.id, authCtx.organizationId),
+-          });
+-          if (!org) return notFound("Organization not found");
+-
+-          const existing = await db.query.ssoProvider.findFirst({
+-            where: eq(
+-              schema.ssoProvider.organizationId,
+-              authCtx.organizationId,
+-            ),
+-          });
+-
+-          const providerId =
+-            parsed.providerId?.trim() ||
+-            existing?.providerId ||
+-            `org-${org.slug}`;
+-
+-          const existingOidc = parseOidcConfig(existing?.oidcConfig ?? null);
+-          if (!parsed.clientSecret && !existingOidc.clientSecret) {
+-            return new Response(
+-              JSON.stringify({
+-                error: "clientSecret is required when creating SSO settings",
+-              }),
+-              { status: 400, headers: { "content-type": "application/json" } },
+-            );
+-          }
+-
+-          const scopes = parsed.scopes ??
+-            existingOidc.scopes ?? ["openid", "profile", "email"];
+-          const discoveryEndpoint =
+-            parsed.discoveryEndpoint !== undefined
+-              ? parsed.discoveryEndpoint
+-              : (existingOidc.discoveryEndpoint ?? null);
+-
+-          if (existing) {
+-            const secret = parsed.clientSecret ?? existingOidc.clientSecret;
+-            if (!secret) {
+-              return new Response(
+-                JSON.stringify({
+-                  error: "clientSecret is required when creating SSO settings",
+-                }),
+-                {
+-                  status: 400,
+-                  headers: { "content-type": "application/json" },
+-                },
+-              );
+-            }
+-            await auth.api.updateSSOProvider({
+-              headers: request.headers,
+-              body: {
+-                providerId: existing.providerId,
+-                issuer: parsed.issuer,
+-                domain: parsed.domain,
+-                oidcConfig: {
+-                  clientId: parsed.clientId,
+-                  clientSecret: secret,
+-                  ...(discoveryEndpoint ? { discoveryEndpoint } : {}),
+-                  scopes,
+-                  pkce: parsed.pkce ?? existingOidc.pkce ?? true,
+-                },
+-              },
+-            });
+-
+-            await writeAudit(db, {
+-              organizationId: authCtx.organizationId,
+-              actor: authCtx.user.id,
+-              action: "sso_settings.update",
+-              target: existing.providerId,
+-              metadata: {
+-                issuer: parsed.issuer,
+-                domain: parsed.domain,
+-                clientId: parsed.clientId,
+-              },
+-            });
+-
+-            const row = await db.query.ssoProvider.findFirst({
+-              where: eq(schema.ssoProvider.providerId, existing.providerId),
+-            });
+-            return { provider: row ? serializeProvider(row) : null };
+-          }
+-
+-          const createSecret = parsed.clientSecret;
+-          if (!createSecret) {
+-            return new Response(
+-              JSON.stringify({
+-                error: "clientSecret is required when creating SSO settings",
+-              }),
+-              { status: 400, headers: { "content-type": "application/json" } },
+-            );
+-          }
+-
+-          await auth.api.registerSSOProvider({
+-            headers: request.headers,
+-            body: {
+-              providerId,
+-              issuer: parsed.issuer,
+-              domain: parsed.domain,
+-              organizationId: authCtx.organizationId,
+-              oidcConfig: {
+-                clientId: parsed.clientId,
+-                clientSecret: createSecret,
+-                ...(discoveryEndpoint ? { discoveryEndpoint } : {}),
+-                scopes,
+-                pkce: parsed.pkce ?? true,
+-              },
+-            },
+-          });
+-
+-          await writeAudit(db, {
+-            organizationId: authCtx.organizationId,
+-            actor: authCtx.user.id,
+-            action: "sso_settings.create",
+-            target: providerId,
+-            metadata: {
+-              issuer: parsed.issuer,
+-              domain: parsed.domain,
+-              clientId: parsed.clientId,
+-            },
+-          });
+-
+-          const row = await db.query.ssoProvider.findFirst({
+-            where: eq(schema.ssoProvider.providerId, providerId),
+-          });
+-          return { provider: row ? serializeProvider(row) : null };
+-        },
+-      )
+-      .delete(
+-        "/organizations/:orgId/sso-settings",
+-        async ({ authContext, request }) => {
+-          const authCtx = getAuth({ authContext });
+-          const existing = await db.query.ssoProvider.findFirst({
+-            where: eq(
+-              schema.ssoProvider.organizationId,
+-              authCtx.organizationId,
+-            ),
+-          });
+-          if (!existing) return notFound("SSO provider not found");
+-
+-          await auth.api.deleteSSOProvider({
+-            headers: request.headers,
+-            body: { providerId: existing.providerId },
+-          });
+-
+-          await writeAudit(db, {
+-            organizationId: authCtx.organizationId,
+-            actor: authCtx.user.id,
+-            action: "sso_settings.delete",
+-            target: existing.providerId,
+-            metadata: {},
+-          });
+-
+-          return { ok: true };
+-        },
+-      ),
+   );
+diff --git a/apps/management/src/auth.ts b/apps/management/src/auth.ts
+index cfa7088..5e70bda 100644
+--- a/apps/management/src/auth.ts
++++ b/apps/management/src/auth.ts
+@@ -1,3 +1,4 @@
++import { readFileSync } from "node:fs";
+ import { oauthProvider } from "@better-auth/oauth-provider";
+ import { sso } from "@better-auth/sso";
+ import { stripe } from "@better-auth/stripe";
+@@ -180,7 +181,9 @@ function logStripeConfig(opts: {
+ }
+ 
+ function buildAuth(license: LicenseManager) {
+-  const disablePublicSignUp = !license.has("openSignUp");
++  const issuer = new URL(process.env.KANIDM_ISSUER!);
++  const clientSecret = readFileSync(`${process.env.CREDENTIALS_DIRECTORY}/kanidm`, "utf8").trim();
++  if (!clientSecret || issuer.protocol !== "https:") throw new Error("Missing Kanidm configuration");
+   const isCloudBilling = license.snapshot().tier === "cloud";
+   setCloudBillingEnabled(isCloudBilling);
+ 
+@@ -218,49 +221,6 @@ function buildAuth(license: LicenseManager) {
+     return active.length >= license.limit("organizations");
+   }
+ 
+-  async function ssoTrustedOrigins(): Promise<string[]> {
+-    const origins = new Set<string>([dashboardOrigin]);
+-    try {
+-      const providers = await db.query.ssoProvider.findMany();
+-      for (const provider of providers) {
+-        try {
+-          origins.add(new URL(provider.issuer).origin);
+-        } catch {
+-          /* ignore invalid issuer */
+-        }
+-        if (provider.oidcConfig) {
+-          try {
+-            const cfg = JSON.parse(provider.oidcConfig) as {
+-              discoveryEndpoint?: string;
+-              authorizationEndpoint?: string;
+-              tokenEndpoint?: string;
+-              jwksEndpoint?: string;
+-              userInfoEndpoint?: string;
+-            };
+-            for (const url of [
+-              cfg.discoveryEndpoint,
+-              cfg.authorizationEndpoint,
+-              cfg.tokenEndpoint,
+-              cfg.jwksEndpoint,
+-              cfg.userInfoEndpoint,
+-            ]) {
+-              if (!url) continue;
+-              try {
+-                origins.add(new URL(url).origin);
+-              } catch {
+-                /* ignore */
+-              }
+-            }
+-          } catch {
+-            /* ignore */
+-          }
+-        }
+-      }
+-    } catch {
+-      /* table may not exist until migrations run */
+-    }
+-    return [...origins];
+-  }
+ 
+   const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
+   const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+@@ -287,6 +247,14 @@ function buildAuth(license: LicenseManager) {
+       : null;
+ 
+   const authBeforeHook = createAuthMiddleware(async (ctx) => {
++    if (ctx.path === "/sign-in/sso" && (ctx.body?.providerId !== "kanidm" ||
++        ctx.body?.providerType === "saml" || ctx.body?.additionalParams || ctx.body?.scopes)) {
++      throw new APIError("FORBIDDEN", { message: "Sign in with Kanidm" });
++    }
++    if (ctx.path.startsWith("/sso/") &&
++        !(ctx.path.startsWith("/sso/callback/") && ctx.params?.providerId === "kanidm")) {
++      throw new APIError("FORBIDDEN", { message: "Gate uses its configured Kanidm provider" });
++    }
+     if (ctx.path === "/organization/delete") {
+       const organizationId =
+         typeof ctx.body?.organizationId === "string"
+@@ -382,27 +350,15 @@ function buildAuth(license: LicenseManager) {
+     }),
+     account: {
+       identityStrategy: "provider-id",
++      accountLinking: { disableImplicitLinking: true },
+     },
+-    emailAndPassword: {
+-      enabled: true,
+-      disableSignUp: disablePublicSignUp,
+-    },
+-    disabledPaths: ["/token"],
+-    trustedOrigins: async (request) => {
+-      const base = [dashboardOrigin];
+-      if (!request) {
+-        return [...base, ...(await ssoTrustedOrigins())];
+-      }
+-      const path = new URL(request.url).pathname;
+-      if (
+-        path.endsWith("/sso/register") ||
+-        path.includes("/sso/") ||
+-        path.includes("/sign-in/sso")
+-      ) {
+-        return [...base, ...(await ssoTrustedOrigins())];
+-      }
+-      return base;
+-    },
++    emailAndPassword: { enabled: false },
++    disabledPaths: [
++      "/token", "/sign-in/email", "/sign-up/email", "/sign-in/social", "/link-social",
++      "/set-password", "/change-password", "/request-password-reset", "/reset-password",
++      "/admin/impersonate-user", "/admin/set-user-password", "/admin/create-user",
++    ],
++    trustedOrigins: [dashboardOrigin, issuer.origin],
+     hooks: {
+       before: authBeforeHook,
+     },
+@@ -577,9 +533,21 @@ function buildAuth(license: LicenseManager) {
+           ]
+         : []),
+       sso({
+-        organizationProvisioning: {
+-          disabled: false,
+-          defaultRole: "member",
++        defaultSSO: [{
++          providerId: "kanidm", domain: issuer.hostname,
++          oidcConfig: {
++            issuer: issuer.href, discoveryEndpoint: issuer.href + "/.well-known/openid-configuration",
++            clientId: "gate", clientSecret, pkce: true, tokenEndpointAuthentication: "client_secret_basic",
++            scopes: ["openid", "email", "profile"], mapping: { extraFields: { gateRole: "gate_role" } },
++          },
++        }],
++        trustEmailVerified: true,
++        organizationProvisioning: { disabled: true },
++        provisionUserOnEveryLogin: true,
++        provisionUser: async ({ user, userInfo }) => {
++          const claim = userInfo.gateRole;
++          const admin = Array.isArray(claim) ? claim.includes("admin") : claim === "admin";
++          await db.update(schema.user).set({ role: admin ? "admin" : "user" }).where(eq(schema.user.id, user.id));
+         },
+       }),
+       jwt(),
+diff --git a/apps/management/src/index.ts b/apps/management/src/index.ts
+index 9ff28ce..5d1298a 100644
+--- a/apps/management/src/index.ts
++++ b/apps/management/src/index.ts
+@@ -14,7 +14,6 @@ import { cliAuthRoutes } from "./api/cli-auth";
+ import { sshAuthBrowserRoutes } from "./api/ssh-auth-browser";
+ import { apiV1 } from "./api/v1";
+ import { auth, ensureTrustedOAuthClients, initAuth, license } from "./auth";
+-import { ensureBootstrapUser } from "./lib/bootstrap-user";
+ import { pruneAuditEventsBeyondRetention } from "./lib/org-billing";
+ import { PlanLimitError, PlanRequiredError } from "./lib/plan-errors";
+ import { repairStrippedMeshCidrs } from "./lib/repair-mesh-cidrs";
+@@ -33,10 +32,6 @@ await ensureTrustedOAuthClients().catch((err) => {
+   console.warn("oauth client bootstrap failed:", err);
+ });
+ 
+-await ensureBootstrapUser().catch((err) => {
+-  console.error("bootstrap user failed:", err);
+-});
+-
+ const AUDIT_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+ async function runAuditPrune() {
+   try {

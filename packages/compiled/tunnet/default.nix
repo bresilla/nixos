@@ -29,13 +29,14 @@ let
 in stdenvNoCC.mkDerivation {
   pname = "tunnet-dashboard";
   inherit version src;
-  patches = [ ./dashboard.patch ./auth-schema.patch ];
+  patches = [ ./dashboard.patch ./auth-schema.patch ./kanidm.patch ];
   nativeBuildInputs = [ bun makeWrapper patchelf ];
   buildPhase = ''
     export HOME="$TMPDIR"
     cp -R --no-preserve=mode ${dependencies} node_modules
     cp ${./site-header.tsx} apps/dashboard/src/components/app/site-header.tsx
     cp ${./workspace.tsx} apps/dashboard/src/components/app/workspace.tsx
+    cp ${./login.tsx} apps/dashboard/src/routes/login.tsx
     cp ${./gate.css} apps/dashboard/public/gate.css
     cp ${../../shared/gitea-repo-tabs.css} apps/dashboard/public/gitea-repo-tabs.css
     cp ${./theme-init.js} apps/dashboard/public/theme-init.js

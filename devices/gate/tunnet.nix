@@ -62,12 +62,14 @@ in {
       DASHBOARD_URL = origin;
       MANAGEMENT_URL = origin;
       CONTROL_PLANE_URL = "http://127.0.0.1:8080";
+      KANIDM_ISSUER = "https://id.bresilla.com/oauth2/openid/gate";
       NODE_ENV = "production";
       HOST = "127.0.0.1";
       PORT = "3000";
     };
     serviceConfig = service // {
-      EnvironmentFile = [ "/var/lib/tunnet-secrets/server.env" "-/var/lib/tunnet-secrets/bootstrap.env" ];
+      EnvironmentFile = "/var/lib/tunnet-secrets/server.env";
+      LoadCredential = "kanidm:/var/lib/tunnet-secrets/kanidm";
       ExecStart = "${app}/bin/tunnet-management";
       Restart = "on-failure";
       RestartSec = 5;

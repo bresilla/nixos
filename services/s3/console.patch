@@ -19,31 +19,42 @@ index 7a1b651..3ffbe12 100644
    )
  }
 diff --git a/app/(dashboard)/layout.tsx b/app/(dashboard)/layout.tsx
-index e412353..bb861c9 100644
 --- a/app/(dashboard)/layout.tsx
 +++ b/app/(dashboard)/layout.tsx
-@@ -2,6 +2,7 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
- import { AppSidebar } from "@/components/app-sidebar"
+@@ -1,5 +1,3 @@
+-import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
+-import { AppSidebar } from "@/components/app-sidebar"
  import { AppTopNav } from "@/components/app-top-nav"
  import { DashboardAuthGuard } from "@/components/dashboard-auth-guard"
-+import { SiteHeader } from "@/components/site-header"
  import { ApiProvider } from "@/contexts/api-context"
- import { S3Provider } from "@/contexts/s3-context"
- import { TaskProvider } from "@/contexts/task-context"
-@@ -14,7 +15,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
-         <TaskProvider>
-           <PermissionsProvider>
+@@ -14,21 +12,12 @@
+         <PermissionsProvider>
+           <TaskProvider>
              <DashboardAuthGuard>
 -              <SidebarProvider defaultOpen style={{ "--sidebar-width": "14rem" } as React.CSSProperties}>
-+              <SiteHeader signedIn />
-+              <SidebarProvider
-+                defaultOpen
-+                className="site-body"
-+                style={{ "--sidebar-width": "14rem" } as React.CSSProperties}
-+              >
-                 <AppSidebar />
-                 <SidebarInset className="min-w-0 bg-muted/20">
-                   <div className="flex flex-1 flex-col">
+-                <AppSidebar />
+-                <SidebarInset className="min-w-0 bg-muted/20">
+-                  <div className="flex flex-1 flex-col">
+-                    <AppTopNav />
+-                    <main
+-                      id="main-content"
+-                      tabIndex={-1}
+-                      className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 scroll-mt-24 px-4 py-6 sm:px-8 sm:py-8 xl:px-10"
+-                    >
+-                      {children}
+-                    </main>
+-                  </div>
+-                </SidebarInset>
+-              </SidebarProvider>
++              <div className="site-body">
++                <AppTopNav />
++                <main id="main-content" tabIndex={-1} className="service-width min-w-0 py-6 sm:py-8">
++                  {children}
++                </main>
++              </div>
+             </DashboardAuthGuard>
+           </TaskProvider>
+         </PermissionsProvider>
 diff --git a/app/layout.tsx b/app/layout.tsx
 index dbff503..3cfbcc2 100644
 --- a/app/layout.tsx

@@ -104,18 +104,41 @@ bit-base-card, [class*="tw-rounded-xl"], [class*="tw-rounded-2xl"], [class*="tw-
 input[bitinput], select[bitinput], textarea[bitinput] { background: transparent !important; }
 bit-form-field [class*="tw-rounded"]:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 
-/* Side navigation items, as s3's and gitea's: 36px rows running up to the dividing line,
-   muted text; the chosen one in the full text colour, marked in the accent on that line. */
-bit-side-nav .tw-pe-3:has(> [data-testid="nav-item-container"]) { padding-inline-end: 0 !important; }
-bit-side-nav [data-testid="nav-item-container"] { height: var(--site-sidebar-item-height) !important; border-radius: 0 !important;
-  border-right: 2px solid transparent; transition: border-color 120ms ease; }
-bit-side-nav [data-testid="nav-item-container"]:hover { border-right-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-bit-side-nav [data-testid="nav-item-container"][style*="strong"] { border-right-color: var(--accent); }
-bit-side-nav [data-testid="nav-item-interactive"], bit-side-nav [data-testid="nav-item-container"] button { color: var(--mute) !important; font-size: var(--site-font-size); }
-bit-side-nav [data-testid="nav-item-container"]:hover [data-testid="nav-item-interactive"],
-bit-side-nav [data-testid="nav-item-container"][style*="strong"] [data-testid="nav-item-interactive"],
-bit-side-nav [data-testid="nav-item-container"][style*="strong"] button { color: var(--fg) !important; }
-bit-side-nav { border-right: 1px solid var(--line); }
+header.site .service-sections button, .vault-more {
+  border: 0; border-radius: var(--site-nav-radius); padding: 0 var(--site-nav-pad);
+  height: var(--site-nav-height); font: inherit; color: var(--mute); background: transparent; cursor: pointer;
+}
+header.site .service-sections button:is(:hover, .on), .vault-more:hover { color: var(--fg); background: var(--hover); }
+.vault-more { font-size: 20px; }
+.vault-more[hidden], .service-context[hidden], .service-context nav[hidden] { display: none; }
+body:has(bit-layout[data-vault-layout]) { height: 100dvh; min-height: 0; }
+bit-layout[data-vault-layout] { height: 100% !important; }
+bit-layout[data-vault-layout] > .tw-grid { grid-template-columns: var(--vault-tracks) !important; }
+bit-layout[data-vault-layout] main#main-content { min-width: 0 !important; }
+bit-layout[data-vault-layout] bit-side-nav { display: none; }
+bit-layout[data-vault-layout] bit-side-nav[data-vault-open] {
+  display: block; position: fixed; inset: var(--site-header-height) 12px auto auto; z-index: 999;
+  width: min(320px, calc(100vw - 24px)); height: auto; max-height: 75dvh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--site-radius);
+}
+bit-side-nav[data-vault-open] :is(#bit-side-nav, [role=dialog], #bit-side-nav--scroll) {
+  position: static !important; width: 100% !important; height: auto !important; max-height: 70dvh;
+}
+bit-side-nav[data-vault-open] > div { position: static !important; height: auto; }
+bit-side-nav[data-vault-open] :is([role=separator], button[aria-controls="bit-side-nav"]) { display: none; }
+bit-layout[data-vault-layout] > .tw-grid > .tw-fixed.tw-bg-black { display: none; }
+bit-layout[data-vault-layout] main > app-vault { display: block; max-width: 1280px; margin-inline: auto; }
+app-vault .tw-flex-row:has(> div > app-vault-filter) { flex-direction: column; gap: 16px; }
+app-vault .tw-flex-row:has(> div > app-vault-filter) > div { max-width: 100%; flex-basis: auto; }
+app-vault-filter [data-testid=filters-body] {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start; gap: 12px; padding: 12px;
+}
+app-vault-filter [data-testid=filters-body] > :first-child { margin: 0; }
+app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) .filter { display: none; }
+.vault-filter-toggle { background: transparent; color: var(--fg); font: inherit; border: 0; cursor: pointer; }
+.vault-filter-toggle::after { content: " ▾"; }
+.vault-filter-toggle[aria-expanded=true]::after { content: " ▴"; }
 /* The text-contrast token is both the text on the accent and, as a background, the
    surface some dialogs sit on; as a surface it is the page, as other dialogs are. */
 .tw-bg-text-contrast { background-color: var(--page) !important; }

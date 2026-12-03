@@ -22,6 +22,7 @@ in console.overrideAttrs (old: {
     cat ${siteUi}/theme.js adapter.js > $t/public/bresilla.js
     version=$(sha256sum < "$t/public/bresilla.js" | cut -c1-16)
     substituteInPlace app/layout.tsx --replace-fail '/rustfs/console/bresilla.js' "/rustfs/console/bresilla.js?v=$version"
-    cat ${siteUi}/tokens.css ${siteUi}/surfaces-brand.css ${siteUi}/id-header.css ${./theme/console.css} >> app/globals.css
+    cat ${siteUi}/tokens.css ${siteUi}/surfaces-brand.css ${siteUi}/id-header.css \
+      ${../../packages/shared/gitea-repo-tabs.css} ${../../packages/shared/service-navigation.css} ${./theme/console.css} >> app/globals.css
   '';
 })

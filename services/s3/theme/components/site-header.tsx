@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useTranslation } from "react-i18next"
+import { RiUserSettingsLine } from "@remixicon/react"
 import { useAuth } from "@/contexts/auth-context"
 import { usePermissions } from "@/hooks/use-permissions"
 import { resolveAccountDisplayName } from "@/lib/account-display"
@@ -30,8 +31,8 @@ function Account() {
   return (
     <>
       {name ? (
-        <Link href="/account" className="mute">
-          {name}
+        <Link href="/account" className="site-account" aria-label={name} title={name}>
+          <span>{name}</span><RiUserSettingsLine aria-hidden />
         </Link>
       ) : null}
       <a href="#" className="item" onClick={signOut}>
@@ -42,7 +43,7 @@ function Account() {
 }
 
 // The header of git, cache, build and id: header.html's markup, drawn by React.
-export function SiteHeader({ signedIn = false }: { signedIn?: boolean }) {
+export function SiteHeader({ signedIn = false, children }: { signedIn?: boolean; children?: React.ReactNode }) {
   return (
     <header className="site">
       <button
@@ -54,7 +55,7 @@ export function SiteHeader({ signedIn = false }: { signedIn?: boolean }) {
         dangerouslySetInnerHTML={{ __html: SITE_LOGO }}
       />
       <Link href="/">{getThemeManifest().brand.name}</Link>
-      <nav />
+      {children}
       <div className="who">{signedIn ? <Account /> : null}</div>
     </header>
   )

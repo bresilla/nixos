@@ -45,37 +45,18 @@ html { min-height: 100%; overscroll-behavior: none; background: var(--background
 body { font: var(--site-font-size)/var(--site-line-height) var(--site-font); color: var(--fg); }
 ::selection { background: color-mix(in srgb, var(--brand) 40%, transparent); }
 
-/* The shared header across the top, the sidebar below it. */
-header.site { --accent: var(--brand); position: sticky; top: 0; z-index: 30; }
+header.site { position: sticky; top: 0; z-index: 30; }
 header.site svg { box-sizing: content-box; flex: none; }
-header.site a { color: var(--fg); }
-header.site .who a.mute { color: var(--mute); }
-header.site .who a.mute:hover { color: var(--fg); }
-.site-body { --site-top: var(--site-header-height); min-height: calc(100svh - var(--site-top)); }
-.site-body [data-slot="sidebar-container"] { top: var(--site-top); height: calc(100svh - var(--site-top)); }
-.site-body [data-slot="sidebar-header"] { display: none; }
-.site-body [data-slot="sidebar-container"] { border-color: var(--line); }
-
-/* The sidebar speaks the header's language: the header's surface, small uppercase
-   group labels, items running up to its dividing line, the chosen one marked on that line. */
-.site-body [data-slot="sidebar-inner"] { background: var(--panel); }
-.site-body [data-slot="sidebar-content"] { padding: 16px 0 8px 12px; gap: 4px; }
-.site-body [data-slot="sidebar-content"] [data-slot="scroll-area"] { padding-right: 0 !important; }
-.site-body [data-slot="sidebar-group"] { padding: 0 !important; margin-bottom: 8px; }
-.site-body [data-slot="sidebar-group-label"] { height: auto !important; padding: 0 12px !important; margin: 12px 0 6px;
-  font-size: var(--site-font-tiny) !important; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute) !important; }
-.site-body [data-slot="sidebar-menu"] { gap: 2px; }
-.site-body [data-slot="sidebar-menu-button"] { height: var(--site-sidebar-item-height) !important; padding: 0 12px !important; gap: 10px !important;
-  border: 0 !important; border-right: 2px solid transparent !important; border-radius: 0 !important; box-shadow: none !important;
-  font-size: var(--site-font-size) !important; font-weight: normal !important; color: var(--mute) !important;
-  background: transparent !important; transition: border-color 120ms ease, color 120ms ease; }
-.site-body [data-slot="sidebar-menu-button"]::before, .site-body [data-slot="sidebar-menu-button"]::after { display: none !important; }
-.site-body [data-slot="sidebar-menu-button"] svg { width: 16px; height: 16px; color: inherit; opacity: 0.85; }
-.site-body [data-slot="sidebar-menu-button"]:hover { color: var(--fg) !important;
-  border-right-color: color-mix(in srgb, var(--brand) 40%, transparent) !important; }
-.site-body [data-slot="sidebar-menu-button"][data-active] { color: var(--fg) !important;
-  border-right-color: var(--brand) !important; }
-.site-body [data-slot="sidebar-footer"] { border-top: 1px solid var(--line); padding: 12px; color: var(--mute); }
+header.site .who .site-account { display: flex; align-items: center; color: var(--mute); }
+header.site .who .site-account:hover { color: var(--fg); }
+header.site .site-account svg { display: none; }
+.site-body { min-height: 100svh; }
+.service-context { --accent: var(--brand); }
+.service-title [data-slot="breadcrumb-list"] { font: inherit; color: var(--fg); }
+@media (max-width: 640px) {
+  header.site .site-account span { display: none; }
+  header.site .site-account svg { display: block; width: 18px; height: 18px; }
+}
 
 /* Controls and frames with the other sites' corners, text at their sizes. */
 .site-body [data-slot="button"], .site-body [data-slot="input"], .site-body [data-slot="select-trigger"],
@@ -105,6 +86,4 @@ header.site .who a.mute:hover { color: var(--fg); }
 /* Tables in a framed card; the headline figures at the page's own scale. */
 .site-body .workspace-table { border-radius: 12px; overflow: hidden; }
 .site-body main dd.font-heading { font-size: 30px !important; font-weight: normal !important; letter-spacing: -0.01em; }
-/* The header already names the site; the sidebar's footer would repeat it. */
-.site-body [data-slot="sidebar-footer"] { display: none; }
 .site-body [data-slot="switch"], .site-body [data-slot="switch-thumb"] { border-radius: 999px !important; }

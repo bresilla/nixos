@@ -246,11 +246,12 @@ const servicesDir = path.resolve(uiDir, '..');
         .readFileSync(path.join(servicesDir, 'vault/adapter.js'), 'utf8')
         .replaceAll('@LOGO@', JSON.stringify(logo));
       const vaultCss = tokensCss + surfacesCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 'vault/vault.css'), 'utf8');
+      const navigation = fs.readFileSync(path.join(servicesDir, 'vault/navigation.js'), 'utf8');
       const context = await browser.newContext();
       await context.route('https://vault.bresilla.com/**', (r) =>
         r.fulfill({
           contentType: 'text/html; charset=utf-8',
-          body: `<!doctype html><html class="theme_dark"><head><meta charset="utf-8"><title>Vault | Vaultwarden Web</title><link rel="icon" href="data:image/svg+xml,"><style>${vaultCss}</style></head><body><main><h1>My Vault</h1></main><script>${themeJs}\n${vaultAdapter}</script></body></html>`,
+          body: `<!doctype html><html class="theme_dark"><head><meta charset="utf-8"><title>Vault | Vaultwarden Web</title><link rel="icon" href="data:image/svg+xml,"><style>${vaultCss}</style></head><body><app-root><main><h1>My Vault</h1></main></app-root><script>${themeJs}\n${vaultAdapter}\n${navigation}</script></body></html>`,
         }),
       );
       const page = await context.newPage();
@@ -260,6 +261,23 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.title(), 'Vault · vault');
       const tripletBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-primary-600').trim());
       assert(/^\d+ \d+ \d+$/.test(tripletBefore), `expected RGB triplet, got "${tripletBefore}"`);
+      const sections = page.getByRole('navigation', { name: 'Vault sections' });
+      assert.equal(await sections.getByRole('link').count(), 0);
+      await page.locator('app-root').evaluate(root => {
+        root.innerHTML = `<bit-layout><div class="tw-grid" style="grid-template-columns: 220px 1fr">
+          <bit-side-nav><bit-nav-group>
+            <a data-testid="nav-item-interactive" href="#/settings">Settings</a>
+            <div role="group"><a data-testid="nav-item-interactive" href="#/settings/security">Security</a></div>
+          </bit-nav-group></bit-side-nav><main id="main-content"></main></div></bit-layout>`;
+      });
+      await sections.getByRole('link', { name: 'Settings' }).click();
+      const security = page.getByRole('navigation', { name: 'Settings pages' }).getByRole('link', { name: 'Security' });
+      await security.click();
+      await page.waitForSelector('.service-tab-row [aria-current="page"]');
+      assert.equal(await security.getAttribute('aria-current'), 'page');
+      assert.equal(await page.locator('bit-side-nav').isVisible(), false);
+      await page.locator('app-root').evaluate(root => root.replaceChildren());
+      await sections.getByRole('link').waitFor({ state: 'detached' });
       await page.locator('header.site .site-switch-btn').click();
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
       assert.deepEqual(errors, []);

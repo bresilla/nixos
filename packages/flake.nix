@@ -41,6 +41,7 @@
           };
         in
         {
+          age-plugin-yubikey = pkgs.callPackage ./compiled/age-plugin-yubikey.nix { };
           freerdp = pkgs.callPackage ./compiled/freerdp.nix { };
           inputplumber = pkgs.callPackage ./compiled/inputplumber.nix { };
           iptsd = pkgs.callPackage ./compiled/iptsd { };

@@ -271,15 +271,17 @@ in
           # spares a prompt that would protect nothing. GnuPG's card daemon is stopped
           # first: it jams once the age plugin switches the card to PIV, and restarts
           # on its own the next time GnuPG needs the card.
-          age-plugin-yubikey
+          bresilla.age-plugin-yubikey
           (symlinkJoin {
             name = "gopass";
             paths = [ gopass ];
             nativeBuildInputs = [ makeWrapper ];
             postBuild = ''
+              mkdir -p $out/libexec
+              ln -s ${bresilla.age-plugin-yubikey}/bin/age-plugin-yubikey $out/libexec/age-plugin-tagpq
               wrapProgram $out/bin/gopass --set GOPASS_AGE_PASSWORD yubikey-pointers-only \
                 --run '${gnupg}/bin/gpgconf --kill scdaemon 2>/dev/null || true' \
-                --prefix PATH : ${lib.makeBinPath [ age-plugin-yubikey ]}
+                --prefix PATH : "$out/libexec:${lib.makeBinPath [ bresilla.age-plugin-yubikey ]}"
             '';
           })
           gnupg

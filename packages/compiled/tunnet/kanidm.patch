@@ -277,56 +277,31 @@ index d745c58..6317603 100644
        <SubscriptionSuccessDialog
          open={successOpen}
 diff --git a/apps/dashboard/src/routes/_app/settings/index.tsx b/apps/dashboard/src/routes/_app/settings/index.tsx
-index 3ca292c..9092583 100644
+index 3ca292c..2f57906 100644
 --- a/apps/dashboard/src/routes/_app/settings/index.tsx
 +++ b/apps/dashboard/src/routes/_app/settings/index.tsx
-@@ -1,12 +1,9 @@
+@@ -1,3 +1,4 @@
++import { useQuery } from "@tanstack/react-query";
  import { createFileRoute, useNavigate } from "@tanstack/react-router";
  import { Button } from "@tunnet/ui/components/button";
--import { Input } from "@tunnet/ui/components/input";
--import { Label } from "@tunnet/ui/components/label";
- import { useEffect, useState } from "react";
--import { toast } from "sonner";
- import { AuthorizeCliDialog } from "@/components/app/device-authorize";
- import { PageHeader } from "@/components/app/page-header";
--import { authClient, signOut, useSession } from "@/lib/auth-client";
-+import { signOut, useSession } from "@/lib/auth-client";
- 
- export const Route = createFileRoute("/_app/settings/")({
-   validateSearch: (search: Record<string, unknown>) => ({
-@@ -20,9 +17,6 @@ function UserSettingsPage() {
+ import { Input } from "@tunnet/ui/components/input";
+@@ -20,6 +21,15 @@ function UserSettingsPage() {
    const navigate = useNavigate();
    const { user_code: userCodeFromUrl } = Route.useSearch();
    const { data: session } = useSession();
--  const [currentPassword, setCurrentPassword] = useState("");
--  const [newPassword, setNewPassword] = useState("");
--  const [loading, setLoading] = useState(false);
-   const [cliOpen, setCliOpen] = useState(Boolean(userCodeFromUrl));
-   const [cliInitialCode, setCliInitialCode] = useState(userCodeFromUrl);
- 
-@@ -44,29 +38,11 @@ function UserSettingsPage() {
-     }
-   }
- 
--  async function changePassword(e: React.FormEvent) {
--    e.preventDefault();
--    setLoading(true);
--    const { error } = await authClient.changePassword({
--      currentPassword,
--      newPassword,
--      revokeOtherSessions: false,
--    });
--    setLoading(false);
--    if (error) {
--      toast.error(error.message ?? "Failed to change password");
--      return;
--    }
--    toast.success("Password updated");
--    setCurrentPassword("");
--    setNewPassword("");
--  }
--
-   async function handleSignOut() {
++  const { data: canChangePassword } = useQuery({
++    queryKey: ["local-password", session?.user.id],
++    enabled: Boolean(session?.user.id),
++    queryFn: async () => {
++      const { data, error } = await authClient.listAccounts();
++      if (error) throw new Error(error.message);
++      return data.some(a => a.providerId === "credential") && !data.some(a => a.providerId === "kanidm");
++    },
++  });
+   const [currentPassword, setCurrentPassword] = useState("");
+   const [newPassword, setNewPassword] = useState("");
+   const [loading, setLoading] = useState(false);
+@@ -66,7 +76,7 @@ function UserSettingsPage() {
      await signOut({
        fetchOptions: {
          onSuccess: () => {
@@ -335,276 +310,24 @@ index 3ca292c..9092583 100644
          },
        },
      });
-@@ -121,45 +97,6 @@ function UserSettingsPage() {
+@@ -121,7 +131,7 @@ function UserSettingsPage() {
            </div>
          </section>
  
 -        <section className="overflow-hidden rounded-xl border border-border/80 bg-card">
--          <div className="border-b border-border/70 px-5 py-4 sm:px-6">
--            <h2 className="text-sm font-semibold tracking-tight">
--              Change password
--            </h2>
--          </div>
--          <div className="px-5 py-5 sm:px-6">
--            <form
--              className="max-w-md space-y-4"
--              onSubmit={(e) => void changePassword(e)}
--            >
--              <div className="space-y-2">
--                <Label htmlFor="current-password">Current password</Label>
--                <Input
--                  id="current-password"
--                  type="password"
--                  value={currentPassword}
--                  onChange={setCurrentPassword}
--                  required
--                />
--              </div>
--              <div className="space-y-2">
--                <Label htmlFor="new-password">New password</Label>
--                <Input
--                  id="new-password"
--                  type="password"
--                  minLength={8}
--                  value={newPassword}
--                  onChange={setNewPassword}
--                  required
--                />
--              </div>
--              <Button type="submit" size="sm" disabled={loading}>
--                {loading ? "Updating..." : "Update password"}
--              </Button>
--            </form>
--          </div>
++        {canChangePassword && <section className="overflow-hidden rounded-xl border border-border/80 bg-card">
+           <div className="border-b border-border/70 px-5 py-4 sm:px-6">
+             <h2 className="text-sm font-semibold tracking-tight">
+               Change password
+@@ -158,7 +168,7 @@ function UserSettingsPage() {
+               </Button>
+             </form>
+           </div>
 -        </section>
--
++        </section>}
+ 
          <section className="overflow-hidden rounded-xl border border-border/80 bg-card">
            <div className="border-b border-border/70 px-5 py-4 sm:px-6">
-             <h2 className="text-sm font-semibold tracking-tight">Session</h2>
-diff --git a/apps/dashboard/src/routes/_app/users.tsx b/apps/dashboard/src/routes/_app/users.tsx
-index f3570a8..480be03 100644
---- a/apps/dashboard/src/routes/_app/users.tsx
-+++ b/apps/dashboard/src/routes/_app/users.tsx
-@@ -36,7 +36,6 @@ import {
-   DownloadIcon,
-   MailIcon,
-   MoreHorizontalIcon,
--  PlusIcon,
- } from "lucide-react";
- import { useEffect, useMemo, useState } from "react";
- import { toast } from "sonner";
-@@ -55,10 +54,6 @@ import { useFeature } from "@/hooks/use-entitlements";
- import { inviteBlockedReason, useOrgPlan } from "@/hooks/use-org-plan";
- import { useCan } from "@/hooks/use-permission";
- import { authClient, useActiveOrganization } from "@/lib/auth-client";
--import {
--  createManagementClient,
--  ManagementApiError,
--} from "@/lib/management-client";
- import { queryKeys } from "@/lib/query-keys";
- import {
-   formatMemberRole,
-@@ -78,12 +73,10 @@ function UsersPage() {
-   const orgId = activeOrg?.id;
-   const { data: canManage = false } = useCan(orgId, "member", "update");
-   const cloudInvites = useFeature("openSignUp");
--  const canCreateUsers = !cloudInvites;
-   const { data: orgPlan } = useOrgPlan();
-   const queryClient = useQueryClient();
-   const [inviteOpen, setInviteOpen] = useState(false);
-   const [upgradeOpen, setUpgradeOpen] = useState(false);
--  const [createOpen, setCreateOpen] = useState(false);
-   const [removeMemberId, setRemoveMemberId] = useState<string | null>(null);
-   const [changeRoleMember, setChangeRoleMember] = useState<{
-     id: string;
-@@ -430,12 +423,6 @@ function UsersPage() {
-                   </Button>
-                 )
-               ) : null}
--              {canCreateUsers ? (
--                <Button onClick={() => setCreateOpen(true)}>
--                  <PlusIcon className="mr-2 size-4" />
--                  Create user
--                </Button>
--              ) : null}
-             </div>
-           ) : null
-         }
-@@ -510,9 +497,7 @@ function UsersPage() {
-                 ? "Invite someone to join your organization."
-                 : search || roleFilter !== "all"
-                   ? "Try adjusting your search or filters."
--                  : canCreateUsers
--                    ? "Create a user account to get started."
--                    : "Invite your team to get started."
-+                  : cloudInvites ? "Invite your team to get started." : "Access is managed in Kanidm."
-             }
-             action={
-               canManage && !showingInvitations ? (
-@@ -523,10 +508,6 @@ function UsersPage() {
-                   >
-                     Invite
-                   </Button>
--                ) : canCreateUsers ? (
--                  <Button onClick={() => setCreateOpen(true)}>
--                    Create user
--                  </Button>
-                 ) : undefined
-               ) : undefined
-             }
-@@ -588,15 +569,6 @@ function UsersPage() {
-         />
-       ) : null}
- 
--      {canCreateUsers ? (
--        <CreateUserDialog
--          orgId={orgId}
--          open={createOpen}
--          onOpenChange={setCreateOpen}
--          onSuccess={invalidate}
--        />
--      ) : null}
--
-       <ConfirmDialog
-         open={removeMemberId !== null}
-         onOpenChange={(open) => !open && setRemoveMemberId(null)}
-@@ -753,136 +725,6 @@ function InviteDialog({
-   );
- }
- 
--function CreateUserDialog({
--  orgId,
--  open,
--  onOpenChange,
--  onSuccess,
--}: {
--  orgId: string | undefined;
--  open: boolean;
--  onOpenChange: (open: boolean) => void;
--  onSuccess: () => void;
--}) {
--  const { data: roles = ["member", "admin"] } = useAssignableRoles(orgId);
--  const [name, setName] = useState("");
--  const [email, setEmail] = useState("");
--  const [password, setPassword] = useState("");
--  const [memberRole, setMemberRole] = useState("member");
--  const [loading, setLoading] = useState(false);
--
--  async function handleSubmit(e: React.FormEvent) {
--    e.preventDefault();
--    if (!orgId) return;
--    setLoading(true);
--    try {
--      const client = createManagementClient(orgId);
--      await client.createUser({
--        name: name.trim(),
--        email: email.trim(),
--        password,
--        role: memberRole,
--      });
--      toast.success("User created");
--      setName("");
--      setEmail("");
--      setPassword("");
--      onOpenChange(false);
--      onSuccess();
--    } catch (err) {
--      toast.error(
--        err instanceof ManagementApiError || err instanceof Error
--          ? err.message
--          : "Failed to create user",
--      );
--    } finally {
--      setLoading(false);
--    }
--  }
--
--  return (
--    <Dialog open={open} onOpenChange={onOpenChange}>
--      <DialogContent>
--        <form onSubmit={(e) => void handleSubmit(e)}>
--          <DialogHeader>
--            <DialogTitle>Create user</DialogTitle>
--          </DialogHeader>
--          <div className="space-y-4 py-4">
--            <p className="text-muted-foreground text-sm">
--              Creates an account and adds them to this organization. Share the
--              password securely.
--            </p>
--            <div className="space-y-2">
--              <Label htmlFor="create-name">Name</Label>
--              <Input
--                id="create-name"
--                value={name}
--                onChange={setName}
--                required
--              />
--            </div>
--            <div className="space-y-2">
--              <Label htmlFor="create-email">Email</Label>
--              <Input
--                id="create-email"
--                type="email"
--                value={email}
--                onChange={setEmail}
--                required
--              />
--            </div>
--            <div className="space-y-2">
--              <Label htmlFor="create-password">Password</Label>
--              <Input
--                id="create-password"
--                type="password"
--                value={password}
--                onChange={setPassword}
--                required
--                minLength={8}
--                autoComplete="new-password"
--              />
--            </div>
--            <div className="space-y-2">
--              <Label>Role</Label>
--              <Select
--                value={memberRole}
--                onValueChange={(v) => {
--                  if (v) setMemberRole(v);
--                }}
--              >
--                <SelectTrigger>
--                  <SelectValue />
--                </SelectTrigger>
--                <SelectContent>
--                  {roles.map((r) => (
--                    <SelectItem key={r} value={r}>
--                      {formatMemberRole(r)}
--                    </SelectItem>
--                  ))}
--                </SelectContent>
--              </Select>
--            </div>
--          </div>
--          <DialogFooter>
--            <Button
--              type="button"
--              variant="outline"
--              onClick={() => onOpenChange(false)}
--            >
--              Cancel
--            </Button>
--            <Button type="submit" disabled={loading}>
--              <PlusIcon className="mr-2 size-4" />
--              {loading ? "Creating..." : "Create user"}
--            </Button>
--          </DialogFooter>
--        </form>
--      </DialogContent>
--    </Dialog>
--  );
--}
--
- function useAssignableRoles(orgId: string | undefined) {
-   return useQuery({
-     queryKey: orgId
 diff --git a/apps/management/src/api/ssh-auth-browser.ts b/apps/management/src/api/ssh-auth-browser.ts
 index 95d6543..d5a08ce 100644
 --- a/apps/management/src/api/ssh-auth-browser.ts
@@ -674,26 +397,94 @@ index 95d6543..d5a08ce 100644
      const finished = await finishWithSession({
        token,
        organizationId: challenge.organizationId,
-diff --git a/apps/management/src/api/v1/index.ts b/apps/management/src/api/v1/index.ts
-index c875ce9..60a88a3 100644
---- a/apps/management/src/api/v1/index.ts
-+++ b/apps/management/src/api/v1/index.ts
-@@ -18,7 +18,6 @@ import { kubernetesRoutes } from "./kubernetes";
- import { networksRoutes } from "./networks";
- import { nodeGroupsRoutes } from "./node-groups";
- import { orgSettingsRoutes } from "./org-settings";
--import { orgUsersRoutes } from "./org-users";
- import { policiesRoutes } from "./policies";
- import { policyDocumentRoutes } from "./policy-document";
- import { policyEntitiesRoutes } from "./policy-entities";
-@@ -67,7 +66,6 @@ export const apiV1 = new Elysia({ prefix: "/api/v1" })
-   .use(tunnelsRoutes)
-   .use(tunnelSettingsRoutes)
-   .use(orgSettingsRoutes)
--  .use(orgUsersRoutes)
-   .use(ssoSettingsRoutes)
-   .use(internalCaRoutes)
-   .use(servesRoutes)
+diff --git a/apps/management/src/api/v1/org-users.ts b/apps/management/src/api/v1/org-users.ts
+index 6c759db..23b53df 100644
+--- a/apps/management/src/api/v1/org-users.ts
++++ b/apps/management/src/api/v1/org-users.ts
+@@ -1,10 +1,15 @@
++import { runWithTransaction } from "@better-auth/core/context";
++import { isStaticRoleName } from "@tunnet/api/auth";
++import { schema } from "@tunnet/db";
++import { eq } from "drizzle-orm";
+ import { Elysia } from "elysia";
+ import { z } from "zod";
+ import { auth, license } from "../../auth";
++import { getHighestRolePosition, getRolePosition } from "../../auth/hierarchy";
+ import { writeAudit } from "../../lib/audit";
+ import { db } from "../../lib/db";
+ import { getAuth, requireAuth, requirePermission } from "./middleware/authz";
+-import { badRequest } from "./middleware/session";
++import { badRequest, forbidden } from "./middleware/session";
+ 
+ const createOrgUserBody = z.object({
+   email: z.string().email(),
+@@ -33,30 +38,26 @@ export const orgUsersRoutes = new Elysia()
+         );
+       }
+ 
+-      let created: { user: { id: string; email: string; name: string } };
+-      try {
+-        created = (await auth.api.createUser({
+-          body: {
+-            email,
+-            password,
+-            name,
+-            role: "user",
+-          },
+-        })) as { user: { id: string; email: string; name: string } };
+-      } catch (err) {
+-        const message =
+-          err instanceof Error ? err.message : "Failed to create user";
+-        return badRequest(message);
++      const roles = await db.query.organizationRole.findMany({
++        columns: { role: true, position: true },
++        where: eq(schema.organizationRole.organizationId, ctx.organizationId),
++      });
++      if (!isStaticRoleName(role) && !roles.some(r => r.role === role)) {
++        return badRequest("Unknown organization role");
++      }
++      if (getRolePosition(role, roles) >= getHighestRolePosition(ctx.memberRole, roles)) {
++        return forbidden();
+       }
+ 
++      let user;
+       try {
+-        await auth.api.addMember({
+-          body: {
+-            userId: created.user.id,
+-            organizationId: ctx.organizationId,
+-            role,
+-          },
+-          headers: request.headers,
++        user = await runWithTransaction((await auth.$context).adapter, async () => {
++          const created = await auth.api.createUser({ body: { email, password, name, role: "user" } });
++          await auth.api.addMember({
++            body: { userId: created.user.id, organizationId: ctx.organizationId, role },
++            headers: request.headers,
++          });
++          return created.user;
+         });
+       } catch (err) {
+         const message =
+@@ -68,14 +69,14 @@ export const orgUsersRoutes = new Elysia()
+         organizationId: ctx.organizationId,
+         actor: ctx.user.id,
+         action: "user.create",
+-        target: created.user.id,
++        target: user.id,
+         metadata: { email, role },
+       });
+ 
+       return {
+-        id: created.user.id,
+-        email: created.user.email,
+-        name: created.user.name,
++        id: user.id,
++        email: user.email,
++        name: user.name,
+         role,
+       };
+     },
 diff --git a/apps/management/src/api/v1/sso-settings.ts b/apps/management/src/api/v1/sso-settings.ts
 index c8c745e..7e32c71 100644
 --- a/apps/management/src/api/v1/sso-settings.ts
@@ -930,7 +721,7 @@ index c8c745e..7e32c71 100644
 -      ),
    );
 diff --git a/apps/management/src/auth.ts b/apps/management/src/auth.ts
-index cfa7088..5e70bda 100644
+index cfa7088..0459d2a 100644
 --- a/apps/management/src/auth.ts
 +++ b/apps/management/src/auth.ts
 @@ -1,3 +1,4 @@
@@ -938,6 +729,15 @@ index cfa7088..5e70bda 100644
  import { oauthProvider } from "@better-auth/oauth-provider";
  import { sso } from "@better-auth/sso";
  import { stripe } from "@better-auth/stripe";
+@@ -29,7 +30,7 @@ import {
+   jwt,
+   organization,
+ } from "better-auth/plugins";
+-import { eq } from "drizzle-orm";
++import { and, eq } from "drizzle-orm";
+ import Stripe from "stripe";
+ import { hierarchyBeforeHook } from "./auth/hierarchy-hooks";
+ import { createDefaultNetwork } from "./lib/default-network";
 @@ -180,7 +181,9 @@ function logStripeConfig(opts: {
  }
  
@@ -999,10 +799,24 @@ index cfa7088..5e70bda 100644
  
    const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
    const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-@@ -287,6 +247,14 @@ function buildAuth(license: LicenseManager) {
+@@ -286,7 +246,28 @@ function buildAuth(license: LicenseManager) {
+         })
        : null;
  
++  async function usesKanidm(userId: string) {
++    return Boolean(await db.query.account.findFirst({
++      columns: { id: true },
++      where: and(eq(schema.account.userId, userId), eq(schema.account.providerId, "kanidm")),
++    }));
++  }
++
    const authBeforeHook = createAuthMiddleware(async (ctx) => {
++    if (ctx.path === "/change-password") {
++      const session = await getSessionFromCtx(ctx);
++      if (session && await usesKanidm(session.user.id)) {
++        throw new APIError("FORBIDDEN", { message: "Manage your sign-in through Kanidm" });
++      }
++    }
 +    if (ctx.path === "/sign-in/sso" && (ctx.body?.providerId !== "kanidm" ||
 +        ctx.body?.providerType === "saml" || ctx.body?.additionalParams || ctx.body?.scopes)) {
 +      throw new APIError("FORBIDDEN", { message: "Sign in with Kanidm" });
@@ -1014,7 +828,7 @@ index cfa7088..5e70bda 100644
      if (ctx.path === "/organization/delete") {
        const organizationId =
          typeof ctx.body?.organizationId === "string"
-@@ -382,27 +350,15 @@ function buildAuth(license: LicenseManager) {
+@@ -382,27 +363,22 @@ function buildAuth(license: LicenseManager) {
      }),
      account: {
        identityStrategy: "provider-id",
@@ -1039,18 +853,24 @@ index cfa7088..5e70bda 100644
 -        return [...base, ...(await ssoTrustedOrigins())];
 -      }
 -      return base;
--    },
-+    emailAndPassword: { enabled: false },
++    emailAndPassword: { enabled: true, disableSignUp: true },
++    databaseHooks: {
++      session: { create: { before: async (session, ctx) => {
++        if (ctx?.path === "/sign-in/email" && await usesKanidm(session.userId)) {
++          throw new APIError("UNAUTHORIZED", { message: "Invalid email or password" });
++        }
++      } } },
+     },
 +    disabledPaths: [
-+      "/token", "/sign-in/email", "/sign-up/email", "/sign-in/social", "/link-social",
-+      "/set-password", "/change-password", "/request-password-reset", "/reset-password",
++      "/token", "/sign-up/email", "/sign-in/social", "/link-social", "/unlink-account",
++      "/set-password", "/request-password-reset", "/reset-password",
 +      "/admin/impersonate-user", "/admin/set-user-password", "/admin/create-user",
 +    ],
 +    trustedOrigins: [dashboardOrigin, issuer.origin],
      hooks: {
        before: authBeforeHook,
      },
-@@ -577,9 +533,21 @@ function buildAuth(license: LicenseManager) {
+@@ -577,9 +553,21 @@ function buildAuth(license: LicenseManager) {
            ]
          : []),
        sso({

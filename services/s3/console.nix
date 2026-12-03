@@ -20,6 +20,8 @@ in console.overrideAttrs (old: {
     printf 'export const SITE_LOGO: string = %s\n' "$logo" > $t/components/site-logo.ts
     substitute ${./theme/adapter.js} adapter.js --replace-fail @LOGO@ "$logo"
     cat ${siteUi}/theme.js adapter.js > $t/public/bresilla.js
+    version=$(sha256sum < "$t/public/bresilla.js" | cut -c1-16)
+    substituteInPlace app/layout.tsx --replace-fail '/rustfs/console/bresilla.js' "/rustfs/console/bresilla.js?v=$version"
     cat ${siteUi}/tokens.css ${siteUi}/surfaces-brand.css ${siteUi}/id-header.css ${./theme/console.css} >> app/globals.css
   '';
 })

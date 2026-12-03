@@ -27,6 +27,9 @@ if [[ -e "$checkout" ]]; then
   # ~/.config links here, so a checkout that cannot fast-forward stays as it is.
   bash "$update" "$checkout" main || echo "Left $checkout as it is; ~/.config links to its current files." >&2
 else
-  GIT_TERMINAL_PROMPT=0 git clone -- "$fetch" "$checkout"
+  if ! GIT_TERMINAL_PROMPT=0 git clone -- "$fetch" "$checkout"; then
+    GIT_TERMINAL_PROMPT=0 git clone -- https://git.bresilla.com/bresilla/nixos.git "$checkout"
+    git -C "$checkout" remote set-url origin "$fetch"
+  fi
   git -C "$checkout" remote set-url --push origin "$push"
 fi

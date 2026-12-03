@@ -7,7 +7,12 @@ let
     name = "nixos-update";
     runtimeInputs = [ pkgs.curl pkgs.bash pkgs.gitMinimal pkgs.coreutils ];
     text = ''
-      curl -fsSL https://raw.githubusercontent.com/bresilla/nixos/refs/heads/main/install.sh | bash
+      installer=$(mktemp)
+      trap 'rm -f -- "$installer"' EXIT
+      if ! curl -fsSL --connect-timeout 10 -o "$installer" https://raw.githubusercontent.com/bresilla/nixos/refs/heads/main/install.sh; then
+        curl -fsSL --connect-timeout 10 -o "$installer" https://git.bresilla.com/bresilla/nixos/raw/branch/main/install.sh
+      fi
+      bash < "$installer"
     '';
   };
 in

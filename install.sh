@@ -2,6 +2,21 @@
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
+clone_dots() {
+  local dest=$1
+  local -a git_cmd=(git)
+  if ! command -v git >/dev/null; then
+    git_cmd=(nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#git --command git)
+  fi
+  if [[ -n ${NIXOS_REPO_URL:-} ]]; then
+    "${git_cmd[@]}" clone --depth 1 -- "$NIXOS_REPO_URL" "$dest"
+  elif "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github"; then
+    mv -- "$dest.github" "$dest"
+  else
+    echo "GitHub clone failed. Retrying from git.bresilla.com." >&2
+    "${git_cmd[@]}" clone --depth 1 -- https://git.bresilla.com/bresilla/nixos.git "$dest"
+  fi
+}
 read_cache() {
   CACHES_FILE="$1" CACHE_FIELD="$2" nix --extra-experimental-features nix-command eval --impure --raw --expr '
     (builtins.fromJSON (builtins.readFile (builtins.getEnv "CACHES_FILE"))).bresilla.${builtins.getEnv "CACHE_FIELD"}'
@@ -14,7 +29,7 @@ if [[ ! -e /etc/NIXOS ]]; then
   done
   dot_work="$(mktemp -d -t nixos-dot.XXXXXXXX)"
   trap 'rm -rf -- "$dot_work"' EXIT
-  git clone --depth 1 -- "${NIXOS_REPO_URL:-https://github.com/bresilla/nixos.git}" "$dot_work/nixos"
+  clone_dots "$dot_work/nixos"
   bash "$dot_work/nixos/shared/installer/prepare-configs.sh" "$HOME" \
     "$dot_work/nixos/shared/installer/update-dotfiles.sh"
   bash "$HOME/.dot/configs/run_me.sh" "$@"
@@ -82,13 +97,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
     [[ ! -f "$source_dir/README.md" ]] || cp -a "$source_dir/README.md" "$repo_dir/"
   fi
 else
-  repo_url="${NIXOS_REPO_URL:-https://github.com/bresilla/nixos.git}"
-  if command -v git >/dev/null; then
-    git clone --depth 1 "$repo_url" "$repo_dir"
-  else
-    nix --extra-experimental-features 'nix-command flakes' \
-      shell nixpkgs#git --command git clone --depth 1 "$repo_url" "$repo_dir"
-  fi
+  clone_dots "$repo_dir"
 fi
 # Resolve the newest signed normal Oslo output by its stable cache name.
 echo "Loading the latest normal Oslo from cache.bresilla.com..."

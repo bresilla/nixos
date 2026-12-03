@@ -6,8 +6,10 @@ git=(git -c safe.directory="$checkout" -C "$checkout")
 
 echo "Fetching dotfiles updates into $checkout."
 # Root fetches without keys, so always over HTTPS whatever origin points at.
-GIT_TERMINAL_PROMPT=0 "${git[@]}" fetch https://github.com/bresilla/nixos.git \
-  "+$revision:refs/remotes/origin/$revision"
+refspec="+$revision:refs/remotes/origin/$revision"
+if ! GIT_TERMINAL_PROMPT=0 "${git[@]}" fetch https://github.com/bresilla/nixos.git "$refspec"; then
+  GIT_TERMINAL_PROMPT=0 "${git[@]}" fetch https://git.bresilla.com/bresilla/nixos.git "$refspec"
+fi
 # Fast-forward upstream while saving and restoring tracked local preferences.
 # Untracked files remain in place. Divergent commits or collisions stop here.
 "${git[@]}" -c user.name='Dotfiles update' -c user.email=dotfiles@localhost \

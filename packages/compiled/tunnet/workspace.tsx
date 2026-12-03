@@ -19,11 +19,10 @@ export function OrganizationWorkspace({ orgId, canvas, children }: { orgId?: str
   const { data: tunnels } = useTunnels(orgId);
   const { data: serves } = useServes(orgId);
   const header = (
-    <SiteHeader counts={{
+    <SiteHeader organization={<OrgSwitcher />} counts={{
       tunnels: tunnels?.filter(tunnel => tunnel.status === "active").length ?? 0,
       serves: serves?.filter(serve => serve.status === "active").length ?? 0,
     }}>
-      <div className="gate-org"><OrgSwitcher /></div>
       <UserMenu />
     </SiteHeader>
   );

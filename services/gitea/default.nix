@@ -27,7 +27,7 @@ let
     substituteInPlace templates/custom/header.tmpl \
       --replace-fail @SITE_SCRIPT@ "$(cat ${siteUi}/theme.js)" \
       --replace-fail @SITE_STYLE@ "$(cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/palette.css)" \
-      --replace-fail @GITEA_STYLE@ "$(cat ${./theme.css})"
+      --replace-fail @GITEA_STYLE@ "$(cat ${./theme.css} ${../../packages/shared/gitea-repo-tabs.css})"
     cp $img/logo.svg $img/favicon.svg
     rsvg-convert -w 512 $img/logo.svg -o $img/logo.png
     rsvg-convert -w 180 $img/logo.svg -o $img/apple-touch-icon.png

@@ -37,6 +37,7 @@ in stdenvNoCC.mkDerivation {
     cp ${./site-header.tsx} apps/dashboard/src/components/app/site-header.tsx
     cp ${./workspace.tsx} apps/dashboard/src/components/app/workspace.tsx
     cp ${./gate.css} apps/dashboard/public/gate.css
+    cp ${../../shared/gitea-repo-tabs.css} apps/dashboard/public/gitea-repo-tabs.css
     cp ${./theme-init.js} apps/dashboard/public/theme-init.js
     cp ${./migrate.ts} packages/db/migrate.ts
     bun build packages/db/migrate.ts --target=bun --outfile migrate.js

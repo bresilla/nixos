@@ -37,13 +37,14 @@
   position: fixed;
   inset: 0;
   z-index: 9999;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 12vh 16px 24px;
+  display: grid;
+  grid-template-rows: 12% 74% 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: start;
+  padding: 0 16px;
   box-sizing: border-box;
   background: color-mix(in srgb, #000 45%, transparent);
-  backdrop-filter: blur(4px);
   font: var(--site-font-size)/var(--site-line-height) var(--site-font);
   color: var(--fg);
 }
@@ -51,9 +52,11 @@
   display: none;
 }
 .site-palette {
+  grid-row: 2;
+  box-sizing: border-box;
   width: 100%;
   max-width: 520px;
-  max-height: 74vh;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;

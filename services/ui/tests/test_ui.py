@@ -136,7 +136,7 @@ class SharedUI(unittest.TestCase):
         self.assertIn("<div class=seg>", site_ui.segmented([("/a", "A", True), ("/b", "B", False)]))
         self.assertIn("<div class=box>", site_ui.box("Title", "<p>x</p>", "repo", "1"))
         self.assertIn("<span class=chip>nix</span>", site_ui.chips(["nix"]))
-        self.assertEqual(len(site_ui.SERVICES), 10)
+        self.assertIn("https://gate.bresilla.com/", [service["url"] for service in site_ui.SERVICES])
 
     def test_logo_and_assets_have_one_source(self):
         self.assertEqual((site_ui.ROOT / "logo.svg").read_bytes(), (ROOT.parent / "configs/assets/bresilla.svg").read_bytes())

@@ -110,6 +110,7 @@ describe("built Nix package outputs", () => {
     const themeJs = readFileSync(join(outDir, "theme.js"), "utf8");
     expect(themeJs).toContain("BresillaUI");
     expect(themeJs).toContain("bresilla_hue");
+    expect(themeJs).toContain("bresilla_zoom");
     const logoBlack = readFileSync(join(outDir, "logo-black.svg"), "utf8");
     expect(logoBlack).toContain('fill="#1a1a1a"');
   });

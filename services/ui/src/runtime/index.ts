@@ -6,6 +6,7 @@ import { icon } from "./icon";
 import { bindPaletteShortcuts, closePalette, mountSwitcher, openPalette, togglePalette } from "./palette";
 import { selects } from "./selects";
 import { title } from "./title";
+import { bindZoomShortcuts, resetZoom, stepZoom, zoom } from "./zoom";
 
 export interface InitOptions {
   varName?: string;
@@ -16,8 +17,10 @@ export interface InitOptions {
 
 function init(options: InitOptions = {}): void {
   accent(options.varName ? { varName: options.varName } : {});
+  zoom();
   bindActions();
   bindPaletteShortcuts();
+  bindZoomShortcuts();
 
   const onReady = () => {
     if (options.anchor) mountSwitcher(options.anchor);
@@ -38,6 +41,9 @@ function init(options: InitOptions = {}): void {
 const api = Object.freeze({
   accent,
   reroll,
+  zoom,
+  stepZoom,
+  resetZoom,
   icon,
   header,
   title,
@@ -60,6 +66,8 @@ declare global {
 
 if (!globalThis.BresillaUI) {
   globalThis.BresillaUI = api;
+  zoom();
   bindActions();
   bindPaletteShortcuts();
+  bindZoomShortcuts();
 }

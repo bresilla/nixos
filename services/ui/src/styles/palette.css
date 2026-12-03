@@ -213,3 +213,13 @@
   width: 13px;
   height: 13px;
 }
+.site-palette-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.site-palette-zoom .site-palette-action {
+  min-width: 28px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}

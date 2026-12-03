@@ -75,6 +75,24 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
       await page.keyboard.press('Escape');
 
+      // Zoom syncs across *.bresilla.com via cookie, survives reload, and responds to Ctrl+ / Ctrl- / Ctrl+0 & palette controls.
+      await page.keyboard.press('Control+=');
+      assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
+      assert.equal(await page.evaluate(() => document.documentElement.style.zoom), '1.05');
+      const zoomCookie = (await context.cookies('https://work.bresilla.com')).find((c) => c.name === 'bresilla_zoom');
+      assert(zoomCookie && zoomCookie.value === '1.05' && zoomCookie.domain === '.bresilla.com', 'shared zoom cookie');
+      await page.goto('https://cache.bresilla.com/');
+      assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
+      await page.reload();
+      assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
+      await page.locator('.site-switch-btn').click();
+      assert.equal(await page.locator('[data-palette-zoom="reset"]').textContent(), '105%');
+      await page.locator('[data-palette-zoom="in"]').click();
+      assert.equal(await page.locator('[data-palette-zoom="reset"]').textContent(), '110%');
+      await page.locator('[data-palette-zoom="reset"]').click();
+      assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1);
+      await page.keyboard.press('Escape');
+
       // Shared clipboard [data-copy] and custom .pick select.
       await page.evaluate(() => {
         const pre = document.createElement('pre');

@@ -1,5 +1,6 @@
 import { ICONS, SERVICES, type ServiceEntry } from "../tokens";
 import { reroll } from "./accent";
+import { resetZoom, stepZoom, zoom } from "./zoom";
 
 const ICON_WRAP = (name: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -7,6 +8,7 @@ const ICON_WRAP = (name: string) =>
 let backdrop: HTMLDivElement | null = null;
 let input: HTMLInputElement | null = null;
 let listEl: HTMLDivElement | null = null;
+let zoomLabel: HTMLButtonElement | null = null;
 let previousFocus: HTMLElement | null = null;
 let activeIndex = 0;
 let visibleItems: HTMLElement[] = [];
@@ -115,7 +117,11 @@ function ensureDom(): void {
       </div>
       <div class="site-palette-list" role="listbox"></div>
       <div class="site-palette-foot">
-        <span>\u2191\u2193 navigate \u00b7 \u21b5 open</span>
+        <div class="site-palette-zoom" role="group" aria-label="Zoom">
+          <button type="button" class="site-palette-action" data-palette-zoom="out" aria-label="Zoom out">\u2212</button>
+          <button type="button" class="site-palette-action" data-palette-zoom="reset" title="Reset zoom (Ctrl+0)">100%</button>
+          <button type="button" class="site-palette-action" data-palette-zoom="in" aria-label="Zoom in">+</button>
+        </div>
         <button type="button" class="site-palette-action" data-palette-reroll>${ICON_WRAP("refresh")}New accent</button>
       </div>
     </div>
@@ -123,9 +129,29 @@ function ensureDom(): void {
 
   input = backdrop.querySelector<HTMLInputElement>(".site-palette-input");
   listEl = backdrop.querySelector<HTMLDivElement>(".site-palette-list");
+  zoomLabel = backdrop.querySelector<HTMLButtonElement>('[data-palette-zoom="reset"]');
+
+  const syncZoom = () => {
+    if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom() * 100)}%`;
+  };
+  syncZoom();
+  document.addEventListener("bresilla:zoom", syncZoom);
 
   backdrop.addEventListener("click", (event) => {
     if (event.target === backdrop) closePalette();
+  });
+
+  backdrop.querySelector('[data-palette-zoom="out"]')?.addEventListener("click", () => {
+    stepZoom(-1);
+    input?.focus();
+  });
+  backdrop.querySelector('[data-palette-zoom="in"]')?.addEventListener("click", () => {
+    stepZoom(1);
+    input?.focus();
+  });
+  backdrop.querySelector('[data-palette-zoom="reset"]')?.addEventListener("click", () => {
+    resetZoom();
+    input?.focus();
   });
 
   backdrop.querySelector("[data-palette-reroll]")?.addEventListener("click", () => {
@@ -164,6 +190,7 @@ export function openPalette(): void {
   if (!backdrop || !input) return;
   previousFocus = document.activeElement as HTMLElement | null;
   backdrop.hidden = false;
+  if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom() * 100)}%`;
   input.value = "";
   renderItems("");
   input.focus();

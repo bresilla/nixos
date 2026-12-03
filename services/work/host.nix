@@ -20,31 +20,30 @@ in {
     networking.nat = { enable = true; internalInterfaces = [ "ve-work" ]; };
     bresilla.server.containerNet.work = { host = hostAddress; local = address; };
 
-    # The database, copied every hour to work's share on nest (snapshotted there hourly),
-    # one folder a day for 14 days; SQLite's own backup is safe while it is in use. Each copy
-    # is opened again and read before it counts: a copy that cannot be restored fails the unit.
+    # Keep one verified vault bundle per day on nest for 14 days.
     bresilla.server.shares."work" = "work";
     systemd.services.work-backup = {
       description = "Copy ${domain}'s vault to nest";
       unitConfig.RequiresMountsFor = [ "${mnt}/work" ];
-      serviceConfig = { Type = "oneshot"; Nice = 10; };
-      path = [ pkgs.git pkgs.gnutar pkgs.gzip pkgs.coreutils pkgs.findutils ];
+      serviceConfig = { Type = "oneshot"; Nice = 10; PrivateTmp = true; UMask = "0077"; };
+      path = [ pkgs.git pkgs.util-linux pkgs.coreutils pkgs.findutils ];
       script = ''
         state=/var/lib/nixos-containers/work/var/lib/work
         vault=$state/vault
-        [ -d "$vault" ] || exit 0
         dst=${mnt}/work/data/$(date -u +%F)
         install -d -m 0700 "$dst"
-        git -C "$vault" bundle create "$dst/vault.bundle.new" --all
-        if ! git bundle verify "$dst/vault.bundle.new" > /dev/null 2>&1; then
-          echo "the git bundle of $vault did not verify; the last good one is kept" >&2
-          rm -f "$dst/vault.bundle.new"
-          exit 1
+        restore=$(mktemp -d)
+        trap 'rm -rf -- "$restore"; rm -f -- "$dst/vault.bundle.new" "$dst/secrets.json.new"' EXIT
+        setpriv --reuid="$(stat -c %u "$state")" --regid="$(stat -c %g "$state")" --clear-groups --no-new-privs \
+          git -C "$vault" bundle create - --all > "$dst/vault.bundle.new"
+        git clone --quiet --mirror "$dst/vault.bundle.new" "$restore"
+        git -C "$restore" rev-parse --verify --quiet 'HEAD^{commit}' > /dev/null
+        git -C "$restore" fsck --full --no-dangling
+        if [ -f "$state/secrets.json" ]; then
+          install -m 0600 "$state/secrets.json" "$dst/secrets.json.new"
+          mv "$dst/secrets.json.new" "$dst/secrets.json"
         fi
         mv "$dst/vault.bundle.new" "$dst/vault.bundle"
-        if [ -f "$state/secrets.json" ]; then
-          install -m 0600 "$state/secrets.json" "$dst/secrets.json"
-        fi
         find ${mnt}/work/data -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
       '';
     };

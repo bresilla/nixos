@@ -64,6 +64,7 @@ in
         "networkmanager"
         "plugdev"
         "render"
+        "tss"
         "uinput"
         "video"
         "wheel"

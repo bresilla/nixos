@@ -100,6 +100,7 @@ in
       };
 
       security.protectKernelImage = lib.mkDefault true;
+      security.tpm2.enable = true;
       security.sudo.wheelNeedsPassword = lib.mkDefault true;
       # The password prompt names the machine, so a remote one is never mistaken for
       # this one; machine and user drawn like the shell prompt, then the question.

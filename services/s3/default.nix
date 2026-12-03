@@ -11,6 +11,7 @@ let
 in {
   options.bresilla.services.s3 = {
     domain = lib.mkOption { type = lib.types.str; description = "The public name of the API and console."; };
+    consoleAlias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "Previous hostname for console bookmarks and S3 clients."; };
     proxy = lib.mkOption { type = lib.types.str; description = "Address of the proxy in front of it."; };
     uid = lib.mkOption { type = lib.types.int; description = "Fixed rustfs user, so files on shared storage keep their owner."; };
     package = lib.mkOption { type = lib.types.package; description = "RustFS itself; nixpkgs-unstable's, until the stable channel has it."; };
@@ -110,6 +111,17 @@ in {
       '';
       virtualHosts."http://:80".extraConfig = ''
         ${import ../headers.nix}
+        ${lib.optionalString (cfg.consoleAlias != null) ''
+        @oldConsole {
+          host ${cfg.consoleAlias}
+          method GET HEAD
+          path / /rustfs/console /rustfs/console/*
+          not header Authorization *
+          not query X-Amz-Signature=*
+          not query Signature=*
+        }
+        redir @oldConsole https://${cfg.domain}{uri} 302
+        ''}
         handle /rustfs/console* {
           root * ${console}
           try_files {path} {path}index.html {path}/index.html /rustfs/console/index.html
@@ -121,6 +133,7 @@ in {
           path /
           not header Authorization *
           not query X-Amz-Signature=*
+          not query Signature=*
         }
         redir @browser /rustfs/console/ 302
         handle {

@@ -7,9 +7,11 @@ let
   idBase = config.bresilla.server.idBase;
   hostAddress = "10.231.4.1";
   address = "10.231.4.2";
+  domain = "storage.bresilla.com";
+  alias = "s3.bresilla.com";
   netbird = config.bresilla.server.overlay.address;
 in {
-  options.bresilla.server.s3.enable = lib.mkEnableOption "object storage, s3.bresilla.com";
+  options.bresilla.server.s3.enable = lib.mkEnableOption "object storage on ${domain}";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "s3" ];
     bresilla.server.keep.s3 = [ "/var/lib/nixos-containers/s3/var/lib/s3/root.env" ];
@@ -20,7 +22,8 @@ in {
     systemd.services."container@s3".unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
 
     bresilla.server.tunnel.ingress = {
-      "s3.bresilla.com" = "http://${address}:80";
+      "${domain}" = "http://${address}:80";
+      "${alias}" = "http://${address}:80";
     };
 
     # S3 clients on NetBird skip Cloudflare's 100 MB cap on a single upload.
@@ -50,7 +53,9 @@ in {
       config = {
         imports = [ ./. ];
         bresilla.services.s3 = {
-          domain = "s3.bresilla.com"; proxy = hostAddress; inherit uid;
+          inherit domain uid;
+          consoleAlias = alias;
+          proxy = hostAddress;
           # RustFS is not in nixos-26.05; unstable's comes prebuilt from cache.nixos.org.
           package = pkgsUnstable.rustfs;
           console = pkgsUnstable.rustfs.console;

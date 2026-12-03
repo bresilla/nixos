@@ -28,7 +28,7 @@ let
     "git.bresilla.com=git.bresilla.com:443"
     "cache.bresilla.com=cache.bresilla.com:443"
     "build.bresilla.com=build.bresilla.com:443"
-    "s3.bresilla.com=s3.bresilla.com:443"
+    "storage.bresilla.com=storage.bresilla.com:443"
     "search.bresilla.com=search.bresilla.com:443"
     "work.bresilla.com=10.231.11.2:443"
   ];

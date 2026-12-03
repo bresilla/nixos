@@ -19,9 +19,9 @@
 
   /* Surfaces, text and lines: the page, the header's panel, the accent line. */
   --color-bg-primary: var(--page);
-  --color-bg-secondary: var(--panel);
-  --color-bg-tertiary: var(--page);
-  --color-bg-quaternary: var(--panel);
+  --color-bg-secondary: var(--service-surface);
+  --color-bg-tertiary: var(--service-field);
+  --color-bg-quaternary: var(--service-toolbar);
   --color-bg-hover: var(--hover);
   --color-bg-brand: var(--accent);
   --color-bg-brand-strong: color-mix(in srgb, var(--accent) 88%, black);
@@ -32,7 +32,7 @@
   --color-fg-heading: var(--fg);
   --color-fg-brand: var(--accent-ink);
   --color-fg-brand-strong: var(--accent-ink);
-  --color-border-base: var(--line);
+  --color-border-base: var(--service-edge);
   --color-border-muted: var(--line);
   --color-border-light: var(--line);
   --color-border-strong: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -71,7 +71,7 @@ body { font-family: var(--site-font) !important; color: var(--fg); background: v
 
 /* The shared header above the app, which keeps the rest of the window. */
 body { display: flex; flex-direction: column; min-height: 100vh; }
-header.site { flex: none; position: sticky; top: 0; z-index: 1000; --site-header-bg: var(--panel); }
+header.site { flex: none; position: sticky; top: 0; z-index: 60; }
 header.site a { color: var(--fg); }
 header.site svg { box-sizing: content-box; }
 app-root { flex: 1; display: block; min-height: 0; }
@@ -81,12 +81,16 @@ bit-landing-header, bit-landing-footer, bit-landing-layout [class*="tw-opacity-[
 bit-nav-logo { display: none !important; }
 bit-landing-layout > div { min-height: 0 !important; }
 
-/* Sign-in: the same framed card as id's, with room inside and a soft shadow. */
-bit-landing-content > div { padding-top: 56px !important; }
-bit-landing-hero > div { margin-bottom: 28px !important; }
-bit-landing-content bit-base-card { background: var(--panel) !important; border: 1px solid var(--line) !important;
-  border-radius: 12px !important; padding: 36px 40px !important; max-width: 440px;
-  box-shadow: 0 12px 40px -24px color-mix(in srgb, var(--accent) 45%, transparent) !important; }
+bit-landing-content > div { padding: clamp(32px, 10vh, 80px) 16px 32px !important; background: var(--page); }
+bit-landing-content > div > div:has(> bit-landing-hero):has(> bit-landing-card) {
+  width: min(100%, 440px); border: 1px solid var(--service-edge); border-radius: var(--site-radius);
+  overflow: hidden; background: var(--service-surface);
+}
+bit-landing-hero > div { margin: 0 !important; padding: 12px 20px; text-align: left; background: var(--service-toolbar); border-bottom: 1px solid var(--service-edge); }
+bit-landing-hero > div > div:has(> bit-svg) { display: none; }
+bit-landing-hero h1 { margin: 0 !important; font: 400 20px/1.5 var(--site-font) !important; }
+bit-landing-content bit-base-card { background: var(--service-surface) !important; border: 0 !important;
+  border-radius: 0 !important; padding: 20px !important; margin: 0 !important; box-shadow: none !important; }
 bit-landing-content bit-form-field { margin-bottom: 20px; display: block; }
 /* Single sign-on is the only way in, so it is the main button. */
 button.vw-sso-login { background: var(--accent) !important; border-color: var(--accent) !important; color: var(--on-accent) !important; }
@@ -115,6 +119,46 @@ body:has(bit-layout[data-vault-layout]) { height: 100dvh; min-height: 0; }
 bit-layout[data-vault-layout] { height: 100% !important; }
 bit-layout[data-vault-layout] > .tw-grid { grid-template-columns: var(--vault-tracks) !important; }
 bit-layout[data-vault-layout] main#main-content { min-width: 0 !important; }
+bit-layout[data-vault-layout] main#main-content:has(app-header) {
+  padding: 16px max(16px, calc((100% - 1280px) / 2)) 32px !important;
+}
+main app-header bit-header > header {
+  padding: 0 0 12px; margin: 0 0 16px; gap: 8px; background: transparent;
+  border: 0; border-bottom: 1px solid var(--service-edge);
+}
+main app-header bit-header h1 { font: 400 20px/32px var(--site-font) !important; }
+main bit-container { display: block; min-width: 0; }
+main bit-container:has(> div > ng-component > h2) > div {
+  padding: 16px 20px 20px; border: 1px solid var(--service-edge);
+  border-radius: var(--site-radius); background: var(--service-surface);
+}
+main bit-container h2 { font: 400 18px/1.5 var(--site-font); }
+main bit-container ng-component > h2:first-of-type { margin-top: 0; }
+main :is(bit-card, bit-base-card, bit-card-segmented) {
+  background: var(--service-surface); border-color: var(--service-edge); border-radius: var(--site-radius) !important;
+}
+main :is(bit-form-field, bit-search) [class*="tw-rounded"]:has(input,select,textarea) {
+  background: var(--service-field); border-color: var(--service-edge);
+}
+header.site .who :is(product-switcher,app-account-menu) { display: inline-flex; align-items: center; }
+header.site .who :is(product-switcher,app-account-menu) button { height: var(--site-nav-height); padding-block: 0; }
+header.site .who product-switcher button { background: transparent; border-color: transparent; }
+header.site .who product-switcher svg { width: 18px; height: 18px; }
+.cdk-overlay-container { z-index: 1000; }
+.vault-native-tabs:empty { display: none; }
+.vault-native-tabs bit-toggle-group {
+  display: flex; width: 100% !important; height: auto; padding: 0; gap: 4px; background: transparent; border: 0;
+}
+.vault-native-tabs bit-toggle-group::after { display: none; }
+.vault-native-tabs bit-toggle { min-width: 0; }
+.vault-native-tabs label {
+  display: flex; align-items: center; min-height: calc(var(--site-nav-height) + 8px);
+  padding: 0 12px; font: inherit; color: var(--mute); border-radius: 0; border-bottom: 2px solid transparent;
+}
+.vault-native-tabs input:checked + label { border-bottom-color: var(--accent); color: var(--fg); }
+.vault-native-tabs input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cdk-dialog-container bit-dialog > section { border-color: var(--service-edge); background: var(--service-surface); }
+.cdk-dialog-container bit-dialog > section > :is(header,footer) { background: var(--service-toolbar); border-color: var(--service-edge); }
 bit-layout[data-vault-layout] bit-side-nav { display: none; }
 bit-layout[data-vault-layout] bit-side-nav[data-vault-open] {
   display: block; position: fixed; inset: var(--site-header-height) 12px auto auto; z-index: 999;
@@ -136,6 +180,26 @@ app-vault-filter [data-testid=filters-body] {
 }
 app-vault-filter [data-testid=filters-body] > :first-child { margin: 0; }
 app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) .filter { display: none; }
+app-vault-filter [data-testid=filters] { border-color: var(--service-edge); border-radius: var(--site-radius); background: var(--service-toolbar); }
+app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 12px;
+}
+app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) :is([data-testid=filters-body],div:has(> [data-testid=filters-body])) { display: contents; }
+app-vault-filter [data-testid=filters] :is([data-testid=filters-header],[data-testid=filters-body] > :first-child) { margin: 0; }
+app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) [data-testid=filters-body] > :first-child { grid-area: 1 / 1; }
+app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=false]) [data-testid=filters-header] { grid-area: 1 / 2; padding: 0; border: 0; gap: 8px; }
+app-vault-onboarding { display: block; margin-top: 24px; }
+main bit-table { display: block; overflow-x: auto; border: 1px solid var(--service-edge); border-radius: var(--site-radius); background: var(--service-surface); }
+main bit-table table { width: 100%; }
+main bit-table th { background: var(--service-toolbar); font-weight: 400; }
+main bit-table :is(th,td) { padding: 8px 12px; border-color: var(--service-edge); }
+main bit-status-lockup { display: block; padding: 20px; }
+main bit-status-lockup bit-svg svg { width: 48px; height: 48px; }
+@media (max-width: 640px) {
+  bit-layout[data-vault-layout] main#main-content:has(app-header) { padding: 12px 8px 24px !important; }
+  header.site .who { gap: 2px; }
+  main bit-container:has(> div > ng-component > h2) > div { padding: 12px; }
+}
 .vault-filter-toggle { background: transparent; color: var(--fg); font: inherit; border: 0; cursor: pointer; }
 .vault-filter-toggle::after { content: " ▾"; }
 .vault-filter-toggle[aria-expanded=true]::after { content: " ▴"; }

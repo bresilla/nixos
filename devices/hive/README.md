@@ -81,7 +81,7 @@ RustFS comes from nixpkgs-unstable, as nixos-26.05 lacks it. Caddy on 80 serves
 the console at `/rustfs/console/` from `console.nix`, RustFS's own console
 build with the shared header, tokens and accent (its `themes/<id>` hook plus
 `console.patch`); every other path is the S3 API. The tunnel publishes it as
-`https://s3.bresilla.com`; NetBird peers reach the API at
+`https://storage.bresilla.com`. Existing S3 clients can also use `s3.bresilla.com`. NetBird peers reach the API at
 `http://hive.netbird:9000`, which avoids Cloudflare's 100 MB upload cap.
 
 People sign in to the console with id.bresilla.com: `s3_users` get RustFS's
@@ -153,7 +153,7 @@ certificate in the user trust store.
 
 `services/tunnel/host.nix` runs the locally managed tunnel `hive-nix`; services add their
 hostnames to its `ingress`: `git.bresilla.com` and `ssh-git.bresilla.com`
-(gitea), `cache.bresilla.com` (the cache container), `s3.bresilla.com` (the s3
+(gitea), `cache.bresilla.com` (the cache container), `storage.bresilla.com` and `s3.bresilla.com` (the s3
 container). Machines reach gitea's SSH
 through `cloudflared access ssh`, set in `shared/system/remote.nix`.
 
@@ -162,7 +162,7 @@ through `cloudflared access ssh`, set in `shared/system/remote.nix`.
 | What | Where | Recreate |
 | --- | --- | --- |
 | Tunnel credentials | `/var/lib/cloudflared-hive-nix.json` (root, 0400) | `cloudflared tunnel token --cred-file <file> hive-nix` after `cloudflared tunnel login` |
-| Tunnel `hive-nix` and the DNS records `git`, `ssh-git`, `cache`, `s3` | Cloudflare | `cloudflared tunnel create hive-nix`, then `cloudflared tunnel route dns hive-nix <name>.bresilla.com`; a new tunnel has a new ID for `tunnel.id` in `devices/hive` |
+| Tunnel `hive-nix` and the DNS records `git`, `ssh-git`, `cache`, `storage`, `s3` | Cloudflare | `cloudflared tunnel create hive-nix`, then `cloudflared tunnel route dns hive-nix <name>.bresilla.com`; a new tunnel has a new ID for `tunnel.id` in `devices/hive` |
 | Gitea database, accounts, secret keys | the container on hive; nightly copy on nest | see Gitea above |
 | People, passkeys, groups and sign-in clients of id | Kanidm's database in the id container; nightly copy on nest | see id above; the sites' login secrets are remade by `oidc-secrets` |
 | NetBird setup key, `ci` group and its policy (ci → hive TCP 8080) | NetBird dashboard | recreate; the key is ephemeral and reusable |

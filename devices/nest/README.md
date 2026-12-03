@@ -32,7 +32,7 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
 | `/data/cache` | the cache's databases and pins, nightly copies (3 days) | atticd, 527289 |
 | `/data/cache-chunks` | the cache's chunk files, mounted inside `cache/data/storage`; not backed up, CI pushes builds again | atticd, 527289 |
 | `/data/id` | Kanidm's nightly backups in `data/kanidm` (3 days) | root |
-| `/data/s3` | s3.bresilla.com's buckets and RustFS's metadata | rustfs, 527290 |
+| `/data/s3` | storage.bresilla.com's buckets and RustFS's metadata | rustfs, 527290 |
 | `/data/build` | build.bresilla.com's nightly database copies (3 days) | root |
 | `/data/vault` | the vault's nightly database copies (3 days) | root |
 | `/data/net` | innernet's encrypted database copies (3 days) and server key | root |

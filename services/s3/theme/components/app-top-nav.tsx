@@ -9,6 +9,7 @@ import navs from "@/config/navs"
 import { usePermissions } from "@/hooks/use-permissions"
 import { canAccessDashboardRoute } from "@/lib/dashboard-route-meta"
 import { getIconComponent } from "@/lib/icon-map"
+import { getThemeManifest } from "@/lib/theme/manifest"
 import { getVisibleNavigation, groupNavigation, isNavigationItemActive } from "@/lib/sidebar-navigation"
 
 export function AppTopNav() {
@@ -39,7 +40,7 @@ export function AppTopNav() {
       <div className="service-context">
         <div className="service-width service-title">
           {Icon && <Icon aria-hidden />}
-          <span>s3</span><span aria-hidden>/</span><TopNavBreadcrumb />
+          <span>{getThemeManifest().brand.name}</span><span aria-hidden>/</span><TopNavBreadcrumb />
         </div>
         {section && (
           <nav className="ui secondary pointing menu" aria-label={t(section.label)}>

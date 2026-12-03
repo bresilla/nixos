@@ -58,7 +58,7 @@ export const SERVICES: readonly ServiceEntry[] = [
   { id: "git", name: "git", host: "git.bresilla.com", url: "https://git.bresilla.com/", icon: "repo", scope: "public", description: "Repositories & wikis" },
   { id: "build", name: "build", host: "build.bresilla.com", url: "https://build.bresilla.com/", icon: "builds", scope: "public", description: "CI builds & builders" },
   { id: "cache", name: "cache", host: "cache.bresilla.com", url: "https://cache.bresilla.com/", icon: "database", scope: "public", description: "Nix binary caches" },
-  { id: "s3", name: "s3", host: "s3.bresilla.com", url: "https://s3.bresilla.com/", icon: "box", scope: "public", description: "Object storage" },
+  { id: "storage", name: "storage", host: "storage.bresilla.com", url: "https://storage.bresilla.com/", icon: "box", scope: "public", description: "S3 object storage" },
   { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "public", description: "Web & local search" },
   { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "public", description: "Identity & passkeys" },
   { id: "work", name: "work", host: "work.bresilla.com", url: "https://work.bresilla.com/", icon: "check", scope: "overlay", description: "Projects, tasks & agents" },

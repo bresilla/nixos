@@ -1,3 +1,10 @@
+:root {
+  --service-surface: color-mix(in srgb, var(--site-accent) var(--tint), light-dark(#fff, #161718));
+  --service-field: color-mix(in srgb, var(--site-accent) var(--tint), light-dark(#fff, #191a1c));
+  --service-toolbar: color-mix(in srgb, var(--site-accent) calc(var(--tint) * 2), light-dark(#f1f3f5, #1b1c1e));
+  --service-edge: color-mix(in srgb, var(--site-accent) 25%, light-dark(#d0d7de, #3f4248));
+  --site-header-bg: color-mix(in srgb, var(--site-accent) calc(var(--tint) * 2.5), light-dark(#f6f7fa, #18191b));
+}
 .service-sections {
   min-width: 0;
   flex: 1;
@@ -6,11 +13,11 @@
 }
 .service-sections > * { flex: none; }
 .service-context {
-  --color-secondary: var(--line);
+  --color-secondary: var(--service-edge);
   --color-text: var(--fg);
   --color-text-light-2: var(--mute);
   flex: none;
-  background: color-mix(in srgb, var(--site-accent) 5%, var(--bg));
+  background: color-mix(in srgb, var(--site-accent) calc(var(--tint) * 1.5), light-dark(#f9fafb, #1a1b1e));
 }
 .service-context:not(:has(.item)) { border-bottom: 1px solid var(--line); }
 .service-width { width: min(1280px, calc(100% - 32px)); margin-inline: auto; }
@@ -20,6 +27,7 @@
 }
 .service-title > svg { width: 21px; height: 21px; flex: none; }
 .service-title > span[aria-hidden] { color: var(--mute); }
+.service-title > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .service-tab-row { display: flex; overflow-x: auto; scrollbar-width: thin; }
 .service-tab-row .item {
   display: inline-flex; align-items: center; flex: none; gap: 6px; white-space: nowrap;

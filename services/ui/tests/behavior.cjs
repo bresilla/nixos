@@ -19,6 +19,7 @@ const servicesDir = path.resolve(uiDir, '..');
     const surfacesBrandCss = fs.readFileSync(path.join(siteUi, 'surfaces-brand.css'), 'utf8');
     const paletteCss = fs.readFileSync(path.join(siteUi, 'palette.css'), 'utf8');
     const idHeaderCss = fs.readFileSync(path.join(siteUi, 'id-header.css'), 'utf8');
+    const navigationCss = fs.readFileSync(path.join(servicesDir, '../packages/shared/service-navigation.css'), 'utf8');
     const logo = fs
       .readFileSync(path.join(siteUi, 'logo.svg'), 'utf8')
       .split('?>')
@@ -245,7 +246,7 @@ const servicesDir = path.resolve(uiDir, '..');
       const vaultAdapter = fs
         .readFileSync(path.join(servicesDir, 'vault/adapter.js'), 'utf8')
         .replaceAll('@LOGO@', JSON.stringify(logo));
-      const vaultCss = tokensCss + surfacesCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 'vault/vault.css'), 'utf8');
+      const vaultCss = tokensCss + surfacesCss + idHeaderCss + navigationCss + fs.readFileSync(path.join(servicesDir, 'vault/vault.css'), 'utf8');
       const navigation = fs.readFileSync(path.join(servicesDir, 'vault/navigation.js'), 'utf8');
       const context = await browser.newContext();
       await context.route('https://vault.bresilla.com/**', (r) =>
@@ -268,7 +269,9 @@ const servicesDir = path.resolve(uiDir, '..');
           <bit-side-nav><bit-nav-group>
             <a data-testid="nav-item-interactive" href="#/settings">Settings</a>
             <div role="group"><a data-testid="nav-item-interactive" href="#/settings/security">Security</a></div>
-          </bit-nav-group></bit-side-nav><main id="main-content"></main></div></bit-layout>`;
+          </bit-nav-group></bit-side-nav><main id="main-content">
+          <app-header><app-account-menu><button>Account</button></app-account-menu></app-header>
+          </main></div></bit-layout>`;
       });
       await sections.getByRole('link', { name: 'Settings' }).click();
       const security = page.getByRole('navigation', { name: 'Settings pages' }).getByRole('link', { name: 'Security' });
@@ -276,8 +279,10 @@ const servicesDir = path.resolve(uiDir, '..');
       await page.waitForSelector('.service-tab-row [aria-current="page"]');
       assert.equal(await security.getAttribute('aria-current'), 'page');
       assert.equal(await page.locator('bit-side-nav').isVisible(), false);
+      assert.equal(await page.locator('header.site app-account-menu button').textContent(), 'Account');
       await page.locator('app-root').evaluate(root => root.replaceChildren());
       await sections.getByRole('link').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('header.site app-account-menu').count(), 0);
       await page.locator('header.site .site-switch-btn').click();
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
       assert.deepEqual(errors, []);
@@ -289,19 +294,19 @@ const servicesDir = path.resolve(uiDir, '..');
       const s3Adapter = fs
         .readFileSync(path.join(servicesDir, 's3/theme/adapter.js'), 'utf8')
         .replaceAll('@LOGO@', JSON.stringify(logo));
-      const s3Css = tokensCss + surfacesBrandCss + idHeaderCss + fs.readFileSync(path.join(servicesDir, 's3/theme/console.css'), 'utf8');
+      const s3Css = tokensCss + surfacesBrandCss + idHeaderCss + navigationCss + fs.readFileSync(path.join(servicesDir, 's3/theme/console.css'), 'utf8');
       const context = await browser.newContext();
-      await context.route('https://s3.bresilla.com/**', (r) =>
+      await context.route('https://storage.bresilla.com/**', (r) =>
         r.fulfill({
           contentType: 'text/html; charset=utf-8',
-          body: `<!doctype html><html class="dark"><head><meta charset="utf-8"><title>RustFS Console</title><link rel="icon" href="data:image/svg+xml,"><style>${s3Css}</style><script>${themeJs}\n${s3Adapter}</script></head><body><header class="site"><button type="button" class="site-logo site-switch-btn" data-site-switcher>${logo}</button><a href="/">s3</a></header><main><h1>Buckets</h1></main></body></html>`,
+          body: `<!doctype html><html class="dark"><head><meta charset="utf-8"><title>RustFS Console</title><link rel="icon" href="data:image/svg+xml,"><style>${s3Css}</style><script>${themeJs}\n${s3Adapter}</script></head><body><header class="site"><button type="button" class="site-logo site-switch-btn" data-site-switcher>${logo}</button><a href="/">storage</a></header><main><h1>Buckets</h1></main></body></html>`,
         }),
       );
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto('https://s3.bresilla.com/');
-      assert.equal(await page.title(), 'Buckets · s3');
+      await page.goto('https://storage.bresilla.com/');
+      assert.equal(await page.title(), 'Buckets · storage');
       const props = await page.evaluate(() => ({
         brand: document.documentElement.style.getPropertyValue('--brand'),
         accentInline: document.documentElement.style.getPropertyValue('--accent'),

@@ -3,8 +3,8 @@
   "id": "bresilla",
   "name": "bresilla",
   "brand": {
-    "name": "s3",
-    "shortName": "s3",
+    "name": "storage",
+    "shortName": "storage",
     "description": "Buckets on hive."
   },
   "assets": {

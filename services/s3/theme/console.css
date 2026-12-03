@@ -1,6 +1,6 @@
 /* RustFS shadcn token mappings over shared surfaces-brand.css. */
 :root, .dark {
-  --surface: var(--raised);
+  --surface: var(--service-surface);
   --background: var(--page);
   --foreground: var(--fg);
   --card: var(--surface);
@@ -11,12 +11,12 @@
   --primary-foreground: var(--on-accent);
   --secondary: var(--panel);
   --secondary-foreground: var(--fg);
-  --muted: var(--panel);
+  --muted: var(--service-toolbar);
   --muted-foreground: var(--mute);
   --accent: color-mix(in srgb, var(--brand) var(--site-hover-tint), var(--bg));
   --accent-foreground: var(--fg);
-  --border: var(--line);
-  --input: color-mix(in srgb, var(--brand) 40%, transparent);
+  --border: var(--service-edge);
+  --input: var(--service-edge);
   --ring: var(--brand);
   --radius: 8px;
   --chart-1: var(--brand);
@@ -66,8 +66,12 @@ header.site .site-account svg { display: none; }
 .site-body [data-slot="dialog-content"], .site-body [data-slot="popover-content"], .site-body [data-slot="dropdown-menu-content"] {
   border-radius: 12px !important; }
 .site-body main .border.rounded-none:has(table) { overflow: hidden; }
-.site-body main h1 { font-size: 30px !important; line-height: 1.2; font-weight: normal !important; letter-spacing: -0.01em; }
-.site-body main table th { font-weight: normal; letter-spacing: 0.06em; color: var(--mute); }
+.site-body main.service-width { padding-block: 16px 32px; }
+.site-body main h1 { font-size: 20px !important; line-height: 1.45; font-weight: normal !important; letter-spacing: 0; }
+.site-body main table { background: var(--service-surface); font-size: var(--site-font-size); }
+.site-body main table th { height: 36px; background: var(--service-toolbar); font-weight: normal; color: var(--mute); }
+.site-body main table td { padding-block: 8px; }
+.site-body main input:not([type=checkbox],[type=radio]), .site-body main textarea { background-color: var(--service-field); }
 
 /* Sign in: the same framed card as id's and the vault's, with room inside and a soft shadow. */
 .site-login { display: flex; justify-content: center; padding: 96px 24px 64px; }

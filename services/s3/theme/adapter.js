@@ -4,5 +4,5 @@
   const tint = () => BresillaUI.icon(logo);
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", tint);
   else tint();
-  BresillaUI.title("s3", () => document.querySelector("main h1, .site-login-card h1")?.firstChild?.textContent || "", { page: true });
+  BresillaUI.title("storage", () => document.querySelector("main h1, .site-login-card h1")?.firstChild?.textContent || "", { page: true });
 })();

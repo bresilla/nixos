@@ -34,7 +34,7 @@ Cloudflare tunnel; vault, cert, status and net are NetBird-only.
 | cache | cache.bresilla.com |
 | ci | build.bresilla.com |
 | id | id.bresilla.com |
-| s3 | s3.bresilla.com |
+| storage (S3) | storage.bresilla.com |
 | vault | vault.bresilla.com |
 | ca | cert.bresilla.com |
 | net | net.bresilla.com |

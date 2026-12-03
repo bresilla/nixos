@@ -46,8 +46,8 @@ in {
           for p in "$@"; do [ -e "$p" ] && have+=("''${p#/}"); done
           [ ''${#have[@]} -gt 0 ] || { echo "$name: nothing there yet"; return; }
           plain=$(tar -C / --sort=name --mtime=@0 --numeric-owner -cf - "''${have[@]}" | base64 -w0)
-          sum=$(printf '%s' "$plain" | sha256sum | cut -d' ' -f1)
-          [ "$(cat ${state}/$name 2>/dev/null)" = "$sum" ] && return
+          sum="${builtins.hashString "sha256" (builtins.toJSON cfg.recipients)}:$(printf '%s' "$plain" | sha256sum | cut -d' ' -f1)"
+          [ -s ${out}/$name.age ] && [ "$(cat ${state}/$name 2>/dev/null)" = "$sum" ] && return
           printf '%s\n' "$plain" | age ${encrypt} -o ${out}/$name.age.new
           chmod 0644 ${out}/$name.age.new
           mv ${out}/$name.age.new ${out}/$name.age

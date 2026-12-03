@@ -8,19 +8,23 @@ host=${1:-hive}
 address=${2:-$host.netbird}
 store=$(gopass config mounts.path 2>/dev/null || echo "$HOME/.local/share/pass")
 dir="$store/services/$host/keep"
+[[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
 
 mkdir -p "$dir"
-for remote in $(ssh "$address" 'ls /var/lib/server-keep/*.age'); do
-  name=$(basename "$remote")
-  scp -q "$address:$remote" "$dir/$name.new"
-  if cmp -s "$dir/$name.new" "$dir/$name" 2>/dev/null; then rm "$dir/$name.new"; else mv "$dir/$name.new" "$dir/$name"; fi
+stage=$(mktemp -d "$(git -C "$store" rev-parse --absolute-git-dir)/keep-import.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+scp -q "$address:/var/lib/server-keep/*.age" "$stage/"
+bash "$(dirname "$0")/check-exports.sh" "$store/.age-recipients" "$stage"/*.age
+for file in "$stage"/*.age; do
+  mv -fT -- "$file" "$dir/${file##*/}"
 done
 
-git -C "$store" add "services/$host/keep"
-if git -C "$store" diff --cached --quiet; then
+path="services/$host/keep"
+git -C "$store" add -- "$path"
+if git -C "$store" diff --cached --quiet -- "$path"; then
   echo "gopass already holds $host's latest secrets"
 else
-  git -C "$store" commit -q -m "Save $host's secrets"
+  git -C "$store" -c commit.gpgsign=false commit -q -m "chore(secrets): back up $host" -- "$path"
   git -C "$store" push -q
   echo "saved $(ls "$dir" | sed 's/\.age$//' | tr '\n' ' ')in services/$host/keep/"
 fi

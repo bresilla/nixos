@@ -137,8 +137,8 @@ in
         cp ${conf} "$work/server"
         for f in db:dump server:server; do
           name=''${f%%:*} src=$work/''${f#*:}
-          sum=$(sha256sum < "$src" | cut -d' ' -f1)
-          [ "$(cat ${backup}/$name.sum 2>/dev/null)" = "$sum" ] && continue
+          sum="${builtins.hashString "sha256" (builtins.toJSON cfg.backup.recipients)}:$(sha256sum < "$src" | cut -d' ' -f1)"
+          [ -s ${backup}/$name.age ] && [ "$(cat ${backup}/$name.sum 2>/dev/null)" = "$sum" ] && continue
           age ${encrypt} -o ${backup}/$name.age.new "$src"
           mv ${backup}/$name.age.new ${backup}/$name.age
           echo "$sum" > ${backup}/$name.sum

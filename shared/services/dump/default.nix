@@ -99,10 +99,10 @@ in {
           cd /var/lib/dump
           set -- manager
           [ -e rclone.conf ] && set -- "$@" rclone.conf
-          sum=$(tar -c --sort=name --mtime=@0 --owner=0 --group=0 --exclude='*.new' "$@" | sha256sum)
+          sum="${builtins.hashString "sha256" (builtins.toJSON cfg.manager.keep.recipients)}:$(tar -c --sort=name --mtime=@0 --owner=0 --group=0 --exclude='*.new' --exclude=manager/kept.sum "$@" | sha256sum)"
           [ "$sum" = "$(cat ${home}/kept.sum 2>/dev/null)" ] && [ -e ${cfg.manager.keep.to}/dump.tar.age ] && exit 0
           install -d -m 0700 ${cfg.manager.keep.to}
-          tar -c --exclude='*.new' "$@" | age ${lib.concatMapStringsSep " " (r: "-r ${lib.escapeShellArg r}") cfg.manager.keep.recipients} -o ${cfg.manager.keep.to}/dump.tar.age.new
+          tar -c --exclude='*.new' --exclude=manager/kept.sum "$@" | age ${lib.concatMapStringsSep " " (r: "-r ${lib.escapeShellArg r}") cfg.manager.keep.recipients} -o ${cfg.manager.keep.to}/dump.tar.age.new
           mv ${cfg.manager.keep.to}/dump.tar.age.new ${cfg.manager.keep.to}/dump.tar.age
           echo "$sum" > ${home}/kept.sum
         '';

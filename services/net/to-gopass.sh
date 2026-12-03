@@ -8,14 +8,14 @@ dir="$store/services/gate/innernet/$net"
 [[ "$net" =~ ^skynet[0-9]+$ ]]
 
 mkdir -p "$dir"
+stage=$(mktemp -d "$(git -C "$store" rev-parse --absolute-git-dir)/net-import.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
 for name in server db oidc; do
-  scp -q "$host:/var/lib/nixos-containers/innernet/var/lib/net-export/$net/$name.age" "$dir/$name.age.new"
-  grep -aFxq -m1 'age-encryption.org/v1' "$dir/$name.age.new"
-  if cmp -s "$dir/$name.age.new" "$dir/$name.age" 2>/dev/null; then
-    rm "$dir/$name.age.new"
-  else
-    mv "$dir/$name.age.new" "$dir/$name.age"
-  fi
+  scp -q "$host:/var/lib/nixos-containers/innernet/var/lib/net-export/$net/$name.age" "$stage/$name.age"
+done
+bash "$(dirname "$0")/../keep/check-exports.sh" "$store/.age-recipients" "$stage"/*.age
+for name in server db oidc; do
+  mv -fT -- "$stage/$name.age" "$dir/$name.age"
 done
 
 path="services/gate/innernet/$net"

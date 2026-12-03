@@ -9,8 +9,8 @@ export function SiteHeader({ children }: { children?: ReactNode }) {
         <span className="gate-logo" aria-hidden="true" />
       </button>
       <Link to="/">gate</Link>
-      {children}
-      <a className="gate-source" href="https://git.bresilla.com/bresilla/nixos/src/branch/main/packages/compiled/tunnet">Source</a>
+      <nav aria-label="Gate"><a href="https://git.bresilla.com/bresilla/nixos/src/branch/main/packages/compiled/tunnet">Source</a></nav>
+      <div className="who">{children}</div>
     </header>
   );
 }

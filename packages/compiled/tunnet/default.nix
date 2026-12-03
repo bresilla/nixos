@@ -35,6 +35,7 @@ in stdenvNoCC.mkDerivation {
     export HOME="$TMPDIR"
     cp -R --no-preserve=mode ${dependencies} node_modules
     cp ${./site-header.tsx} apps/dashboard/src/components/app/site-header.tsx
+    cp ${./workspace.tsx} apps/dashboard/src/components/app/workspace.tsx
     cp ${./gate.css} apps/dashboard/public/gate.css
     cp ${./theme-init.js} apps/dashboard/public/theme-init.js
     cp ${./migrate.ts} packages/db/migrate.ts

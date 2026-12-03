@@ -1,20 +1,20 @@
 html:root {
   --background: var(--page);
   --foreground: var(--fg);
-  --card: var(--bg);
+  --card: color-mix(in srgb, var(--brand) var(--tint), light-dark(#fff, #161718));
   --card-foreground: var(--fg);
-  --popover: var(--bg);
+  --popover: var(--card);
   --popover-foreground: var(--fg);
   --primary: var(--brand);
   --primary-foreground: var(--on-accent);
   --accent: var(--panel);
   --accent-foreground: var(--fg);
-  --secondary: var(--raised);
+  --secondary: color-mix(in srgb, var(--brand) var(--tint), light-dark(#f8f9fb, #191a1c));
   --secondary-foreground: var(--fg);
-  --muted: var(--raised);
+  --muted: color-mix(in srgb, var(--brand) calc(var(--tint) * 2), light-dark(#f1f3f5, #1b1c1e));
   --muted-foreground: var(--mute);
-  --border: var(--line);
-  --input: var(--line-strong);
+  --border: color-mix(in srgb, var(--brand) 25%, light-dark(#d0d7de, #3f4248));
+  --input: var(--border);
   --ring: var(--brand);
   --sidebar: var(--raised);
   --sidebar-foreground: var(--fg);
@@ -26,11 +26,18 @@ html:root {
   --sidebar-border: var(--line);
   --hub: var(--brand);
   --radius: var(--site-radius);
+  --site-header-bg: color-mix(in srgb, var(--brand) calc(var(--tint) * 2.5), light-dark(#f6f7fa, #18191b));
+  --gate-band: color-mix(in srgb, var(--brand) calc(var(--tint) * 1.5), light-dark(#f9fafb, #1a1b1e));
 }
 body, .font-sans, .font-heading, .font-display { font-family: var(--site-font); }
 code, pre, .font-mono { font-family: var(--site-code-font); }
 header.site { position: relative; z-index: 30; flex: none; }
-header.site > a.gate-source { margin-left: auto; font-size: var(--site-font-tiny); color: var(--mute); }
+.gate-account {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 16rem; padding: 3px 8px;
+  min-height: var(--site-nav-height); border-radius: var(--site-radius); cursor: pointer;
+}
+.gate-account:hover, .gate-account[aria-expanded="true"] { background: var(--hover); }
+.gate-account > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .gate-logo {
   width: var(--site-logo-size);
   height: var(--site-logo-size);
@@ -46,9 +53,74 @@ header.site > a.gate-source { margin-left: auto; font-size: var(--site-font-tiny
   border-radius: var(--site-radius-large);
   background: var(--card);
 }
-.gate-auth h1 { font-size: 1.65rem; font-weight: 600; letter-spacing: -.04em; }
+.gate-auth h1 {
+  margin: calc(-1 * clamp(1.25rem, 4vw, 2rem)) calc(-1 * clamp(1.25rem, 4vw, 2rem)) 1.25rem;
+  border-bottom: 1px solid var(--border); background: var(--muted);
+  padding: .8rem 1.25rem; font-size: 1.15rem; font-weight: 600;
+}
+.gate-auth { overflow: hidden; border-color: var(--border); }
 .gate-auth [role="tablist"] { margin-bottom: 1rem; }
 .mesh-surface, .dark .mesh-surface {
   background-color: var(--background);
   background-image: radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0);
+}
+.gate-workspace { min-height: 100dvh; background: var(--background); }
+.gate-container { width: min(1280px, calc(100% - 32px)); margin-inline: auto; min-width: 0; }
+.gate-band { flex: none; background: var(--gate-band); border-bottom: 1px solid var(--border); }
+.gate-context {
+  display: flex; align-items: center; gap: 8px; min-height: 42px; padding-top: 4px;
+  font-size: 16px; font-weight: 600;
+}
+.gate-context > svg { flex: none; color: var(--mute); }
+.gate-context > a:hover { color: var(--accent-ink); text-decoration: underline; }
+.gate-context .gate-slash { color: var(--mute); font-weight: 400; }
+.gate-context > :last-child { font: inherit; padding-inline: 0; }
+.gate-tabs, .gate-subtabs {
+  display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+}
+.gate-tabs { gap: 2px; }
+.gate-tabs a, .gate-subtabs a {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding-inline: 12px; color: var(--mute); text-decoration: none;
+  white-space: nowrap; font-size: var(--site-font-size);
+}
+.gate-tabs a { border-bottom: 2px solid transparent; }
+.gate-tabs a:hover, .gate-subtabs a:hover { color: var(--fg); background: var(--hover); }
+.gate-tabs a[data-selected] { color: var(--fg); border-bottom-color: var(--brand); }
+.gate-tab-icon { width: 16px; height: 16px; flex: none; }
+.gate-tabs a:focus-visible, .gate-subtabs a:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
+.gate-count { border-radius: 999px; padding-inline: 6px; background: var(--panel); font-size: var(--site-font-tiny); }
+.gate-content { padding-block: 14px 28px; }
+.gate-subtabs {
+  margin-bottom: 14px; background: var(--card);
+  border: 1px solid var(--border); border-radius: var(--site-radius-small);
+}
+.gate-subtabs a { min-height: 32px; height: auto; flex: 1 0 auto; font-size: var(--site-font-small); }
+.gate-subtabs a[data-selected] { background: var(--muted); color: var(--fg); font-weight: 600; }
+.gate-page > * + * { margin-top: 16px; }
+.gate-page [data-gate-page-header] h1 { font-size: 1.25rem; line-height: 1.45; }
+.gate-page [data-gate-toolbar] {
+  gap: 8px; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: var(--site-radius); background: var(--muted);
+}
+.gate-page [data-slot="table"] { background: var(--card); font-size: var(--site-font-small); }
+.gate-page [data-slot="table-header"] { background: var(--muted); }
+.gate-page [data-slot="table-head"] { height: 36px; }
+.gate-page [data-slot="table-cell"] { padding: 7px 10px; }
+.gate-page [data-slot="card"], .gate-page [data-gate-empty] {
+  border: 1px solid var(--border); border-radius: var(--site-radius); background: var(--card); box-shadow: none;
+}
+.gate-page [data-gate-empty] { padding-block: 2.75rem; }
+.gate-map-view { display: flex; flex-direction: column; height: 100dvh; }
+.gate-map-view .gate-content { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: 14px; }
+.gate-map-view .gate-subtabs { flex: none; }
+.gate-map {
+  display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--site-radius);
+}
+@media (max-width: 640px) {
+  .gate-container { width: calc(100% - 20px); }
+  .gate-tabs a, .gate-subtabs a { min-height: 42px; padding-inline: 10px; }
+  .gate-account > span:last-child { display: none; }
+  .gate-content { padding-top: 10px; }
 }

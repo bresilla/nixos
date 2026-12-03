@@ -1,53 +1,226 @@
 diff --git a/apps/dashboard/src/components/app/app-shell.tsx b/apps/dashboard/src/components/app/app-shell.tsx
-index 41cd66f..3d599de 100644
+index 41cd66f..43d5df0 100644
 --- a/apps/dashboard/src/components/app/app-shell.tsx
 +++ b/apps/dashboard/src/components/app/app-shell.tsx
-@@ -1,3 +1,4 @@
-+import { SiteHeader } from "@/components/app/site-header";
+@@ -1,14 +1,6 @@
  import { useRouterState } from "@tanstack/react-router";
- import { Separator } from "@tunnet/ui/components/separator";
- import {
-@@ -33,13 +34,13 @@ export function AppShell({ children }: AppShellProps) {
-     <SidebarProvider className="h-svh overflow-hidden">
-       <AppSidebar />
-       <SidebarInset className="min-h-0 overflow-hidden">
+-import { Separator } from "@tunnet/ui/components/separator";
+-import {
+-  SidebarInset,
+-  SidebarProvider,
+-  SidebarTrigger,
+-} from "@tunnet/ui/components/sidebar";
+-import { cn } from "@tunnet/ui/lib/utils";
+ import type { ReactNode } from "react";
+-import { AppSidebar } from "@/components/app/app-sidebar";
+-import { OrgSwitcher } from "@/components/app/org-switcher";
++import { OrganizationWorkspace } from "@/components/app/workspace";
+ import { usePresenceStream } from "@/hooks/use-presence-stream";
+ import { useActiveOrganization } from "@/lib/auth-client";
+ 
+@@ -29,34 +21,5 @@ export function AppShell({ children }: AppShellProps) {
+   const pathname = useRouterState({ select: (s) => s.location.pathname });
+   const canvasMode = useCanvasMode(pathname);
+ 
+-  return (
+-    <SidebarProvider className="h-svh overflow-hidden">
+-      <AppSidebar />
+-      <SidebarInset className="min-h-0 overflow-hidden">
 -        <header className="z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border/80 bg-background px-4 sm:px-6">
-+        <SiteHeader>
-           <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
-           <Separator orientation="vertical" className="hidden h-5 sm:block" />
-           <div className="flex min-w-0 flex-1 items-center">
-             <OrgSwitcher />
-           </div>
+-          <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
+-          <Separator orientation="vertical" className="hidden h-5 sm:block" />
+-          <div className="flex min-w-0 flex-1 items-center">
+-            <OrgSwitcher />
+-          </div>
 -        </header>
-+        </SiteHeader>
-         <main
-           className={cn(
-             "min-h-0 flex-1",
+-        <main
+-          className={cn(
+-            "min-h-0 flex-1",
+-            canvasMode ? "overflow-hidden" : "overflow-y-auto",
+-          )}
+-        >
+-          <div
+-            className={cn(
+-              canvasMode
+-                ? "flex h-full min-h-0 w-full flex-col"
+-                : "mx-auto w-full max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8",
+-            )}
+-          >
+-            {children}
+-          </div>
+-        </main>
+-      </SidebarInset>
+-    </SidebarProvider>
+-  );
++  return <OrganizationWorkspace orgId={activeOrg?.id} canvas={canvasMode}>{children}</OrganizationWorkspace>;
+ }
+diff --git a/apps/dashboard/src/components/app/app-sidebar.tsx b/apps/dashboard/src/components/app/app-sidebar.tsx
+index 5c49afc..5d6e1a5 100644
+--- a/apps/dashboard/src/components/app/app-sidebar.tsx
++++ b/apps/dashboard/src/components/app/app-sidebar.tsx
+@@ -56,14 +56,14 @@ type NavSection = {
+   defaultOpen?: boolean;
+ };
+ 
+-const overviewItem: NavItem = {
++export const overviewItem: NavItem = {
+   to: "/",
+   label: "Overview",
+   icon: HiOutlineChartBarSquare,
+   exact: true,
+ };
+ 
+-const navSections: NavSection[] = [
++export const navSections: NavSection[] = [
+   {
+     id: "mesh",
+     label: "Mesh",
 diff --git a/apps/dashboard/src/components/app/cloud-shell.tsx b/apps/dashboard/src/components/app/cloud-shell.tsx
-index afbf46b..b38d738 100644
+index afbf46b..33464c9 100644
 --- a/apps/dashboard/src/components/app/cloud-shell.tsx
 +++ b/apps/dashboard/src/components/app/cloud-shell.tsx
-@@ -1,3 +1,4 @@
-+import { SiteHeader } from "@/components/app/site-header";
- import { Separator } from "@tunnet/ui/components/separator";
- import {
-   SidebarInset,
-@@ -16,13 +17,13 @@ export function CloudShell({ children }: CloudShellProps) {
-     <SidebarProvider className="h-svh overflow-hidden">
-       <CloudSidebar />
-       <SidebarInset className="min-h-0 overflow-hidden">
+@@ -1,34 +1 @@
+-import { Separator } from "@tunnet/ui/components/separator";
+-import {
+-  SidebarInset,
+-  SidebarProvider,
+-  SidebarTrigger,
+-} from "@tunnet/ui/components/sidebar";
+-import type { ReactNode } from "react";
+-import { CloudSidebar } from "@/components/app/cloud-sidebar";
+-
+-type CloudShellProps = {
+-  children: ReactNode;
+-};
+-
+-export function CloudShell({ children }: CloudShellProps) {
+-  return (
+-    <SidebarProvider className="h-svh overflow-hidden">
+-      <CloudSidebar />
+-      <SidebarInset className="min-h-0 overflow-hidden">
 -        <header className="z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border/80 bg-background px-4 sm:px-6">
-+        <SiteHeader>
-           <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
-           <Separator orientation="vertical" className="hidden h-5 sm:block" />
-           <div className="flex min-w-0 flex-1 items-center gap-2">
-             <p className="text-sm font-medium">Tunnet Cloud</p>
-           </div>
+-          <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
+-          <Separator orientation="vertical" className="hidden h-5 sm:block" />
+-          <div className="flex min-w-0 flex-1 items-center gap-2">
+-            <p className="text-sm font-medium">Tunnet Cloud</p>
+-          </div>
 -        </header>
-+        </SiteHeader>
-         <main className="min-h-0 flex-1 overflow-y-auto">
-           <div className="mx-auto w-full max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-             {children}
+-        <main className="min-h-0 flex-1 overflow-y-auto">
+-          <div className="mx-auto w-full max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+-            {children}
+-          </div>
+-        </main>
+-      </SidebarInset>
+-    </SidebarProvider>
+-  );
+-}
++export { CloudWorkspace as CloudShell } from "@/components/app/workspace";
+diff --git a/apps/dashboard/src/components/app/cloud-sidebar.tsx b/apps/dashboard/src/components/app/cloud-sidebar.tsx
+index b1d3903..1f36210 100644
+--- a/apps/dashboard/src/components/app/cloud-sidebar.tsx
++++ b/apps/dashboard/src/components/app/cloud-sidebar.tsx
+@@ -33,7 +33,7 @@ type CloudNavItem = {
+   disabled?: boolean;
+ };
+ 
+-const cloudNav: CloudNavItem[] = [
++export const cloudNav: CloudNavItem[] = [
+   {
+     to: "/cloud",
+     label: "Overview",
+diff --git a/apps/dashboard/src/components/app/empty-state.tsx b/apps/dashboard/src/components/app/empty-state.tsx
+index 26694d2..3e06695 100644
+--- a/apps/dashboard/src/components/app/empty-state.tsx
++++ b/apps/dashboard/src/components/app/empty-state.tsx
+@@ -21,7 +21,7 @@ export function EmptyState({
+   children,
+ }: EmptyStateProps) {
+   return (
+-    <div
++    <div data-gate-empty
+       className={cn(
+         "flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-16 text-center",
+         className,
+diff --git a/apps/dashboard/src/components/app/page-header.tsx b/apps/dashboard/src/components/app/page-header.tsx
+index adbcb6b..c413f61 100644
+--- a/apps/dashboard/src/components/app/page-header.tsx
++++ b/apps/dashboard/src/components/app/page-header.tsx
+@@ -17,7 +17,7 @@ export function PageHeader({
+   dense,
+ }: PageHeaderProps) {
+   return (
+-    <div
++    <div data-gate-page-header
+       className={cn(
+         "flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between",
+         className,
+diff --git a/apps/dashboard/src/components/app/page-toolbar.tsx b/apps/dashboard/src/components/app/page-toolbar.tsx
+index 03e9a29..af2293d 100644
+--- a/apps/dashboard/src/components/app/page-toolbar.tsx
++++ b/apps/dashboard/src/components/app/page-toolbar.tsx
+@@ -26,7 +26,7 @@ export function PageToolbar({
+   className,
+ }: PageToolbarProps) {
+   return (
+-    <div
++    <div data-gate-toolbar
+       className={cn(
+         "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
+         className,
+diff --git a/apps/dashboard/src/components/app/user-menu.tsx b/apps/dashboard/src/components/app/user-menu.tsx
+index b416c4d..4dfc0e5 100644
+--- a/apps/dashboard/src/components/app/user-menu.tsx
++++ b/apps/dashboard/src/components/app/user-menu.tsx
+@@ -14,7 +14,6 @@ import {
+   DropdownMenuSeparator,
+   DropdownMenuTrigger,
+ } from "@tunnet/ui/components/dropdown-menu";
+-import { SidebarMenuButton } from "@tunnet/ui/components/sidebar";
+ import { cn } from "@tunnet/ui/lib/utils";
+ import { CloudIcon, LogOutIcon, UserIcon } from "lucide-react";
+ import { toast } from "sonner";
+@@ -66,34 +65,18 @@ export function UserMenu({ className }: { className?: string }) {
+     <DropdownMenu>
+       <DropdownMenuTrigger
+         render={
+-          <SidebarMenuButton
+-            size="lg"
+-            tooltip={user.name || user.email}
+-            className={cn(
+-              "data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground",
+-              className,
+-            )}
+-          >
+-            <Avatar className="size-8 rounded-lg">
+-              {user.image ? (
+-                <AvatarImage src={user.image} alt={user.name ?? user.email} />
+-              ) : null}
++          <button type="button" className={cn("gate-account", className)} aria-label="Account menu">
++            <Avatar className="size-6 rounded-full">
++              {user.image && <AvatarImage src={user.image} alt="" />}
+               <AvatarFallback>{initials(user.name, user.email)}</AvatarFallback>
+             </Avatar>
+-            <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
+-              <span className="truncate font-medium">
+-                {user.name || "Account"}
+-              </span>
+-              <span className="text-muted-foreground truncate text-xs">
+-                {user.email}
+-              </span>
+-            </div>
+-          </SidebarMenuButton>
++            <span>{user.name || user.email}</span>
++          </button>
+         }
+       />
+       <DropdownMenuContent
+-        side="top"
+-        align="start"
++        side="bottom"
++        align="end"
+         sideOffset={8}
+         className="min-w-56"
+       >
 diff --git a/apps/dashboard/src/routes/__root.tsx b/apps/dashboard/src/routes/__root.tsx
 index 7f8b52b..9de1b54 100644
 --- a/apps/dashboard/src/routes/__root.tsx

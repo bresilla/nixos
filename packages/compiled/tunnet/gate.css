@@ -65,13 +65,22 @@ header.site { position: relative; z-index: 30; flex: none; }
 }
 .gate-workspace { min-height: 100dvh; background: var(--background); }
 .gate-container { width: min(1280px, calc(100% - 32px)); margin-inline: auto; min-width: 0; }
-header.site .gate-nav { display: flex; align-items: center; flex: 1; min-width: 0; }
-header.site .gate-nav nav {
+.gate-nav { display: flex; align-items: center; flex: 1; min-width: 0; }
+.gate-nav nav {
+  display: flex;
   flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
   gap: 1px;
 }
-header.site .gate-nav nav a { flex: none; padding-inline: 8px; gap: 4px; }
+.gate-nav nav a { display: inline-flex; align-items: center; flex: none; gap: 4px; white-space: nowrap; }
+header.site .gate-nav nav a { padding-inline: var(--site-nav-pad); }
 header.site .gate-nav nav a.on { color: var(--fg); box-shadow: inset 0 -2px var(--brand); }
+.gate-page-bar { flex: none; background: var(--card); border-bottom: 1px solid var(--border); }
+.gate-page-bar nav a {
+  min-height: 38px; padding-inline: 12px; color: var(--mute); font-size: var(--site-font-size);
+  border-bottom: 2px solid transparent;
+}
+.gate-page-bar nav a:hover { color: var(--fg); background: var(--hover); }
+.gate-page-bar nav a.on { color: var(--fg); border-color: var(--brand); }
 .gate-scroll {
   display: grid; place-items: center; flex: none; width: 24px; height: var(--site-nav-height);
   border-radius: var(--site-radius-small); color: var(--mute); cursor: pointer;
@@ -102,11 +111,6 @@ header.site .gate-nav nav a.on { color: var(--fg); box-shadow: inset 0 -2px var(
 .gate-map {
   display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--site-radius);
-}
-@media (min-width: 1000px) and (max-width: 1500px) {
-  header.site .gate-nav nav { gap: 0; }
-  header.site .gate-nav nav a { padding-inline: 5px; font-size: var(--site-font-small); }
-  .gate-account > span:last-child { display: none; }
 }
 @media (max-width: 640px) {
   .gate-container { width: calc(100% - 20px); }

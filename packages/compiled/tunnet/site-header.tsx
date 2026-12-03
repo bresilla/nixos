@@ -5,14 +5,24 @@ import { navSections, overviewItem } from "@/components/app/app-sidebar";
 import { cloudNav } from "@/components/app/cloud-sidebar";
 
 type Tab = Pick<typeof overviewItem, "to" | "label" | "exact" | "badge">;
-const pages: Tab[] = [overviewItem, ...navSections.flatMap(section => section.items)];
+const sections: Tab[] = [overviewItem, ...navSections.map(section => ({
+  label: section.label, to: section.items[0].to,
+}))];
 const cloudPages: Tab[] = cloudNav.filter(item => !item.disabled);
+const cloudSections: Tab[] = [...sections, { label: "Cloud", to: "/cloud" }];
 type Counts = { tunnels: number; serves: number };
 
-export function SiteHeader({ children, counts, cloud = false }: { children?: ReactNode; counts?: Counts; cloud?: boolean }) {
-  const tabs = cloud ? cloudPages : pages;
-  const path = useRouterState({ select: state => state.location.pathname.replace(/\/$/, "") || "/" });
-  const current = tabs.find(tab => path === tab.to || (!tab.exact && path.startsWith(tab.to + "/")));
+function matches(tab: Tab, path: string) {
+  return path === tab.to || (!tab.exact && path.startsWith(tab.to + "/"));
+}
+
+function Navigation({ label, tabs, active, counts, level }: {
+  label: string;
+  tabs: Tab[];
+  active?: string;
+  counts?: Counts;
+  level: "section" | "page";
+}) {
   const nav = useRef<HTMLElement>(null);
   const [overflow, setOverflow] = useState(false);
 
@@ -34,7 +44,7 @@ export function SiteHeader({ children, counts, cloud = false }: { children?: Rea
     observer.observe(container);
     measure();
     return () => observer.disconnect();
-  }, [current]);
+  }, [active, tabs]);
 
   function scroll(direction: number) {
     const strip = nav.current;
@@ -42,26 +52,50 @@ export function SiteHeader({ children, counts, cloud = false }: { children?: Rea
   }
 
   return (
-    <header className="site">
-      <button type="button" className="site-logo site-switch-btn" data-site-switcher
-        aria-label="Switch service" title="Switch service (Ctrl+K)">
-        <span className="gate-logo" aria-hidden="true" />
-      </button>
-      <Link to="/">gate</Link>
-      <div className="gate-nav">
-        {overflow && <button className="gate-scroll" type="button" aria-label="Scroll tabs left" onClick={() => scroll(-1)}><ChevronLeft /></button>}
-        <nav ref={nav} aria-label={cloud ? "Cloud administration" : "Dashboard pages"}>
-          {tabs.map(tab => (
-            <Link key={tab.to} to={tab.to} className={tab === current ? "on" : undefined}
-              activeOptions={{ exact: true }} aria-current={tab === current ? "page" : undefined}>
-              {tab.label}
-              {tab.badge && !!counts?.[tab.badge] && <span className="gate-count">{counts[tab.badge]}</span>}
-            </Link>
-          ))}
-        </nav>
-        {overflow && <button className="gate-scroll" type="button" aria-label="Scroll tabs right" onClick={() => scroll(1)}><ChevronRight /></button>}
-      </div>
-      {children && <div className="who">{children}</div>}
-    </header>
+    <div className="gate-nav">
+      {overflow && <button className="gate-scroll" type="button" aria-label={`Scroll ${label} left`} onClick={() => scroll(-1)}><ChevronLeft /></button>}
+      <nav ref={nav} aria-label={label}>
+        {tabs.map(tab => (
+          <Link key={tab.to} to={tab.to} className={tab.to === active ? "on" : undefined}
+            activeOptions={{ exact: true }} aria-current={tab.to === active ? (level === "page" ? "page" : "location") : undefined}>
+            {tab.label}
+            {tab.badge && !!counts?.[tab.badge] && <span className="gate-count">{counts[tab.badge]}</span>}
+          </Link>
+        ))}
+      </nav>
+      {overflow && <button className="gate-scroll" type="button" aria-label={`Scroll ${label} right`} onClick={() => scroll(1)}><ChevronRight /></button>}
+    </div>
+  );
+}
+
+export function SiteHeader({ children, counts, cloud = false }: { children?: ReactNode; counts?: Counts; cloud?: boolean }) {
+  const path = useRouterState({ select: ({ location }) => {
+    const target = location.pathname === "/login" && new URLSearchParams(location.searchStr).get("redirect");
+    return (target || location.pathname).split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
+  } });
+  const section = navSections.find(group => group.items.some(tab => matches(tab, path)));
+  const pages = cloud ? cloudPages : section?.items;
+  const activeSection = cloud ? "/cloud" : section?.items[0].to ?? (path === "/" ? "/" : undefined);
+
+  return (
+    <>
+      <header className="site">
+        <button type="button" className="site-logo site-switch-btn" data-site-switcher
+          aria-label="Switch service" title="Switch service (Ctrl+K)">
+          <span className="gate-logo" aria-hidden="true" />
+        </button>
+        <Link to="/">gate</Link>
+        <Navigation level="section" label="Sections" tabs={cloud ? cloudSections : sections} active={activeSection} />
+        {children && <div className="who">{children}</div>}
+      </header>
+      {pages && (
+        <div className="gate-page-bar">
+          <div className="gate-container">
+            <Navigation level="page" label={cloud ? "Cloud pages" : `${section!.label} pages`}
+              tabs={pages} active={pages.find(tab => matches(tab, path))?.to} counts={counts} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

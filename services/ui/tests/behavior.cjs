@@ -51,7 +51,7 @@ const servicesDir = path.resolve(uiDir, '..');
       await page.goto('https://work.bresilla.com/');
       assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(90 65% 50%)');
 
-      // Re-roll via palette button updates accent, cookie, and favicon live.
+      // Re-rolling the accent updates the favicon live.
       await page.reload();
       await page.evaluate(() => {
         Math.random = () => 0.6;
@@ -62,12 +62,14 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.locator('.site-palette-item[href="https://gate.bresilla.com/"]').count(), 1);
       const backdrop = page.locator('.site-palette-backdrop');
       assert.equal(await backdrop.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
+      assert.equal(await backdrop.evaluate(el => getComputedStyle(el, '::before').opacity), '0.45');
       await page.evaluate(() => BresillaUI.zoom(1.5));
       const panel = await page.locator('.site-palette').boundingBox();
       assert(panel && panel.y >= 0 && panel.y + panel.height <= page.viewportSize().height);
       await page.evaluate(() => BresillaUI.zoom(1));
       assert.equal(await page.locator('.site-palette-here').textContent(), 'here');
-      await page.locator('[data-palette-reroll]').click();
+      assert.equal(await page.locator('.site-palette button').count(), 0);
+      await page.evaluate(() => BresillaUI.reroll());
       assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(216 65% 50%)');
       const afterIcon = await page.locator('link[rel="icon"]').last().getAttribute('href');
       assert.notEqual(beforeIcon, afterIcon, 'reroll updates favicon');
@@ -81,7 +83,7 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
       await page.keyboard.press('Escape');
 
-      // Zoom syncs across *.bresilla.com via cookie, survives reload, and responds to Ctrl+ / Ctrl- / Ctrl+0 & palette controls.
+      // Zoom syncs across subdomains and survives reload.
       await page.keyboard.press('Control+=');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
       assert.equal(await page.evaluate(() => document.documentElement.style.zoom), '1.05');
@@ -91,13 +93,10 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
       await page.reload();
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
-      await page.locator('.site-switch-btn').click();
-      assert.equal(await page.locator('[data-palette-zoom="reset"]').textContent(), '105%');
-      await page.locator('[data-palette-zoom="in"]').click();
-      assert.equal(await page.locator('[data-palette-zoom="reset"]').textContent(), '110%');
-      await page.locator('[data-palette-zoom="reset"]').click();
+      await page.keyboard.press('Control+=');
+      assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.1);
+      await page.keyboard.press('Control+0');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1);
-      await page.keyboard.press('Escape');
 
       // Shared clipboard [data-copy] and custom .pick select.
       await page.evaluate(() => {

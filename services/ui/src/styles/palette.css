@@ -22,7 +22,8 @@
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--site-accent) 30%, transparent);
 }
-.site-switch-btn svg {
+.site-switch-btn svg,
+.site-switch-btn img {
   width: var(--site-logo-size);
   height: var(--site-logo-size);
   display: block;

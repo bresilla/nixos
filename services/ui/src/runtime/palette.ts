@@ -196,17 +196,23 @@ export function bindPaletteShortcuts(): void {
   });
 }
 
-/* Injects a compact switcher button into third-party navbars such as Gitea. */
+/* Moves an anchor's logo into a shared switcher button so the logo opens the palette and the label stays a home link. */
 export function mountSwitcher(anchorSelector: string): HTMLButtonElement | null {
   const anchor = document.querySelector(anchorSelector);
   if (!anchor || anchor.parentElement?.querySelector(".site-switch-btn")) return null;
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "site-switch-btn site-switch-compact item";
+  button.className = "site-logo site-switch-btn";
   button.setAttribute("data-site-switcher", "");
   button.setAttribute("aria-label", "Switch service");
   button.setAttribute("title", "Switch service (Ctrl+K)");
-  button.innerHTML = ICON_WRAP("overview");
+  const mark = anchor.querySelector("img, svg");
+  if (mark) {
+    button.append(mark);
+  } else {
+    button.classList.add("site-switch-compact");
+    button.innerHTML = ICON_WRAP("overview");
+  }
   anchor.before(button);
   return button;
 }

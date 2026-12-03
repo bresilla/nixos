@@ -71,10 +71,6 @@ header.site {
 }
 .gate-auth { overflow: hidden; border-color: var(--border); }
 .gate-auth [role="tablist"] { margin-bottom: 1rem; }
-.mesh-surface, .dark .mesh-surface {
-  background-color: var(--background);
-  background-image: radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0);
-}
 .gate-workspace { min-height: 100dvh; background: var(--background); }
 .gate-container { width: min(1280px, calc(100% - 32px)); margin-inline: auto; min-width: 0; }
 .gate-section {
@@ -135,6 +131,37 @@ header.site {
   display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--site-radius);
 }
+.gate-map .react-flow.mesh-surface {
+  color-scheme: inherit;
+  --bg: inherit;
+  --fg: inherit;
+  --mute: inherit;
+  --tint: inherit;
+  --muted-foreground: color-mix(in srgb, var(--mute) 84%, var(--fg));
+  --xy-background-color: var(--bg);
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--panel);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-button-color: var(--fg);
+  --xy-controls-button-color-hover: var(--accent-ink);
+  --xy-minimap-node-background-color: color-mix(in srgb, var(--accent-ink) 40%, var(--card));
+  --xy-minimap-node-stroke-color: var(--accent-ink);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--mute) 22%, transparent);
+  --xy-minimap-mask-stroke-color: var(--mute);
+  background: var(--bg);
+  color: var(--fg);
+}
+.gate-map .react-flow__background-pattern.dots { fill: color-mix(in srgb, var(--fg) 16%, var(--bg)); }
+.gate-map .react-flow__node-networkGroup > div { background: var(--card); border-color: var(--border); }
+.gate-map .react-flow__node-networkGroup > div > .border-b {
+  background: var(--raised); border-color: var(--border); backdrop-filter: none;
+}
+.gate-map .react-flow__panel > .backdrop-blur { background: var(--card); backdrop-filter: none; }
+.gate-map .react-flow input::placeholder { color: var(--muted-foreground); opacity: 1; }
+.gate-map .react-flow__controls, .gate-map .react-flow__minimap {
+  overflow: hidden; border: 1px solid var(--border); border-radius: var(--site-radius-small);
+}
+.gate-map .react-flow__minimap-mask { fill: var(--xy-minimap-mask-background-color); }
 @media (max-width: 767px) {
   .gate-container { width: calc(100% - 16px); }
   header.site #gate-sections { display: none; }

@@ -221,6 +221,16 @@ index b416c4d..4dfc0e5 100644
          sideOffset={8}
          className="min-w-56"
        >
+@@ -113,6 +96,9 @@ export function UserMenu({ className }: { className?: string }) {
+             <UserIcon className="mr-2 size-4" />
+             Settings
+           </DropdownMenuItem>
++          <DropdownMenuItem render={<a href="https://git.bresilla.com/bresilla/nixos/src/branch/main/packages/compiled/tunnet" />}>
++            Dashboard source code on Git
++          </DropdownMenuItem>
+           {showCloudAdmin ? (
+             <DropdownMenuItem render={<Link to="/cloud" />}>
+               <CloudIcon className="mr-2 size-4" />
 diff --git a/apps/dashboard/src/routes/__root.tsx b/apps/dashboard/src/routes/__root.tsx
 index 7f8b52b..9de1b54 100644
 --- a/apps/dashboard/src/routes/__root.tsx

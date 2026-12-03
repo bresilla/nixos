@@ -27,7 +27,6 @@ html:root {
   --hub: var(--brand);
   --radius: var(--site-radius);
   --site-header-bg: color-mix(in srgb, var(--brand) calc(var(--tint) * 2.5), light-dark(#f6f7fa, #18191b));
-  --gate-band: color-mix(in srgb, var(--brand) calc(var(--tint) * 1.5), light-dark(#f9fafb, #1a1b1e));
 }
 body, .font-sans, .font-heading, .font-display { font-family: var(--site-font); }
 code, pre, .font-mono { font-family: var(--site-code-font); }
@@ -66,37 +65,24 @@ header.site { position: relative; z-index: 30; flex: none; }
 }
 .gate-workspace { min-height: 100dvh; background: var(--background); }
 .gate-container { width: min(1280px, calc(100% - 32px)); margin-inline: auto; min-width: 0; }
-.gate-band { flex: none; background: var(--gate-band); border-bottom: 1px solid var(--border); }
-.gate-context {
-  display: flex; align-items: center; gap: 8px; min-height: 42px; padding-top: 4px;
-  font-size: 16px; font-weight: 600;
+header.site .gate-nav { display: flex; align-items: center; flex: 1; min-width: 0; }
+header.site .gate-nav nav {
+  flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  gap: 1px;
 }
-.gate-context > svg { flex: none; color: var(--mute); }
-.gate-context > a:hover { color: var(--accent-ink); text-decoration: underline; }
-.gate-context .gate-slash { color: var(--mute); font-weight: 400; }
-.gate-context > :last-child { font: inherit; padding-inline: 0; }
-.gate-tabs, .gate-subtabs {
-  display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+header.site .gate-nav nav a { flex: none; padding-inline: 8px; gap: 4px; }
+header.site .gate-nav nav a.on { color: var(--fg); box-shadow: inset 0 -2px var(--brand); }
+.gate-scroll {
+  display: grid; place-items: center; flex: none; width: 24px; height: var(--site-nav-height);
+  border-radius: var(--site-radius-small); color: var(--mute); cursor: pointer;
 }
-.gate-tabs { gap: 2px; }
-.gate-tabs a, .gate-subtabs a {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  height: 40px; padding-inline: 12px; color: var(--mute); text-decoration: none;
-  white-space: nowrap; font-size: var(--site-font-size);
-}
-.gate-tabs a { border-bottom: 2px solid transparent; }
-.gate-tabs a:hover, .gate-subtabs a:hover { color: var(--fg); background: var(--hover); }
-.gate-tabs a[data-selected] { color: var(--fg); border-bottom-color: var(--brand); }
-.gate-tab-icon { width: 16px; height: 16px; flex: none; }
-.gate-tabs a:focus-visible, .gate-subtabs a:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
+.gate-scroll:hover { background: var(--hover); color: var(--fg); }
+.gate-scroll svg { width: 16px; height: 16px; }
+.gate-nav :focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .gate-count { border-radius: 999px; padding-inline: 6px; background: var(--panel); font-size: var(--site-font-tiny); }
+.gate-org { display: flex; min-width: 0; max-width: 9rem; }
+.gate-org > * { min-width: 0; max-width: 100%; }
 .gate-content { padding-block: 14px 28px; }
-.gate-subtabs {
-  margin-bottom: 14px; background: var(--card);
-  border: 1px solid var(--border); border-radius: var(--site-radius-small);
-}
-.gate-subtabs a { min-height: 32px; height: auto; flex: 1 0 auto; font-size: var(--site-font-small); }
-.gate-subtabs a[data-selected] { background: var(--muted); color: var(--fg); font-weight: 600; }
 .gate-page > * + * { margin-top: 16px; }
 .gate-page [data-gate-page-header] h1 { font-size: 1.25rem; line-height: 1.45; }
 .gate-page [data-gate-toolbar] {
@@ -113,14 +99,20 @@ header.site { position: relative; z-index: 30; flex: none; }
 .gate-page [data-gate-empty] { padding-block: 2.75rem; }
 .gate-map-view { display: flex; flex-direction: column; height: 100dvh; }
 .gate-map-view .gate-content { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: 14px; }
-.gate-map-view .gate-subtabs { flex: none; }
 .gate-map {
   display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--site-radius);
 }
+@media (min-width: 1000px) and (max-width: 1500px) {
+  header.site .gate-nav nav { gap: 0; }
+  header.site .gate-nav nav a { padding-inline: 5px; font-size: var(--site-font-small); }
+  .gate-account > span:last-child { display: none; }
+}
 @media (max-width: 640px) {
   .gate-container { width: calc(100% - 20px); }
-  .gate-tabs a, .gate-subtabs a { min-height: 42px; padding-inline: 10px; }
+  header.site .who { gap: 2px; }
+  .gate-org { max-width: 5rem; }
+  .gate-org > span { display: none; }
   .gate-account > span:last-child { display: none; }
   .gate-content { padding-top: 10px; }
 }

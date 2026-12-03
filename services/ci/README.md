@@ -48,8 +48,12 @@ are retained only for rollback and are no longer configuration inputs.
 
 The Hive frontend requires the local SQLite database. Its private
 `/var/lib/muros-ui/frontend.db` preserves original build numbers, unassigned
-systems and machine drafts. Unpinned drafts cannot build until the explicit
-Fetch host key action pins a key. Secret settings update the credential files;
+systems and machine drafts. Add machine accepts a host public key or fetches one on first
+contact. A new worker claims its native system if it is unassigned. Editing the address keeps
+the host key pinned. Saving an enabled machine or assigning a
+system queues Muros execution probes for its unverified targets. Hive reads the worker's
+native architecture from its SSH profile. The Builders page shows each probe's status and
+lets an administrator retry it. Secret settings update the credential files;
 `muros-credentials.path` restarts Muros to load them. Settings retain their original
 controls, with the service label updated to Muros. Form CSRF tokens and internal API sessions are not rendered as
 visible controls.

@@ -168,12 +168,17 @@ def test_system(system):
 
 
 def fetch_host_key(address):
-    out = subprocess.run(["ssh-keyscan", "-t", "ed25519", "-T", "10", address],
-                         capture_output=True, text=True, timeout=20)
+    try:
+        out = subprocess.run(["ssh-keyscan", "-t", "ed25519", "-T", "10", "--", address],
+                             capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return None
     for line in out.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 3 and not line.startswith("#"):
-            return f"{parts[1]} {parts[2]}"
+            key = f"{parts[1]} {parts[2]}"
+            if HOST_KEY.fullmatch(key):
+                return key
     return None
 
 
@@ -502,14 +507,34 @@ def builders_page(user, flash):
     def options(chosen):
         return "".join(f'<option value="{e(n)}"{" selected" if n == chosen else ""}>{e(n)}</option>' for n in sorted(machines))
     systems = sorted(set(state["systems"]) | set(SYSTEMS))
+    records = {name: backend.capabilities(name) for name in set(state["systems"].values()) if name in machines}
     rows = []
     for system in systems:
         on = state["systems"].get(system, "")
-        rows.append([f'<span class=nowrap>{site_ui.dot("ok" if on in machines else "warn")}<code>{e(system)}</code></span>',
+        machine = machines.get(on, {})
+        record = records.get(on, {}).get(system, {})
+        status = "unassigned"
+        if machine:
+            if not machine.get("hostKey"):
+                status = "needs host key"
+            elif not machine["enabled"]:
+                status = "disabled"
+            elif record.get("ready"):
+                status = "ready"
+            else:
+                status = record["status"] if record.get("current") else "needs verification"
+        color = {"ready": "ok", "failed": "fail", "disabled": "none", "unassigned": "none"}.get(status, "warn")
+        verification = site_ui.pill(color, status)
+        if status == "failed":
+            verification += f'<div class=reason>{e(record.get("error") or "")}</div>'
+        if status in ("failed", "cancelled", "needs verification"):
+            verification += (f' <form method=post action="/-/builders/verify" class=inline>'
+                             f'<input type=hidden name=system value="{e(system)}"><button class="ghost small">Verify</button></form>')
+        rows.append([f'<span class=nowrap>{site_ui.dot(color)}<code>{e(system)}</code></span>',
                      f'<form method=post action="/-/builders/system" class="row inline">'
                      f'<input type=hidden name=system value="{e(system)}"><select name=machine><option value="">nobody</option>'
                      f'{options(on)}</select><button class="ghost small">Set</button></form>',
-                     check_result("system:" + system),
+                     verification, check_result("system:" + system),
                      f'<form method=post action="/-/builders/test" class=inline><input type=hidden name=system value="{e(system)}">'
                      f'<button class="ghost small">Test build</button></form>'])
     add_system = site_ui.reveal("Add system", (
@@ -550,7 +575,9 @@ def builders_page(user, flash):
         '<form method=post action="/-/builders/machine" class=fields>'
         '<label for=new-name>name</label><input id=new-name name=name placeholder="a-z 0-9 -" required>'
         '<label for=new-address>address</label><input id=new-address name=address placeholder="e.g. 10.20.3.8" required>'
-        '<label>ssh user</label><input name=user value=nix-ssh>'
+        '<label>ssh user</label><input name=user value=muros-worker>'
+        '<label>SSH host public key</label><input name=hostkey placeholder="Fetch on first connection">'
+        '<label>build system</label><input name=system placeholder="Auto-detect if unassigned">'
         '<label>jobs</label><input name=jobs value=4><label>speed</label><input name=speed value=1>'
         '<label>features</label><input name=features value="big-parallel,kvm,nixos-test,benchmark">'
         '<input type=hidden name=enabled value=on><span></span><button>Add machine</button></form>'))
@@ -559,10 +586,10 @@ def builders_page(user, flash):
     summary = pills(("", plural(len(machines), "machine")), ("", plural(len(systems), "system")),
                     ("warn", f"{idle} without a machine" if idle else ""), ("warn", f"{keyless} without a host key" if keyless else ""))
     band = site_ui.band("Builders", "cpu", summary=summary)
-    body = (site_ui.section("Systems", site_ui.table(["system", "builds on", "last test", ""], rows, numeric=(3,)),
-                            note="each builds on one machine; the next build uses a change here")
+    body = (site_ui.section("Systems", site_ui.table(["system", "builds on", "verification", "last test", ""], rows, numeric=(4,)),
+                            note="Assigned systems are verified after a settings change.")
             + add_system
-            + site_ui.section("Machines", '<p class=mute>Reached over SSH as nix-ssh with this container\'s key. Any IP '
+            + site_ui.section("Machines", '<p class=mute>Hive connects with the configured SSH user and a pinned host key. Any IP '
                               'address Hive reaches works (Innernet, LAN or NetBird). Set a machine up with <code>ci-builder setup</code>, '
                               'or <code>bresilla.nix.ciBuilder</code> on NixOS.</p>'
                               + (f'<div class="grid machines">{tiles}</div>' if tiles else '<div class=empty>no machines yet</div>')
@@ -792,14 +819,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/-/builders", "systems look like x86_64-linux")
             state["systems"][system] = machine
             save(state)
-            return self.redirect("/-/builders", f"{system} builds on {machine or 'nobody'}")
+            return self.builder_saved(state, machine, f"{system} builds on {machine or 'nobody'}", [system])
+        if action == "verify":
+            system = form.get("system", "")
+            return self.builder_saved(state, state["systems"].get(system), system, [system])
         if action == "test":
             system = form.get("system", "")
             if SYSTEM.fullmatch(system):
                 test_system(system)
             return self.redirect("/-/builders", f"test build for {system} started; reload in a moment")
         if action == "machine":
-            m = {"address": form.get("address", ""), "user": form.get("user", "nix-ssh"), "jobs": form.get("jobs", "4"),
+            m = {"address": form.get("address", ""), "user": form.get("user", "muros-worker"), "jobs": form.get("jobs", "4"),
                  "speed": form.get("speed", "1"), "features": form.get("features", ""), "enabled": form.get("enabled") == "on"}
             valid = (NAME.fullmatch(name) and ADDRESS.fullmatch(m["address"]) and NAME.fullmatch(m["user"])
                      and m["jobs"].isdigit() and m["speed"].isdigit() and FEATURES.fullmatch(m["features"]))
@@ -807,10 +837,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/-/builders", "names: a-z 0-9 -; jobs and speed: numbers")
             m["jobs"], m["speed"] = int(m["jobs"]), int(m["speed"])
             old = state["machines"].get(name, {})
-            m["hostKey"] = old.get("hostKey", "") if old.get("address") == m["address"] else ""
+            system = form.get("system", "").strip()
+            if system:
+                if old or not SYSTEM.fullmatch(system) or state["systems"].get(system):
+                    return self.redirect("/-/builders", "Choose an unassigned build system or change its assignment under Systems.")
+                state["systems"][system] = name
+            supplied = " ".join(form.get("hostkey", "").split()[:2])
+            if supplied and not HOST_KEY.fullmatch(supplied):
+                return self.redirect("/-/builders", "Enter an SSH host public key in OpenSSH format.")
+            m["hostKey"] = old.get("hostKey") or supplied or fetch_host_key(m["address"]) or ""
             state["machines"][name] = m
             save(state)
-            return self.redirect("/-/builders", f"saved {name}" + ("" if m["hostKey"] else "; fetch its host key next"))
+            discover = not old.get("hostKey") or old.get("address") != m["address"]
+            return self.builder_saved(state, name, f"saved {name}", discover=discover)
         if name not in state["machines"]:
             return self.redirect("/-/builders", "no such machine")
         if action == "remove":
@@ -825,10 +864,33 @@ class Handler(BaseHTTPRequestHandler):
             key = fetch_host_key(state["machines"][name]["address"])
             if not key or not HOST_KEY.fullmatch(key):
                 return self.redirect("/-/builders", f"{name} did not answer with an ed25519 host key")
+            first_key = not state["machines"][name]["hostKey"]
             state["machines"][name]["hostKey"] = key
             save(state)
-            return self.redirect("/-/builders", f"saved {name}'s host key")
+            return self.builder_saved(state, name, f"saved {name}'s host key", discover=first_key)
         return self.redirect("/-/builders", "not found")
+
+    def builder_saved(self, state, name, message, systems=None, discover=False):
+        machine = state["machines"].get(name)
+        if machine and machine["enabled"]:
+            if not machine["hostKey"]:
+                message += ". No SSH host key available. Save again when the worker is reachable."
+            else:
+                assigned = [s for s, worker in state["systems"].items() if worker == name] if systems is None else systems
+                try:
+                    native = None
+                    if discover and not assigned:
+                        native = backend.native_system(name)
+                        owner = state["systems"].get(native)
+                        if owner:
+                            return self.redirect("/-/builders", f"{message}. {native} is assigned to {owner}. Choose a system for {name} under Systems.")
+                        state["systems"][native] = name
+                        save(state)
+                        assigned = [native]
+                    backend.verify_systems(name, assigned, native)
+                except (OSError, RuntimeError, ValueError) as err:
+                    message += f". Verification could not start for all assigned systems: {err}"
+        return self.redirect("/-/builders", message)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ def session(user):
 
 
 def api(method, path, body=None, raw=False):
-    if method == "GET" and not path.endswith(("/settings", "/caches")):
+    if method == "GET" and not path.endswith(("/settings", "/caches", "/capabilities")):
         return request(method, path, body, raw=raw)[0]
     user = getattr(VIEW, "user", None)
     if not user:
@@ -250,6 +250,47 @@ def load():
         result[machine["name"]] = {**machine, "features": ",".join(machine["features"]),
                                    "hostKey": machine["host_key"], "enabled": enabled}
     return {"machines": result, "systems": systems}
+
+
+def capabilities(name):
+    rows = api("GET", "/api/v1/builders/" + quote(name, safe="") + "/capabilities")
+    return {row["system"]: row for row in rows}
+
+
+def native_system(name):
+    inspection = api("POST", "/api/v1/builders/" + quote(name, safe="") + "/inspect")
+    native = (inspection.get("profile") or {}).get("package_system")
+    if not native:
+        raise ValueError(inspection.get("error") or "worker did not report its native system")
+    return native
+
+
+def verify_systems(name, systems, native=None):
+    if not systems:
+        return
+    base = "/api/v1/builders/" + quote(name, safe="")
+    records = capabilities(name)
+    needed = [system for system in sorted(systems) if not probe_active(records.get(system, {}))]
+    if not needed:
+        return
+    native = native or native_system(name)
+    errors = []
+    for system in needed:
+        record = records.get(system, {})
+        try:
+            if not record.get("current") and record.get("status") in ("queued", "running"):
+                api("POST", base + "/probe/" + quote(system, safe="") + "/cancel")
+            api("POST", base + "/probe", {"system": system, "native_system": native,
+                                         "mode": "native" if system == native else "emulated"})
+        except (OSError, RuntimeError) as err:
+            if not probe_active(capabilities(name).get(system, {})):
+                errors.append(f"{system}: {err}")
+    if errors:
+        raise ValueError(". ".join(errors))
+
+
+def probe_active(record):
+    return record.get("ready") or (record.get("current") and record.get("status") in ("queued", "running"))
 
 
 def save(state):

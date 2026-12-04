@@ -24,9 +24,29 @@
   --color-bg-quaternary: var(--service-toolbar);
   --color-bg-hover: var(--hover);
   --color-bg-brand: var(--accent);
-  --color-bg-brand-strong: color-mix(in srgb, var(--accent) 88%, black);
+  --color-bg-brand-strong: var(--accent-hover);
   --color-bg-brand-soft: var(--hover);
   --color-bg-brand-softer: color-mix(in srgb, var(--accent) 8%, transparent);
+  --color-bg-brand-medium: var(--menu-selected);
+  --color-bg-gray: var(--panel);
+  --color-bg-inactive: var(--panel);
+  --color-bg-danger-soft: color-mix(in srgb, var(--bad) 10%, var(--raised));
+  --color-bg-warning-soft: color-mix(in srgb, var(--warn) 10%, var(--raised));
+  --color-bg-success-soft: color-mix(in srgb, var(--ok) 10%, var(--raised));
+  --color-bg-danger: var(--bad);
+  --color-bg-warning: var(--warn);
+  --color-bg-success: var(--ok);
+  --color-bg-danger-strong: color-mix(in srgb, var(--bad) 88%, var(--fg));
+  --color-bg-warning-strong: color-mix(in srgb, var(--warn) 88%, var(--fg));
+  --color-bg-success-strong: color-mix(in srgb, var(--ok) 88%, var(--fg));
+  --color-fg-inactive: var(--mute);
+  --color-fg-success: var(--ok);
+  --color-fg-warning: var(--warn);
+  --color-fg-danger: var(--bad);
+  --color-border-danger: var(--bad);
+  --color-border-warning: var(--warn);
+  --color-border-success: var(--ok);
+  --color-border-brand-soft: var(--line);
   --color-fg-body: var(--fg);
   --color-fg-body-subtle: var(--mute);
   --color-fg-heading: var(--fg);
@@ -94,16 +114,21 @@ bit-landing-content bit-base-card { background: var(--service-surface) !importan
 bit-landing-content bit-form-field { margin-bottom: 20px; display: block; }
 /* Single sign-on is the only way in, so it is the main button. */
 button.vw-sso-login { background: var(--accent) !important; border-color: var(--accent) !important; color: var(--on-accent) !important; }
-button.vw-sso-login:hover { filter: brightness(1.08); }
+button.vw-sso-login:hover { background: var(--accent-hover) !important; }
 button.vw-sso-login i, button.vw-sso-login svg { color: var(--on-accent) !important; }
 /* The side navigation: room above its first entry, as below the header elsewhere. */
 bit-side-nav nav, bit-side-nav #bit-side-nav { padding-top: 16px; }
-[bitbutton] { min-height: 40px; }
-
-/* Corners as on cache and id: 6px for buttons and fields, 8px for cards. */
-[bitbutton], [bitIconButton], input[bitinput], select[bitinput], textarea[bitinput],
-bit-form-field [class*="tw-rounded"] { border-radius: 8px !important; }
-bit-base-card, [class*="tw-rounded-xl"], [class*="tw-rounded-2xl"], [class*="tw-rounded-3xl"] { border-radius: 12px !important; }
+/* Vault controls live in both the Angular application and its overlay container. */
+body :is([bitbutton], [biticonbutton], button[data-slot="button"], input[bitinput], select[bitinput], textarea[bitinput]),
+bit-form-field [class*="tw-rounded"] { border-radius: var(--site-radius) !important; }
+bit-base-card { border-radius: var(--site-radius-large) !important; }
+body :is([bitbutton], button[data-slot="button"]):not([biticonbutton]) {
+  min-height: 34px; padding-block: 4px; font-size: var(--site-font-size); line-height: 20px;
+}
+body [biticonbutton] { border-radius: var(--site-radius-small) !important; }
+body :is(.tw-bg-bg-warning, .tw-bg-bg-success, .tw-bg-bg-danger) {
+  --color-fg-contrast: light-dark(white, #161718);
+}
 /* Fields: the page's surface, a visible accent ring on focus. */
 input[bitinput], select[bitinput], textarea[bitinput] { background: transparent !important; }
 bit-form-field [class*="tw-rounded"]:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -126,7 +151,7 @@ main app-header bit-header > header {
   padding: 0 0 12px; margin: 0 0 16px; gap: 8px; background: transparent;
   border: 0; border-bottom: 1px solid var(--service-edge);
 }
-main app-header bit-header h1 { font: 400 20px/32px var(--site-font) !important; }
+#main-content h1 { font: 400 20px/32px var(--site-font) !important; }
 main bit-container { display: block; min-width: 0; }
 main bit-container:has(> div > ng-component > h2) > div {
   padding: 16px 20px 20px; border: 1px solid var(--service-edge);
@@ -160,8 +185,16 @@ header.site .who product-switcher svg { width: 18px; height: 18px; }
 }
 .vault-native-tabs input:checked + label { border-bottom-color: var(--accent); color: var(--fg); }
 .vault-native-tabs input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
-.cdk-dialog-container bit-dialog > section { border-color: var(--service-edge); background: var(--service-surface); }
-.cdk-dialog-container bit-dialog > section > :is(header,footer) { background: var(--service-toolbar); border-color: var(--service-edge); }
+.cdk-overlay-pane :is(bit-dialog, bit-dialog-scrollable) > section {
+  color: var(--fg); background: var(--raised); border: 1px solid var(--line);
+  border-radius: var(--site-radius-large); box-shadow: var(--popup-shadow); overflow: clip;
+}
+.cdk-overlay-pane bit-dialog :is(header, footer) { background: var(--panel); border-color: var(--line); }
+.cdk-overlay-pane :is([role="menu"], [role="listbox"]) {
+  background: var(--menu-surface); color: var(--fg); border: 1px solid var(--line);
+  border-radius: var(--site-radius); box-shadow: var(--popup-shadow);
+}
+.cdk-overlay-pane [role="menuitem"]:is(:hover, :focus-visible) { background: var(--menu-selected); }
 bit-layout[data-vault-layout] bit-side-nav { display: none; }
 bit-layout[data-vault-layout] bit-side-nav[data-vault-open] {
   display: block; position: fixed; inset: var(--site-header-height) 12px auto auto; z-index: 999;
@@ -194,8 +227,14 @@ app-vault-filter [data-testid=filters]:has(.vault-filter-toggle[aria-expanded=fa
 app-vault-onboarding { display: block; margin-top: 24px; }
 main bit-table { display: block; overflow-x: auto; border: 1px solid var(--service-edge); border-radius: var(--site-radius); background: var(--service-surface); }
 main bit-table table { width: 100%; }
-main bit-table th { background: var(--service-toolbar); font-weight: 400; }
-main bit-table :is(th,td) { padding: 8px 12px; border-color: var(--service-edge); }
+#main-content bit-table table { font-size: var(--site-font-size); line-height: 20px; }
+#main-content bit-table th { background: var(--service-toolbar); color: var(--fg); font-size: var(--site-font-small); font-weight: 500; }
+#main-content bit-table :is(th,td) { padding: 8px 12px; border-color: var(--service-edge); }
+#main-content bit-table input[type=checkbox] { width: 18px; height: 18px; border-radius: 4px !important; }
+#main-content app-vault-filter .filter-button { color: var(--fg); border-radius: var(--site-radius-small); }
+#main-content app-vault-filter .filter-button:is(:hover, :focus-visible, [aria-pressed=true]) {
+  background: var(--menu-selected); color: var(--accent-ink);
+}
 main bit-status-lockup { display: block; padding: 20px; }
 main bit-status-lockup bit-svg svg { width: 48px; height: 48px; }
 @media (max-width: 640px) {

@@ -96,7 +96,7 @@ STYLE = site_ui.STYLE + """
 .home form.q { width: min(640px, 92vw); }
 form.q { display: flex; gap: var(--s2); margin: 0; position: relative; }
 form.q input[type=search] { flex: 1; margin: 0; height: 42px; font-size: 16px; padding: 0 var(--s4);
-  border-radius: var(--site-radius); border: 1px solid var(--line-strong); background: var(--raised); color: var(--fg); min-width: 0; }
+  border-radius: var(--site-radius); border: 1px solid var(--line-strong); background: var(--field); color: var(--fg); min-width: 0; }
 form.q input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 form.q button { height: 42px; padding: 0 var(--s5); border-radius: var(--site-radius); display: inline-flex; align-items: center; gap: var(--s2); }
 form.q button svg { width: 18px; height: 18px; }
@@ -196,7 +196,7 @@ form.q button svg { width: 18px; height: 18px; }
 .layout.wide { grid-template-columns: minmax(0, 1fr); }
 form.q input[type=search] { transition: border-color .2s ease, box-shadow .25s ease, background-color .2s ease; }
 form.q button { transition: transform .2s cubic-bezier(.3, 1.6, .5, 1), filter .2s ease; }
-form.q button:hover { filter: brightness(1.08); }
+form.q button:hover, .field button.save:hover, .preview .acts a.go:hover { background: var(--accent-hover); color: var(--on-accent); filter: none; }
 form.q button:active { transform: translateY(1px); }
 form.q button svg { transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
 form.q button:hover svg { transform: rotate(-12deg) scale(1.1); }
@@ -311,7 +311,7 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
 .preview .facts { color: var(--mute); font-size: var(--site-font-small); display: flex; gap: var(--s3); flex-wrap: wrap; }
 .preview .acts { display: flex; gap: var(--s2); flex-wrap: wrap; }
 .preview .acts a { padding: 6px 12px; border-radius: var(--site-radius); border: 1px solid var(--line-strong); text-decoration: none; }
-.preview .acts a.go { background: var(--accent); color: var(--page); border-color: var(--accent); }
+.preview .acts a.go { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .preview .close { position: absolute; top: var(--s3); right: var(--s3); width: 32px; height: 32px; border-radius: var(--site-radius);
   border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; font: inherit; }
 .preview .more { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -408,7 +408,7 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
   border: 1px solid var(--line-strong); border-radius: var(--site-radius); min-width: 0; }
 .field button { height: 36px; padding: 0 var(--s4); font: inherit; border-radius: var(--site-radius); border: 1px solid var(--line-strong);
   background: var(--panel); color: var(--fg); cursor: pointer; }
-.field button.save { background: var(--accent); color: var(--page); border-color: var(--accent); }
+.field button.save { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .model-form .note { color: var(--mute); font-size: var(--site-font-small); }
 .model-form .state.ok { color: var(--accent-ink); } .model-form .state.bad { color: #e66; }
 

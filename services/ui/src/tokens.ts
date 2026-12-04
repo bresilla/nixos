@@ -22,7 +22,7 @@ export const TOKENS = {
   "accent-lightness": "50%",
   "light-bg": "#ffffff",
   "light-fg": "#1a1a1a",
-  "light-mute": "#6b7280",
+  "light-mute": "#56616f",
   "light-tint": "5%",
   "dark-bg": "#1e1f20",
   "dark-fg": "#f2f2f2",

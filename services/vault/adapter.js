@@ -23,7 +23,7 @@
     "--color-primary-700": "color-mix(in srgb, var(--accent) 85%, black)",
     "--color-background": "var(--page)",
     "--color-background-alt": "var(--service-toolbar)",
-    "--color-background-alt2": "var(--accent)",
+    "--color-background-alt2": "var(--menu-selected)",
     "--color-background-alt3": "var(--service-surface)",
     "--color-background-alt4": "var(--page)",
     "--color-secondary-100": "var(--service-toolbar)",

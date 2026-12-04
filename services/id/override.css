@@ -9,8 +9,8 @@
   --bs-tertiary-bg: var(--raised);
   --bs-border-color: var(--line);
   --bs-border-color-translucent: var(--line);
-  --bs-border-radius: 6px;
-  --bs-border-radius-lg: 8px;
+  --bs-border-radius: var(--site-radius);
+  --bs-border-radius-lg: var(--site-radius-large);
   --bs-border-radius-sm: 4px;
   --bs-primary: var(--accent);
   --bs-link-color: var(--accent);
@@ -69,19 +69,19 @@ main.form-signin .alert { margin: 0 0 24px; }
 .btn-primary, .btn-success, .btn-primary:hover, .btn-primary:focus, .btn-primary:active, .btn-primary:disabled,
 .btn-success:hover, .btn-success:focus, .btn-success:active, .btn-success:disabled {
   background: var(--accent) !important; border: 1px solid var(--accent) !important; color: var(--on-accent) !important; }
-.btn-primary:hover, .btn-success:hover { filter: brightness(1.08); }
+.btn-primary:hover, .btn-success:hover { background: var(--accent-hover) !important; }
 .btn-secondary, .btn-outline-primary, .btn-outline-secondary, .btn-light, .btn-link, .btn-warning, .btn-info {
   background: transparent !important; color: var(--accent-ink) !important; border: 1px solid var(--accent) !important; }
 .btn-secondary:hover, .btn-outline-primary:hover, .btn-outline-secondary:hover, .btn-light:hover,
 .btn-warning:hover, .btn-info:hover { background: var(--hover) !important; }
-.btn-danger, .btn-outline-danger { background: transparent !important; color: #d33 !important; border: 1px solid #d33 !important; }
-.btn-danger:hover, .btn-outline-danger:hover { background: color-mix(in srgb, #d33 12%, transparent) !important; }
+.btn-danger, .btn-outline-danger { background: transparent !important; color: var(--bad) !important; border: 1px solid var(--bad) !important; }
+.btn-danger:hover, .btn-outline-danger:hover { background: color-mix(in srgb, var(--bad) 12%, transparent) !important; }
 
 /* Inputs: transparent with an accent line; focus is the line, no glow. */
 .form-control, .form-select, .input-group-text {
-  font: inherit; color: var(--fg); background-color: color-mix(in srgb, var(--bg) 60%, transparent); padding: 10px 12px; border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: none !important; }
-.form-control:focus, .form-select:focus { color: var(--fg); background-color: color-mix(in srgb, var(--bg) 60%, transparent); border-color: var(--accent);
+  font: inherit; color: var(--fg); background-color: var(--field); padding: 6px 12px; border-radius: var(--site-radius);
+  border: 1px solid var(--line-strong); box-shadow: none !important; }
+.form-control:focus, .form-select:focus { color: var(--fg); background-color: var(--field); border-color: var(--accent-ink);
   outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) !important; }
 .form-control::placeholder { color: var(--mute); }
 .form-control:disabled, .form-control[readonly] { background: var(--bs-tertiary-bg); }
@@ -89,8 +89,8 @@ main.form-signin .alert { margin: 0 0 24px; }
 .form-label, .col-form-label { color: var(--mute); margin-bottom: 4px; }
 .form-check-input { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background-color: transparent; box-shadow: none !important; }
 .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
-.invalid-feedback { color: #d33; }
-.form-control.is-invalid { border-color: #d33; }
+.invalid-feedback { color: var(--bad); }
+.form-control.is-invalid { border-color: var(--bad); }
 
 /* Cards, lists, tables and dialogs: the line and fill of cache's cards. */
 .card, .list-group-item, .modal-content, .dropdown-menu, .accordion-item {
@@ -113,7 +113,10 @@ main.form-signin .alert { margin: 0 0 24px; }
 /* Messages: cache's flash, a line on the left. */
 .alert { border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-left: 3px solid var(--accent); border-radius: 8px; padding: 12px 16px; color: var(--fg);
   background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.alert-danger, .alert-warning { border-left-color: #d33; background: color-mix(in srgb, #d33 12%, transparent); }
+.alert-danger { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, var(--raised)); }
+.alert-warning { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--raised)); }
+.dropdown-menu { background: var(--menu-surface); border-radius: var(--site-radius); box-shadow: var(--popup-shadow); }
+.dropdown-item:is(:focus-visible, .active) { background: var(--menu-selected); color: var(--fg); }
 .badge { font-weight: normal; border-radius: 10px; }
 .badge.bg-primary, .badge.text-bg-primary { background: transparent !important; color: var(--accent-ink) !important; border: 1px solid var(--accent); }
 code, pre, .font-monospace { font-family: var(--site-code-font) !important; }
@@ -158,7 +161,7 @@ main .side-menu :is(.side-menu-item, .list-group-item).active { background: tran
 #settings-window { min-width: 0; padding-left: 0 !important; }
 /* Table rows as on cache and build: 12px cells, everything centred in its row. */
 .table > :not(caption) > * > * { vertical-align: middle; padding: 12px; }
-.table > thead th { font-size: var(--site-font-tiny); text-transform: uppercase; letter-spacing: 0.06em; }
+.table > thead th { background: var(--panel); color: var(--fg); font-size: var(--site-font-small); font-weight: 500; }
 .table td > p, .table td > div, .table td > :last-child { margin-bottom: 0; }
 #settings-window table td, #settings-window table th { vertical-align: middle !important; padding: 12px !important; }
 #settings-window table td > br { display: none; }

@@ -8,11 +8,14 @@ export function renderTokensCss(): string {
 /* Shared accent, contrast, light/dark scheme, and tinted surface tokens. */
 export function renderSurfacesCss(accentVar = "--accent"): string {
   const v = `var(${accentVar})`;
+  // The Y channel in XYZ is relative luminance. At 0.17913 black and white have equal contrast.
+  const white = "round(up, 0.17913 - y, 1)";
   return `:root {
   ${accentVar}: hsl(var(--site-accent-hue) var(--site-accent-saturation) var(--site-accent-lightness));
   --site-accent: ${v};
-  --on-accent: oklch(from ${v} clamp(0, (0.72 - l) * 1000, 1) 0 0);
-  --accent-ink: light-dark(oklch(from ${v} min(l, 0.5) c h), oklch(from ${v} max(l, 0.74) c h));
+  --on-accent: color(from ${v} xyz-d65 calc(0.95047 * ${white}) ${white} calc(1.08883 * ${white}));
+  --accent-hover: color-mix(in srgb, ${v} 88%, rgb(from var(--on-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
+  --accent-ink: light-dark(oklch(from ${v} min(l, 0.46) c h), oklch(from ${v} max(l, 0.79) c h));
   --bg: var(--site-light-bg);
   --fg: var(--site-light-fg);
   --mute: var(--site-light-mute);
@@ -45,6 +48,9 @@ export function renderSurfacesCss(accentVar = "--accent"): string {
   --page: color-mix(in srgb, ${v} var(--tint), var(--bg));
   --raised: color-mix(in srgb, ${v} var(--tint), light-dark(#fff, #161718));
   --field: color-mix(in srgb, ${v} var(--tint), light-dark(#fff, #191a1c));
+  --menu-surface: color-mix(in srgb, ${v} var(--tint), light-dark(#f8f9fb, #191a1c));
+  --menu-selected: color-mix(in srgb, ${v} 14%, var(--menu-surface));
+  --popup-shadow: 0 8px 24px light-dark(rgb(20 30 40 / 16%), rgb(0 0 0 / 40%));
   --panel: color-mix(in srgb, ${v} calc(var(--tint) * 2), light-dark(#f1f3f5, #1b1c1e));
   --line: color-mix(in srgb, ${v} 25%, light-dark(#d0d7de, #3f4248));
   --line-strong: color-mix(in srgb, ${v} 38%, light-dark(#a6b0bd, #555a61));
@@ -59,9 +65,9 @@ export function renderSurfacesCss(accentVar = "--accent"): string {
   --s6: calc(var(--site-space) * 4);
   --s7: calc(var(--site-space) * 6);
   --s8: calc(var(--site-space) * 8);
-  --ok: #2e9d4a;
-  --warn: #d99a1e;
-  --bad: #d33;
+  --ok: light-dark(#176530, #83d89a);
+  --warn: light-dark(#815300, #f1c268);
+  --bad: light-dark(#ac2933, #ff9298);
 }
 `;
 }

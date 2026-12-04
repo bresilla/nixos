@@ -5,19 +5,20 @@ html:root {
   --foreground: var(--fg);
   --card: color-mix(in srgb, var(--brand) var(--tint), light-dark(#fff, #161718));
   --card-foreground: var(--fg);
-  --popover: var(--card);
+  --popover: var(--menu-surface);
   --popover-foreground: var(--fg);
   --primary: var(--brand);
   --primary-foreground: var(--on-accent);
-  --accent: var(--panel);
+  --accent: var(--menu-selected);
   --accent-foreground: var(--fg);
   --secondary: color-mix(in srgb, var(--brand) var(--tint), light-dark(#f8f9fb, #191a1c));
   --secondary-foreground: var(--fg);
   --muted: color-mix(in srgb, var(--brand) calc(var(--tint) * 2), light-dark(#f1f3f5, #1b1c1e));
   --muted-foreground: var(--mute);
   --border: color-mix(in srgb, var(--brand) 25%, light-dark(#d0d7de, #3f4248));
-  --input: var(--border);
-  --ring: var(--brand);
+  --input: var(--line-strong);
+  --ring: var(--accent-ink);
+  --destructive: var(--bad);
   --sidebar: var(--raised);
   --sidebar-foreground: var(--fg);
   --sidebar-primary: var(--brand);
@@ -72,6 +73,13 @@ header.site {
 .gate-auth { overflow: hidden; border-color: var(--border); }
 .gate-auth [role="tablist"] { margin-bottom: 1rem; }
 .gate-workspace { min-height: 100dvh; background: var(--background); }
+.gate-workspace table th { background: var(--panel); color: var(--fg); font: 500 var(--site-font-small)/20px var(--site-font); }
+:is(.gate-workspace, [role=dialog]) :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]), textarea) {
+  background-color: var(--field); color: var(--fg); border-color: var(--line-strong); border-radius: var(--site-radius);
+}
+[role=dialog], [role=alertdialog] { border-color: var(--line); background: var(--raised); border-radius: var(--site-radius-large); }
+:is([role=menu], [role=listbox]) { background-color: var(--menu-surface); color: var(--fg); border-radius: var(--site-radius); box-shadow: var(--popup-shadow); }
+:is([role=menuitem], [role=option])[data-highlighted] { background: var(--menu-selected); color: var(--fg); }
 .gate-container { width: min(1280px, calc(100% - 32px)); margin-inline: auto; min-width: 0; }
 .gate-section {
   flex: none; --accent: var(--brand); --color-secondary: var(--border);

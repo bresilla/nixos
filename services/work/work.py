@@ -997,7 +997,12 @@ STYLE = site_ui.STYLE + """
 .joined .pick { flex: none; width: 170px; } .joined .pick .pick-button { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; }
 @media (max-width: 900px) { .tb select { max-width: none; flex: 1 1 100%; }
   .it { flex-wrap: wrap; } .it .aside { width: 100%; padding-left: 28px; flex-wrap: wrap; box-sizing: border-box; } .list .it .aside { padding-left: 28px; }
-  .joined { flex-basis: 100%; } .tb > .btn { flex: 1; } .progress { min-width: 0; } }
+  .joined { flex-basis: 100%; } .tb > .btn { flex: 1; } .progress { min-width: 0; }
+  .token-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .token-form > :is(input, button) { grid-column: 1 / -1; width: 100%; border-radius: var(--site-radius); }
+  .token-form :is(select, .pick, .pick-button) { width: 100%; min-width: 0; max-width: none; }
+  .token-form .pick .pick-button { border: 1px solid var(--line-strong); border-radius: var(--site-radius); }
+}
 @media (max-width: 520px) { header > a { display: none; }
   .upload { width: 100%; } .upload input { flex: 1 1 100%; max-width: none !important; width: auto !important; } }
 """
@@ -1502,7 +1507,7 @@ def settings_page(name, fresh=None):
              + '<div style="height:var(--s4)"></div>') if fresh else ""
     scopes = options([(k, v) for k, v in TOKEN_SCOPES.items()], "full", None)
     lasts = options([("0", "never expires"), ("30", "30 days"), ("90", "90 days"), ("365", "a year")], "0", None)
-    bar = (f'<div class=tb><form method=post action="/settings" class=joined><input name=token placeholder="Token name — the machine, e.g. core" '
+    bar = (f'<div class=tb><form method=post action="/settings" class="joined token-form"><input name=token placeholder="Token name — the machine, e.g. core" '
            f'autocomplete=off required><select name=scope style="max-width:170px;border-radius:0">{scopes}</select>'
            f'<select name=days style="max-width:150px;border-radius:0">{lasts}</select>'
            f'<button>{site_ui.icon("key")}Make a token</button></form></div>')

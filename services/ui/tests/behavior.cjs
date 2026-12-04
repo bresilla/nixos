@@ -20,6 +20,39 @@ const servicesDir = path.resolve(uiDir, '..');
     const paletteCss = fs.readFileSync(path.join(siteUi, 'palette.css'), 'utf8');
     const idHeaderCss = fs.readFileSync(path.join(siteUi, 'id-header.css'), 'utf8');
     const navigationCss = fs.readFileSync(path.join(servicesDir, '../packages/shared/service-navigation.css'), 'utf8');
+    const palettePage = await browser.newPage();
+    await palettePage.setContent('<style>' + tokensCss + surfacesCss + '</style><button>Apply</button>');
+    for (const scheme of ['light', 'dark']) {
+      await palettePage.emulateMedia({ colorScheme: scheme });
+      const failures = await palettePage.evaluate(() => {
+        const probe = document.querySelector('button');
+        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const luminance = token => {
+          probe.style.color = 'var(--' + token + ')';
+          ctx.fillStyle = getComputedStyle(probe).color;
+          ctx.fillRect(0, 0, 1, 1);
+          const channels = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(byte => {
+            const value = byte / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+        };
+        const failures = [];
+        for (let hue = 0; hue < 360; hue += 5) {
+          document.documentElement.style.setProperty('--accent', 'hsl(' + hue + ' 65% 50%)');
+          const pairs = [['on-accent', 'accent'], ['on-accent', 'accent-hover'], ['mute', 'panel'], ['accent-ink', 'menu-selected'],
+            ...['ok', 'warn', 'bad'].map(token => [token, 'raised'])];
+          for (const [ink, surface] of pairs) {
+            const a = luminance(ink), b = luminance(surface);
+            const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            if (ratio < 4.5) failures.push({ hue, ink, surface, ratio });
+          }
+        }
+        return failures;
+      });
+      assert.deepEqual(failures, [], scheme + ' theme text contrast');
+    }
+    await palettePage.close();
     const logo = fs
       .readFileSync(path.join(siteUi, 'logo.svg'), 'utf8')
       .split('?>')
@@ -320,7 +353,19 @@ const servicesDir = path.resolve(uiDir, '..');
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto('https://storage.bresilla.com/');
-      assert.equal(await page.title(), 'Buckets · storage');
+      await page.waitForFunction(() => document.title === 'Buckets · storage');
+      const portalRadii = await page.evaluate(() => {
+        const dialog = document.createElement('div');
+        dialog.dataset.slot = 'dialog-content';
+        const input = document.createElement('input');
+        input.dataset.slot = 'input';
+        dialog.append(input);
+        document.body.append(dialog);
+        const radii = [dialog, input].map(el => getComputedStyle(el).borderTopLeftRadius);
+        dialog.remove();
+        return radii;
+      });
+      assert.deepEqual(portalRadii, ['12px', '8px']);
       const props = await page.evaluate(() => ({
         brand: document.documentElement.style.getPropertyValue('--brand'),
         accentInline: document.documentElement.style.getPropertyValue('--accent'),

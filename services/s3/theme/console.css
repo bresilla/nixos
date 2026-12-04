@@ -5,7 +5,7 @@
   --foreground: var(--fg);
   --card: var(--surface);
   --card-foreground: var(--fg);
-  --popover: var(--panel);
+  --popover: var(--menu-surface);
   --popover-foreground: var(--fg);
   --primary: var(--brand);
   --primary-foreground: var(--on-accent);
@@ -18,6 +18,7 @@
   --border: var(--service-edge);
   --input: var(--service-edge);
   --ring: var(--brand);
+  --destructive: var(--bad);
   --radius: 8px;
   --chart-1: var(--brand);
   --chart-2: color-mix(in srgb, var(--brand) 75%, var(--fg));
@@ -58,17 +59,45 @@ header.site svg { box-sizing: content-box; flex: none; }
 #bucket-navigation a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--brand); }
 
 /* Controls and frames with the other sites' corners, text at their sizes. */
-.site-body [data-slot="button"], .site-body [data-slot="input"], .site-body [data-slot="select-trigger"],
-.site-body input, .site-body select, .site-body textarea { border-radius: 8px !important; }
-.site-body [data-slot="button"] { font-size: var(--site-font-small) !important; }
-.site-body main .border.rounded-none, .site-body main [data-slot="card"], .site-body main [data-slot="table-container"],
-.site-body [data-slot="dialog-content"], .site-body [data-slot="popover-content"], .site-body [data-slot="dropdown-menu-content"] {
+body :is([data-slot="button"], [data-slot="dialog-close"], button[data-slot$="-trigger"], [data-slot="input"], [data-slot="input-group"], [data-slot="textarea"]) {
+  border-radius: var(--site-radius) !important;
+}
+body :is([data-slot="button"], button[data-slot$="-trigger"]) { font-size: var(--site-font-small); }
+body :is([data-slot="input"], [data-slot="textarea"], [data-slot="input-group"], [data-slot="select-trigger"]) {
+  background-color: var(--field); border-color: var(--line-strong);
+}
+body [data-slot="input-group"] input { background: transparent; }
+body :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"])[aria-invalid=true] { border-color: var(--bad); }
+.site-body main div.border.rounded-none:has(table), .site-body main [data-slot="card"], .site-body main [data-slot="table-container"] {
   border-radius: 12px !important; }
+body :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dropdown-menu-content"]) {
+  border: 1px solid var(--line); background: var(--menu-surface); color: var(--fg);
+  border-radius: var(--site-radius) !important; box-shadow: var(--popup-shadow);
+}
+body :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  border-radius: var(--site-radius-large) !important; background: var(--raised); font: inherit;
+}
+body :is([data-slot="dialog-header"], [data-slot="dialog-footer"]) { background: var(--panel); border-color: var(--line); }
+body [data-slot="dialog-title"] { font: 500 18px/1.4 var(--site-font); }
+body [data-slot="button"].bg-primary:enabled:hover { background-color: var(--accent-hover); color: var(--on-accent); }
+body :is([role="option"], [role^="menuitem"])[data-highlighted] { background: var(--menu-selected); color: var(--fg); }
 .site-body main .border.rounded-none:has(table) { overflow: hidden; }
 .site-body main.service-width { padding-block: 16px 32px; }
 .site-body main h1 { font-size: 20px !important; line-height: 1.45; font-weight: normal !important; letter-spacing: 0; }
 .site-body main table { background: var(--service-surface); font-size: var(--site-font-size); }
-.site-body main table th { height: 36px; background: var(--service-toolbar); font-weight: normal; color: var(--mute); }
+.site-body main table th { height: 36px; padding-block: 4px; background: var(--service-toolbar); font: 500 var(--site-font-small)/20px var(--site-font) !important;
+  text-transform: none; letter-spacing: normal; color: var(--fg); }
+.site-body main table th button { font: inherit; }
+.site-body main table :is(a,button).text-primary { color: var(--accent-ink); }
+.site-body main table tbody tr:is(:hover,[data-state=selected]) { background-color: var(--menu-selected); }
+.site-body main .grid:has(> .section-navigation) { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.site-body main .section-navigation { position: static; min-width: 0; }
+.site-body main .section-navigation > div { display: flex; flex-direction: row; overflow-x: auto; gap: 4px; }
+.site-body main .section-navigation a {
+  display: inline-flex; align-items: center; min-height: 32px; border: 0; padding: 3px 10px;
+  white-space: nowrap; border-radius: var(--site-radius-small); color: var(--mute); font-size: var(--site-font-small);
+}
+.site-body main .section-navigation a:is(:hover,[aria-current=location]) { color: var(--fg); background: var(--menu-selected); }
 .site-body main table td { padding-block: 8px; }
 .site-body main input:not([type=checkbox],[type=radio]), .site-body main textarea { background-color: var(--service-field); }
 

@@ -143,6 +143,10 @@ header.site .service-sections button:is(:hover, .on), .vault-more:hover { color:
   header.site .vault-more, header.site .who product-switcher button { min-width: 0; width: 26px; padding-inline: 0; }
   header.site .who { gap: 0; }
 }
+@container site-header (max-width: 185px) {
+  header.site .who :is(.vault-more, product-switcher button) { width: 20px; padding: 0; }
+  header.site .who app-account-menu button { width: 24px; min-width: 0; padding: 0; }
+}
 .vault-more[hidden], .service-context[hidden], .service-context nav[hidden] { display: none; }
 body:has(bit-layout[data-vault-layout]) { height: 100dvh; min-height: 0; }
 bit-layout[data-vault-layout] { height: 100% !important; }

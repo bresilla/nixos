@@ -91,6 +91,12 @@
   @container git-navbar (max-width: 260px) {
     #navbar { --site-header-padding: 8px; --site-brand-gap: 6px; }
   }
+  @container git-navbar (max-width: 200px) {
+    #navbar { --site-header-padding: 4px; --site-brand-gap: 2px; }
+    #navbar #navbar-logo::after { margin-inline: 0; padding: 0; border: 0; }
+    #navbar .navbar-mobile-right { gap: 0; }
+    #navbar .navbar-mobile-right > .item { padding-inline: 4px !important; }
+  }
   @media (max-width: 767.98px) {
     @container git-navbar (min-width: 768px) {
       #navbar, #navbar.navbar-menu-open { flex-direction: row; align-items: center; padding-bottom: 0; }

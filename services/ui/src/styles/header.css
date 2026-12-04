@@ -149,3 +149,8 @@
   @HEADER@ .who { gap: 2px; }
   .site-navigation-ready @HEADER@ .site-nav-toggle { width: 26px; }
 }
+@container site-header (max-width: 185px) {
+  @HEADER@ > .site-logo { --site-logo-size: 20px; padding: 0; }
+  @HEADER@ > a { font-size: var(--site-font-small); }
+  @HEADER@ .who { min-width: 0; }
+}

@@ -11,6 +11,7 @@
     enable = true;
     ir = "/dev/video2";
   };
+  bresilla.services.secy.enable = true;
   # This install created libvirtd as 993 before NixOS's fixed 67; keep it.
   users.groups.libvirtd.gid = lib.mkForce 993;
 }

@@ -83,20 +83,10 @@ class SharedUI(unittest.TestCase):
             net_body = cls.net.head("Peers", site_ui.btn("/-/new", "New peer", "plus", primary=True)) + sample_body
         cls.pages.append({"name": "net", "site": "net", "html": cls.net.layout("peers", net_body, "peers", "notice")})
 
-        cls.pages.append({
-            "name": "search",
-            "site": "search",
-            "html": site_ui.page(
-                site="search",
-                title="search",
-                body=sample_body,
-                links=cls.search.LINKS,
-                active="search",
-                name="alice",
-                style=cls.search.STYLE,
-                script=cls.search.SCRIPT,
-            ),
-        })
+        with patch.object(cls.search, "ask", return_value=(200, {"results": []}, None)):
+            status, results = cls.search.results_page("", {"q": ["atlas"], "c": ["images"]})
+        assert status == 200
+        cls.pages.append({"name": "search", "site": "search", "html": results})
 
         cls.pages.append({
             "name": "work",

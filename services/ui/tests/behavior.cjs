@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.SITE_PLAYWRIGHT);
+const { PNG } = require(path.join(process.env.SITE_PLAYWRIGHT, 'lib/utilsBundle.js'));
 
 const uiDir = path.resolve(__dirname, '..');
 const siteUi = path.resolve(process.env.SITE_UI || path.join(uiDir, 'result'));
@@ -118,11 +119,20 @@ const servicesDir = path.resolve(uiDir, '..');
       await page.keyboard.press('Escape');
 
       // Zoom syncs across subdomains and survives reload.
+      const peer = await context.newPage();
+      await peer.goto('https://cache.bresilla.com/');
       await page.keyboard.press('Control+=');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
       assert.equal(await page.evaluate(() => document.documentElement.style.zoom), '1.05');
       const zoomCookie = (await context.cookies('https://work.bresilla.com')).find((c) => c.name === 'bresilla_zoom');
       assert(zoomCookie && zoomCookie.value === '1.05' && zoomCookie.domain === '.bresilla.com', 'shared zoom cookie');
+      await peer.bringToFront();
+      await peer.waitForFunction(() => document.documentElement.style.zoom === '1.05');
+      await peer.keyboard.press('Control+-');
+      await page.bringToFront();
+      await page.waitForFunction(() => !document.documentElement.style.zoom);
+      await page.keyboard.press('Control+=');
+      await peer.close();
       await page.goto('https://cache.bresilla.com/');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
       await page.reload();
@@ -131,6 +141,19 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.1);
       await page.keyboard.press('Control+0');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1);
+      await page.setViewportSize({width: 900, height: 800});
+      const sectionsToggle = page.getByRole('button', {name: 'Main navigation'});
+      await page.evaluate(() => BresillaUI.zoom(1.5));
+      assert.equal(await sectionsToggle.isVisible(), true);
+      await sectionsToggle.click();
+      assert.equal(await page.locator('#site-sections').isVisible(), true);
+      await page.keyboard.press('Escape');
+      await page.setViewportSize({width: 700, height: 800});
+      await page.evaluate(() => BresillaUI.zoom(0.7));
+      assert.equal(await sectionsToggle.isVisible(), false);
+      assert.equal(await page.locator('#site-sections').isVisible(), true);
+      await page.setViewportSize({width: 1280, height: 900});
+      await page.keyboard.press('Control+0');
 
       // Shared clipboard [data-copy] and custom .pick select.
       await page.evaluate(() => {
@@ -203,10 +226,35 @@ const servicesDir = path.resolve(uiDir, '..');
           const errors = [];
           page.on('pageerror', (e) => errors.push(e.message));
           await page.goto('https://ui.test/');
-          await page.locator('link[rel="icon"]').waitFor({ state: 'attached' });
+          await page.locator('link[rel="icon"]').last().waitFor({ state: 'attached' });
           const headerBox = await page.locator('header').boundingBox();
           assert.equal(headerBox?.height, 51, `${specimen.name} header height`);
           assert(headerBox.width <= width + 1, `${specimen.name} header overflow at ${width}`);
+          const band = page.locator('.band').first();
+          for (const scale of [0.7, 1, 1.5]) {
+            await page.evaluate(value => BresillaUI.zoom(value), scale);
+            const box = await band.boundingBox();
+            const y = Math.ceil(box.y) + 2;
+            const strip = PNG.sync.read(await page.screenshot({clip: {x: 0, y, width, height: 1}}));
+            const pixel = x => strip.data.subarray(x * 4, x * 4 + 3);
+            const inside = pixel(Math.ceil(box.x) + 1);
+            for (const x of [0, width - 1]) {
+              assert(pixel(x).every((channel, i) => Math.abs(channel - inside[i]) <= 2),
+                `${specimen.name} band edge at x=${x}, scale=${scale}`);
+            }
+            if (specimen.name === 'search') {
+              const head = await page.locator('.qband .head').boundingBox();
+              const input = await page.getByRole('searchbox').boundingBox();
+              const submit = await page.getByRole('search').getByRole('button', {name: 'Search'}).boundingBox();
+              const tab = await page.locator('.qband .tabs a').first().boundingBox();
+              assert(Math.abs(head.height - 42 * scale) < 1);
+              assert(Math.abs(input.height - 32 * scale) < 1);
+              assert.equal(submit.height, input.height);
+              assert(Math.abs(tab.y - 93 * scale) < 1);
+              assert(Math.abs(tab.height - 40 * scale) < 1);
+            }
+          }
+          await page.evaluate(() => BresillaUI.resetZoom());
           const nav = page.locator('#site-sections');
           if (width === 390 && await nav.locator('a').count()) {
             const toggle = page.getByRole('button', {name:'Main navigation'});

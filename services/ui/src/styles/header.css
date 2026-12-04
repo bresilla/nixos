@@ -1,4 +1,5 @@
 @HEADER@ {
+  container: site-header / inline-size;
   display: flex;
   position: relative;
   z-index: 5;
@@ -109,7 +110,7 @@
 }
 @media (max-width: 640px) {
   @HEADER@ {
-    padding: 0 calc(var(--site-header-padding) / 2);
+    padding: 0 min(calc(var(--site-header-padding) / 2), 2%);
   }
   @HEADER@ > a {
     padding-right: 10px;
@@ -131,7 +132,7 @@
     display: none;
   }
 }
-@media (max-width: 767px) {
+@container site-header (max-width: 727px) {
   .site-navigation-ready @HEADER@ .site-nav-toggle { display: grid; place-items: center; flex: none; margin: 0;
     width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--site-radius-small); background: transparent; color: var(--fg); font-size: 0; }
   .site-navigation-ready @HEADER@ .site-nav-toggle::before { content: ""; width: 14px; height: 10px; box-sizing: border-box;
@@ -141,4 +142,10 @@
   .site-navigation-ready @HEADER@:has(> .site-nav-toggle[aria-expanded="true"]) > nav:not(:empty) {
     display: flex; position: absolute; inset: 100% 0 auto; flex-direction: column; align-items: stretch;
     padding: 6px var(--site-header-padding); background: var(--site-header-bg); border-bottom: 1px solid var(--line); }
+}
+@container site-header (max-width: 260px) {
+  @HEADER@ > .site-logo { margin-inline: 0; padding: 2px; }
+  @HEADER@ > a { margin-right: 0; padding-right: 0; border-right: 0; }
+  @HEADER@ .who { gap: 2px; }
+  .site-navigation-ready @HEADER@ .site-nav-toggle { width: 26px; }
 }

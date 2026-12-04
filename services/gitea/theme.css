@@ -82,6 +82,25 @@
   :root { --border-radius: 8px; --border-radius-medium: 12px; }
 
   /* The navbar is the shared header: its height, padding, brand rule and tabs. */
+  .git-navbar-shell { container: git-navbar / inline-size; }
+  @container git-navbar (max-width: 767.98px) {
+    #navbar .only-mobile { display: inline-flex !important; }
+    #navbar .navbar-mobile-right.only-mobile { display: flex !important; }
+    #navbar .not-mobile { display: none !important; }
+  }
+  @container git-navbar (max-width: 260px) {
+    #navbar { --site-header-padding: 8px; --site-brand-gap: 6px; }
+  }
+  @media (max-width: 767.98px) {
+    @container git-navbar (min-width: 768px) {
+      #navbar, #navbar.navbar-menu-open { flex-direction: row; align-items: center; padding-bottom: 0; }
+      #navbar .navbar-left { flex: none; flex-wrap: nowrap; justify-content: start; }
+      #navbar.navbar-menu-open .navbar-right { flex-direction: row; }
+      #navbar :is(.navbar-left, .navbar-right) > .item { display: flex; width: auto; }
+      #navbar .only-mobile { display: none !important; }
+      #navbar .not-mobile { display: inline-flex !important; }
+    }
+  }
   #navbar { border-bottom: var(--site-header-border) solid var(--accent); min-height: var(--site-header-height);
     padding: 0 var(--site-header-padding); box-sizing: border-box; }
   #navbar .navbar-left, #navbar .navbar-right { gap: var(--site-header-gap); align-items: center; }

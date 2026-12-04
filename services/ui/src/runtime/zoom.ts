@@ -77,9 +77,9 @@ function applyScale(scale: number, persist: boolean): number {
 
 export function zoom(value?: number): number {
   if (typeof value === "number") return applyScale(value, true);
-  if (currentScale !== undefined) return currentScale;
   const saved = isSharedDomain() ? (readCookie() ?? readStorage()) : (readStorage() ?? readCookie());
-  return applyScale(saved ?? 1, false);
+  const scale = saved ?? currentScale ?? 1;
+  return scale === currentScale ? scale : applyScale(scale, false);
 }
 
 export function stepZoom(delta: -1 | 1): number {
@@ -102,6 +102,19 @@ export function resetZoom(): number {
 export function bindZoomShortcuts(): void {
   if (keysBound) return;
   keysBound = true;
+  const sync = () => { zoom(); };
+  window.addEventListener("focus", sync);
+  window.addEventListener("pageshow", sync);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) sync();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === STORAGE_KEY || event.key === null) sync();
+  });
+  window.cookieStore?.addEventListener("change", event => {
+    if (event.changed.some(cookie => cookie.name === COOKIE_NAME) ||
+        event.deleted.some(cookie => cookie.name === COOKIE_NAME)) sync();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {

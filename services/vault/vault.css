@@ -139,6 +139,10 @@ header.site .service-sections button, .vault-more {
 }
 header.site .service-sections button:is(:hover, .on), .vault-more:hover { color: var(--fg); background: var(--hover); }
 .vault-more { font-size: 20px; }
+@container site-header (max-width: 260px) {
+  header.site .vault-more, header.site .who product-switcher button { min-width: 0; width: 26px; padding-inline: 0; }
+  header.site .who { gap: 0; }
+}
 .vault-more[hidden], .service-context[hidden], .service-context nav[hidden] { display: none; }
 body:has(bit-layout[data-vault-layout]) { height: 100dvh; min-height: 0; }
 bit-layout[data-vault-layout] { height: 100% !important; }
@@ -243,7 +247,7 @@ main bit-status-lockup bit-svg svg { width: 48px; height: 48px; }
   app-vault-onboarding bit-accordion > button > .tw-flex-col { grid-column: 2 / -1; width: auto !important; align-items: start; }
   app-vault-onboarding bit-accordion > button > :nth-child(3) { grid-column: 2; justify-self: start; }
   bit-layout[data-vault-layout] main#main-content:has(app-header) { padding: 12px 8px 24px !important; }
-  header.site .who { gap: 2px; }
+  header.site { gap: min(var(--site-header-gap), 1%); }
   main bit-container:has(> div > ng-component > h2) > div { padding: 12px; }
 }
 .vault-filter-toggle { background: transparent; color: var(--fg); font: inherit; border: 0; cursor: pointer; }

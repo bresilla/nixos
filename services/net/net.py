@@ -111,12 +111,12 @@ table.matrix th:first-child, table.matrix td:first-child { text-align: left; }
 table.matrix form { margin: 0; display: inline; }
 table.matrix button { min-width: 72px; }
 table.matrix button.ghost { color: var(--mute); }
-.fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
-.fields label { display: grid; gap: var(--s1); font-size: var(--site-font-small); color: var(--mute); }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+.fields label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); font-size: var(--site-font-small); color: var(--mute); }
 .fields .wide { grid-column: 1 / -1; }
 .fields input, .fields select { width: 100%; box-sizing: border-box; }
 @media (max-width: 720px) {
-  .fields { grid-template-columns: 1fr; } .hide-narrow { display: none; }
+  .fields { grid-template-columns: minmax(0, 1fr); } .hide-narrow { display: none; }
 }
 """
 

@@ -979,7 +979,7 @@ STYLE = site_ui.STYLE + """
 .form label { display: grid; gap: 6px; font-size: var(--site-font-small); color: var(--mute); }
 .form label > * { color: var(--fg); font-size: var(--site-font-size); width: 100%; margin: 0; box-sizing: border-box; }
 .form input, .form select { height: var(--h); }
-.form .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--s4); }
+.form .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: var(--s4); }
 .form .foot { display: flex; justify-content: space-between; gap: var(--s2); }
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 var(--s4); }
 .picks label { display: flex; gap: var(--s2); align-items: center; padding: 6px 0; cursor: pointer; min-width: 0; font-size: var(--site-font-small); }
@@ -995,6 +995,12 @@ STYLE = site_ui.STYLE + """
 .form .pick .pick-button { font-size: var(--site-font-size); }
 .side button { height: var(--h); padding: 0 14px; }
 .joined .pick { flex: none; width: 170px; } .joined .pick .pick-button { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; }
+.tb:has(.joined .pick) { container: work-toolbar / inline-size; }
+@container work-toolbar (max-width: 325px) {
+  .joined:has(> .pick) { flex-wrap: wrap; row-gap: 4px; }
+  .joined > .pick { flex: 0 0 100%; }
+  .joined > .pick .pick-button { border: 1px solid var(--line-strong); border-radius: var(--site-radius); }
+}
 @media (max-width: 900px) { .tb select { max-width: none; flex: 1 1 100%; }
   .it { flex-wrap: wrap; } .it .aside { width: 100%; padding-left: 28px; flex-wrap: wrap; box-sizing: border-box; } .list .it .aside { padding-left: 28px; }
   .joined { flex-basis: 100%; } .tb > .btn { flex: 1; } .progress { min-width: 0; }
@@ -1003,7 +1009,7 @@ STYLE = site_ui.STYLE + """
   .token-form :is(select, .pick, .pick-button) { width: 100%; min-width: 0; max-width: none; }
   .token-form .pick .pick-button { border: 1px solid var(--line-strong); border-radius: var(--site-radius); }
 }
-@media (max-width: 520px) { header > a { display: none; }
+@media (max-width: 520px) {
   .upload { width: 100%; } .upload input { flex: 1 1 100%; max-width: none !important; width: auto !important; } }
 """
 

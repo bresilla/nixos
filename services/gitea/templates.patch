@@ -175,3 +175,13 @@
 +		{{template "custom/owner_settings" (dict "Owner" .SignedUser)}}
  	</div>
  {{template "user/settings/layout_footer" .}}
+--- a/base/head_navbar.tmpl
++++ b/base/head_navbar.tmpl
+@@ -1 +1,2 @@
++<div class="git-navbar-shell">
+ <nav id="navbar" aria-label="{{ctx.Locale.Tr "aria.navbar"}}">
+@@ -180,3 +181,4 @@
+ </nav>
++</div>
+ {{template "base/head_impersonate_banner"}}
+ {{template "base/head_banner"}}

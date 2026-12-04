@@ -24,7 +24,7 @@ main > h1:first-child, main > .flash + h1 { margin-bottom: var(--s6); }
 
 /* Cards and metric blocks. */
 .card { border: 1px solid var(--line); border-radius: var(--site-radius-large); padding: var(--s4) var(--s5); margin: 0 0 var(--s3);
-  background: var(--raised); display: grid; gap: var(--s2); }
+  background: var(--raised); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
 .card > * { margin-top: 0; margin-bottom: 0; }
 a.cachecard { text-decoration: none; color: inherit; transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease; }
 a.cachecard:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) calc(var(--tint) * 2.2), var(--bg)); }
@@ -154,10 +154,8 @@ p { margin: 0 0 var(--s3); }
 
 /* Page band, status indicators, bars, and sparklines. */
 main:has(> .band:first-child) { padding-top: 0; }
-.band { margin: 0 0 var(--s4); position: relative; background: var(--site-band-bg); border-bottom: 1px solid var(--line); }
-.band::before { content: ""; position: absolute; inset: 0 calc(50% - 50vw) -1px; z-index: -1;
-  background: inherit; border-bottom: inherit; }
-main:has(> .band) { isolation: isolate; }
+.band { margin: 0 0 var(--s4); position: relative; background: var(--site-band-bg); border-bottom: 1px solid var(--line);
+  border-image: linear-gradient(to bottom, var(--site-band-bg) calc(100% - 1px), var(--line) 0) 0 fill / 0 / 0 100vmax; }
 .band .crumbs { margin: 0 0 var(--s2); }
 .band .head { display: flex; justify-content: space-between; align-items: center; gap: 4px var(--s3); flex-wrap: wrap;
   min-height: var(--site-context-height); box-sizing: border-box; padding-block: 4px; }
@@ -191,12 +189,12 @@ main:has(> .band) { isolation: isolate; }
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 
 /* Tile grid, toolbars, segmented controls, and list boxes. */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s4); margin-bottom: var(--s5); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: var(--s4); margin-bottom: var(--s5); }
 .tile { border: 1px solid var(--line); border-radius: var(--site-radius-large); padding: var(--s4) var(--s5); background: var(--raised);
   display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 a.tile { color: inherit; text-decoration: none; transition: border-color 120ms ease, background-color 120ms ease; }
 a.tile:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) calc(var(--tint) * 2.2), var(--bg)); }
-.tile h3 { margin: 0; font-size: 16px; font-weight: normal; display: flex; align-items: center; gap: var(--s1); color: var(--accent-ink); }
+.tile h3 { margin: 0; font-size: 16px; font-weight: normal; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); color: var(--accent-ink); }
 .tile h3 .pill { margin-left: auto; }
 .tile dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px var(--s4); font-size: var(--site-font-small); align-items: baseline; }
 .tile dt { color: var(--mute); }
@@ -285,9 +283,10 @@ details.menu form:has(input) button { width: auto; }
 
 .fields { display: grid; grid-template-columns: max-content 1fr; gap: var(--s3) var(--s4); align-items: center; }
 .fields > label { color: var(--mute); font-size: var(--site-font-small); }
-.fields input, .fields select { width: 100%; }
-.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s3); }
-.options label.choice { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px var(--s2); align-items: start; }
+.fields input, .fields select { min-width: 0; width: 100%; }
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--s3); }
+.options label.choice { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px var(--s2);
+  align-items: start; overflow-wrap: anywhere; }
 .options label.choice > input { grid-row: span 2; margin-top: 4px; }
 .options label.choice > span { grid-column: 2; }
 .options label.choice b { font-weight: normal; color: var(--fg); }
@@ -300,10 +299,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td pre { margin: 0; white-space: pre-wrap; font-size: var(--site-font-tiny); }
 
 @media (max-width: 900px) {
-  .cols { grid-template-columns: 1fr; }
+  .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
-  .fields { grid-template-columns: 1fr; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
   details.menu > div { position: static; width: auto; margin-top: var(--s1); }
 }
 @media (max-width: 640px) {

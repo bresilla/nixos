@@ -175,6 +175,8 @@ header.site {
 .gate-map .react-flow__minimap-mask { fill: var(--xy-minimap-mask-background-color); }
 @media (max-width: 767px) {
   .gate-container { width: calc(100% - 16px); }
+}
+@container site-header (max-width: 727px) {
   header.site #gate-sections { display: none; }
   header.site #gate-sections[data-expanded] {
     display: flex; position: absolute; top: 100%; inset-inline: 0; flex-direction: column;

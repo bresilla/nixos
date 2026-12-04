@@ -38,7 +38,7 @@ function PageTabs({ label, tabs, active, counts }: {
     const measure = () => {
       const widths = links.map(link => {
         const style = getComputedStyle(link);
-        return link.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
+        return link.offsetWidth + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
       });
       if (widths.reduce((sum, width) => sum + width, 0) <= el.clientWidth) {
         setVisible(links.length);

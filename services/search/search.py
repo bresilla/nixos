@@ -86,21 +86,21 @@ POOL = ThreadPoolExecutor(max_workers=16)
 STRIP_WAIT = 2.5
 
 STYLE = site_ui.STYLE + """
-.home { min-height: 52vh; display: grid; place-content: center; justify-items: center; gap: var(--s5); text-align: center; }
-/* The home page's logo: 200px, drawn as a grid of pixels that gather and scatter in turn. */
-.home .mark.big svg, .home .mark.big canvas { width: 240px; height: 240px; animation: none; }
+.home { min-height: 52vh; display: grid; grid-template-columns: minmax(0, 1fr); place-content: center; justify-items: center; gap: var(--s5); text-align: center; }
+.home .mark.big { width: min(240px, 100%); }
+.home .mark.big svg, .home .mark.big canvas { width: 100%; height: auto; animation: none; }
 .home .mark.big canvas { image-rendering: pixelated; }
-.home .hint { max-width: min(720px, 92vw); line-height: 2; }
+.home .hint { max-width: min(720px, 100%); line-height: 2; }
 .home .mark { display: flex; gap: var(--s3); align-items: center; justify-content: center; font-size: 34px; color: var(--accent-ink); }
 .home .mark svg { width: 40px; height: 40px; }
-.home form.q { width: min(640px, 92vw); }
+.home form.q { width: min(640px, 100%); }
 form.q { display: flex; gap: var(--s2); margin: 0; position: relative; }
 form.q input[type=search] { flex: 1; margin: 0; height: 42px; font-size: 16px; padding: 0 var(--s4);
   border-radius: var(--site-radius); border: 1px solid var(--line-strong); background: var(--field); color: var(--fg); min-width: 0; }
 form.q input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 form.q button { height: 42px; padding: 0 var(--s5); border-radius: var(--site-radius); display: inline-flex; align-items: center; gap: var(--s2); }
 form.q button svg { width: 18px; height: 18px; }
-.suggest { position: absolute; top: 46px; left: 0; right: 0; z-index: 5; list-style: none; margin: 0; padding: var(--s1) 0;
+.suggest { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5; list-style: none; margin: 0; padding: var(--s1) 0;
   background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--site-radius-large); text-align: left; }
 .suggest:empty { display: none; }
 .suggest li { padding: var(--s1) var(--s4); cursor: pointer; }
@@ -210,9 +210,9 @@ aside > * { animation: rise .5s cubic-bezier(.2, .7, .2, 1) both; }
 aside > :nth-child(2) { animation-delay: .08s; } aside > :nth-child(3) { animation-delay: .16s; } aside > :nth-child(4) { animation-delay: .24s; }
 
 /* The search sits in the band under the header, as the other sites' page heads do. */
-.qband { padding-top: var(--s5); }
-.qband form.q { max-width: none; }
-.qband form.q input[type=search] { background: var(--page); }
+.qband form.q { flex: 1; min-width: 0; }
+.qband form.q :is(input[type=search], button) { height: var(--site-nav-height); font-size: var(--site-font-size); }
+.qband form.q input[type=search] { min-width: 0; background: var(--page); }
 .filters { display: flex; gap: var(--s1); align-items: center; flex-wrap: wrap; font-size: var(--site-font-small);
   color: var(--mute); margin: 0 0 var(--s4); }
 .filters a { color: var(--mute); text-decoration: none; padding: 2px 10px; border-radius: var(--site-radius-small); border: 1px solid transparent;
@@ -378,7 +378,7 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
 .preview.text { width: min(640px, 48vw); }
 
 /* Recent searches on the home page, once remembering is on. */
-.recent { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: center; align-items: center; max-width: min(640px, 92vw);
+.recent { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: center; align-items: center; max-width: min(640px, 100%);
   font-size: var(--site-font-small); }
 .recent .chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
 .recent .chip a { padding: 2px 4px 2px 12px; text-decoration: none; }
@@ -428,7 +428,7 @@ body.peek .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); }
   .preview { width: 100%; top: auto; height: 70vh; border-left: 0; border-top: 1px solid var(--line-strong); } }
 @media (max-width: 560px) { .hit.media { grid-template-columns: minmax(0, 1fr); } .hit.media .thumb { width: 100%; } form.q button span { display: none; }
   .images a { height: 150px; flex-basis: calc(var(--ar, 1.5) * 150px); } .strip .videos { grid-template-columns: minmax(0, 1fr); }
-  .rank { position: static; opacity: 1; grid-column: 2; margin-top: var(--s1); } }
+  .rank { position: static; opacity: 1; grid-column: 2; flex-wrap: wrap; margin-top: var(--s1); } }
 """
 
 SCRIPT = site_ui.SCRIPT + """
@@ -650,7 +650,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const logoBox = document.querySelector(".home .mark.big");
   const svg = logoBox?.querySelector("svg");
   if (svg) {
-    const COLS = 55, ROWS = 46, SIZE = 240, CELL = 4;
+    const COLS = 55, ROWS = 46, CELL = 4;
     const art = new Image();
     const src = new XMLSerializer().serializeToString(svg).replace(/fill="[^"]*"/g, 'fill="#000"');
     art.onload = () => {
@@ -665,7 +665,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!cells.length) return;
       const canvas = document.createElement("canvas");
       canvas.width = COLS * CELL; canvas.height = ROWS * CELL;
-      canvas.style.width = SIZE + "px"; canvas.style.height = Math.round(SIZE * ROWS / COLS) + "px";
       canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "search");
       svg.replaceWith(canvas);
       const g = canvas.getContext("2d");
@@ -1427,7 +1426,7 @@ def box(q="", category="general", autofocus=False):
     return (f'<form class=q action=/search method=get role=search>'
             f'<input type=search name=q value="{e(q)}" placeholder="Search the web" autocomplete=off '
             f'spellcheck=false aria-label=Search{" autofocus" if autofocus else ""}>{keep}'
-            f'<ul class=suggest></ul><button type=submit>{site_ui.icon("search")}<span>Search</span></button></form>')
+            f'<ul class=suggest></ul><button type=submit aria-label="Search">{site_ui.icon("search")}<span>Search</span></button></form>')
 
 
 def recent(name):
@@ -1835,7 +1834,7 @@ def results_page(name, query):
     tabs = site_ui.tabs([(link(q, c=key, t=when), label, ico, None, None, key == category) for key, label, ico in CATEGORIES])
     times = "".join(f'<a href="{e(link(q, c=category, t=key))}" class="{"on" if key == when else ""}">{e(label)}</a>'
                     for key, label in TIMES)
-    band = f'<div class="band qband">{box(q, category)}{tabs}</div>'
+    band = f'<div class="band qband"><div class="head">{box(q, category)}</div>{tabs}</div>'
     if not isinstance(data, dict):
         body = (f'{band}'
                 f'<div class=empty>searx did not answer ({status}). Try again in a moment.</div>')

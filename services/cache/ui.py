@@ -57,7 +57,7 @@ gc_state = {"running": False, "last": "not run since the page started"}
 
 STYLE = site_ui.STYLE + """
 /* Forms inside a reveal panel or section: fields, then their button. */
-form.stack { display: grid; gap: var(--s3); max-width: 720px; margin: 0; }
+form.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); max-width: 720px; margin: 0; }
 td .path { display: flex; flex-direction: column; min-width: 0; }
 td .path small { color: var(--mute); font-family: var(--site-code-font); font-size: var(--site-font-tiny); }
 section.set details.reveal { margin-bottom: var(--s3); }

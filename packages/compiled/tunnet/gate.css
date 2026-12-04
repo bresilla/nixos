@@ -77,6 +77,9 @@ header.site {
 :is(.gate-workspace, [role=dialog]) :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]), textarea) {
   background-color: var(--field); color: var(--fg); border-color: var(--line-strong); border-radius: var(--site-radius);
 }
+:is(.gate-workspace, [role=dialog]) :is(.rounded-full[data-state]:has(> input), [data-slot="select-trigger"], [data-slot="select-button"]) {
+  border-radius: var(--site-radius);
+}
 [role=dialog], [role=alertdialog] { border-color: var(--line); background: var(--raised); border-radius: var(--site-radius-large); }
 :is([role=menu], [role=listbox]) { background-color: var(--menu-surface); color: var(--fg); border-radius: var(--site-radius); box-shadow: var(--popup-shadow); }
 :is([role=menuitem], [role=option])[data-highlighted] { background: var(--menu-selected); color: var(--fg); }

@@ -311,6 +311,20 @@ const servicesDir = path.resolve(uiDir, '..');
       assert(/^\d+ \d+ \d+$/.test(tripletBefore), `expected RGB triplet, got "${tripletBefore}"`);
       const sections = page.getByRole('navigation', { name: 'Vault sections' });
       assert.equal(await sections.getByRole('link').count(), 0);
+      const dialogFits = await page.evaluate(() => {
+        const pane = document.createElement('div');
+        pane.className = 'cdk-overlay-pane';
+        pane.innerHTML = '<bit-dialog style="display:flex;flex-direction:column;height:240px">' +
+          '<section style="display:flex;flex-direction:column"><div style="overflow:auto"><div style="height:600px"></div></div>' +
+          '<footer style="flex:none;height:40px"><button>Save</button></footer></section></bit-dialog>';
+        document.body.append(pane);
+        const content = pane.querySelector('section > div');
+        const fits = pane.querySelector('footer').getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom
+          && content.scrollHeight > content.clientHeight;
+        pane.remove();
+        return fits;
+      });
+      assert.ok(dialogFits, 'long Vault forms scroll above the action footer');
       await page.locator('app-root').evaluate(root => {
         root.innerHTML = `<bit-layout><div class="tw-grid" style="grid-template-columns: 220px 1fr">
           <bit-side-nav><bit-nav-group>

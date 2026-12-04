@@ -187,7 +187,8 @@ header.site .who product-switcher svg { width: 18px; height: 18px; }
 .vault-native-tabs input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cdk-overlay-pane :is(bit-dialog, bit-dialog-scrollable) > section {
   color: var(--fg); background: var(--raised); border: 1px solid var(--line);
-  border-radius: var(--site-radius-large); box-shadow: var(--popup-shadow); overflow: clip;
+  min-height: 0; max-height: 100%; overflow: hidden;
+  border-radius: var(--site-radius-large); box-shadow: var(--popup-shadow);
 }
 .cdk-overlay-pane bit-dialog :is(header, footer) { background: var(--panel); border-color: var(--line); }
 .cdk-overlay-pane :is([role="menu"], [role="listbox"]) {

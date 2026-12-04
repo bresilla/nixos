@@ -3,7 +3,7 @@ import { ICONS, SERVICES, type ServiceEntry } from "../tokens";
 const ICON_WRAP = (name: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 
-let backdrop: HTMLDivElement | null = null;
+let backdrop: HTMLDialogElement | null = null;
 let input: HTMLInputElement | null = null;
 let listEl: HTMLDivElement | null = null;
 let previousFocus: HTMLElement | null = null;
@@ -53,7 +53,10 @@ function renderItems(query: string): void {
       link.className = "site-palette-item";
       link.href = entry.url;
       link.setAttribute("role", "option");
+      link.setAttribute("aria-label", entry.name);
+      link.setAttribute("aria-description", `${entry.description} · ${entry.host}`);
       link.dataset.serviceId = entry.id;
+      link.id = `site-option-${entry.id}`;
 
       const isHere = entry.id === here;
       link.innerHTML = `${ICON_WRAP(entry.icon)}<span class="site-palette-name"></span><span class="site-palette-desc"></span><span class="site-palette-meta"></span>`;
@@ -61,6 +64,7 @@ function renderItems(query: string): void {
       (link.querySelector(".site-palette-desc") as HTMLElement).textContent = entry.description;
       const meta = link.querySelector(".site-palette-meta") as HTMLElement;
       if (isHere) {
+        link.setAttribute("aria-current", "page");
         const badge = document.createElement("span");
         badge.className = "site-palette-here";
         badge.textContent = "here";
@@ -71,6 +75,7 @@ function renderItems(query: string): void {
 
       const idx = visibleItems.length;
       link.addEventListener("mouseenter", () => setActive(idx));
+      link.addEventListener("focus", () => setActive(idx));
       listEl.append(link);
       visibleItems.push(link);
     }
@@ -82,16 +87,17 @@ function renderItems(query: string): void {
     empty.textContent = "No matching services";
     listEl.append(empty);
     activeIndex = -1;
+    input?.removeAttribute("aria-activedescendant");
     return;
   }
 
-  activeIndex = 0;
   setActive(0);
 }
 
 function setActive(index: number): void {
   if (visibleItems.length === 0) return;
   activeIndex = ((index % visibleItems.length) + visibleItems.length) % visibleItems.length;
+  input?.setAttribute("aria-activedescendant", visibleItems[activeIndex].id);
   visibleItems.forEach((el, i) => {
     const on = i === activeIndex;
     el.classList.toggle("active", on);
@@ -102,17 +108,19 @@ function setActive(index: number): void {
 
 function ensureDom(): void {
   if (backdrop) return;
-  backdrop = document.createElement("div");
+  backdrop = document.createElement("dialog");
   backdrop.className = "site-palette-backdrop";
-  backdrop.hidden = true;
+  backdrop.setAttribute("role", "dialog");
+  backdrop.setAttribute("aria-label", "Switch service");
+  backdrop.setAttribute("aria-modal", "true");
   backdrop.innerHTML = `
-    <div class="site-palette" role="dialog" aria-modal="true" aria-label="Switch service">
+    <div class="site-palette">
       <div class="site-palette-head">
         ${ICON_WRAP("search")}
-        <input class="site-palette-input" type="search" placeholder="Jump to a service\u2026" autocomplete="off" spellcheck="false" />
+        <input class="site-palette-input" type="search" role="combobox" aria-label="Find a service" aria-autocomplete="list" aria-expanded="true" aria-controls="site-palette-results" placeholder="Search\u2026" autocomplete="off" spellcheck="false" />
         <span class="site-palette-kbd">Esc</span>
       </div>
-      <div class="site-palette-list" role="listbox"></div>
+      <div class="site-palette-list" id="site-palette-results" role="listbox" aria-label="Services"></div>
     </div>
   `;
 
@@ -121,16 +129,22 @@ function ensureDom(): void {
   backdrop.addEventListener("click", (event) => {
     if (event.target === backdrop) closePalette();
   });
+  backdrop.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closePalette();
+  });
 
   input?.addEventListener("input", () => renderItems(input?.value || ""));
-  input?.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown") {
+  backdrop.addEventListener("keydown", (event) => {
+    const last = visibleItems[visibleItems.length - 1] ?? input;
+    if (event.key === "Tab" && event.target === (event.shiftKey ? input : last)) {
       event.preventDefault();
-      setActive(activeIndex + 1);
-    } else if (event.key === "ArrowUp") {
+      (event.shiftKey ? last : input)?.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setActive(activeIndex - 1);
-    } else if (event.key === "Enter" && visibleItems[activeIndex]) {
+      setActive(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
+      if (event.target !== input) visibleItems[activeIndex]?.focus();
+    } else if (event.key === "Enter" && event.target === input && visibleItems[activeIndex]) {
       event.preventDefault();
       const target = visibleItems[activeIndex] as HTMLAnchorElement;
       if (event.metaKey || event.ctrlKey) {
@@ -150,23 +164,23 @@ function ensureDom(): void {
 
 export function openPalette(): void {
   ensureDom();
-  if (!backdrop || !input) return;
+  if (!backdrop || !input || backdrop.open) return;
   previousFocus = document.activeElement as HTMLElement | null;
-  backdrop.hidden = false;
+  backdrop.showModal();
   input.value = "";
   renderItems("");
-  input.focus();
+  input.focus({ preventScroll: true });
 }
 
 export function closePalette(): void {
-  if (!backdrop || backdrop.hidden) return;
-  backdrop.hidden = true;
-  previousFocus?.focus?.();
+  if (!backdrop?.open) return;
+  backdrop.close();
+  previousFocus?.focus?.({ preventScroll: true });
   previousFocus = null;
 }
 
 export function togglePalette(): void {
-  if (backdrop && !backdrop.hidden) closePalette();
+  if (backdrop?.open) closePalette();
   else openPalette();
 }
 
@@ -178,7 +192,7 @@ export function bindPaletteShortcuts(): void {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
       togglePalette();
-    } else if (event.key === "Escape" && backdrop && !backdrop.hidden) {
+    } else if (event.key === "Escape" && backdrop?.open) {
       event.preventDefault();
       closePalette();
     }

@@ -36,6 +36,14 @@
 .site-palette-backdrop {
   position: fixed;
   inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
   z-index: 9999;
   display: grid;
   grid-template-rows: 12% 74% 1fr;
@@ -56,11 +64,13 @@
   background: #000;
   opacity: 0.45;
 }
-.site-palette-backdrop[hidden] {
+.site-palette-backdrop::backdrop { background: transparent; }
+.site-palette-backdrop:not([open]) {
   display: none;
 }
 .site-palette {
   grid-row: 2;
+  container: service-palette / inline-size;
   box-sizing: border-box;
   width: 100%;
   max-width: 520px;
@@ -118,6 +128,7 @@
 }
 .site-palette-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -191,4 +202,17 @@
   text-align: center;
   color: var(--mute);
   font-size: var(--site-font-small);
+}
+@container service-palette (max-width: 310px) {
+  .site-palette-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 8px; }
+  .site-palette-desc, .site-palette-meta { grid-column: 2; min-width: 0; }
+  .site-palette-meta { display: block; margin-left: 0; overflow-wrap: anywhere; }
+}
+@container service-palette (max-width: 220px) {
+  .site-palette-head { gap: 6px; padding: 8px; }
+  .site-palette-kbd, .site-palette-desc, .site-palette-item:not([aria-current]) .site-palette-meta { display: none; }
+  .site-palette-item { padding-inline: 4px; }
+}
+@media (max-height: 480px) {
+  .site-palette-backdrop { grid-template-rows: 4% 92% 1fr; }
 }

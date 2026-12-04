@@ -113,6 +113,7 @@ body :is([role="option"], [role^="menuitem"])[data-highlighted] { background: va
 .site-login-card button:hover { filter: brightness(1.08); }
 /* Notices in the shared font, not the console's own. */
 [data-sonner-toaster], [data-sonner-toast] { font-family: var(--site-font) !important; }
+body [data-sonner-toaster][data-y-position="top"] { top: calc(var(--site-header-height) + 12px); }
 [data-sonner-toast] { border-radius: 8px !important; }
 /* Signing in is through id.bresilla.com only: the root-key form is never offered. */
 .site-login-keys { display: none !important; }

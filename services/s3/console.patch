@@ -137,3 +137,34 @@ index cfcba72..82c0099 100644
 -  },
 -]
 +export const footerNavs: NavItem[] = []
+--- a/components/buckets/navigation.tsx
++++ b/components/buckets/navigation.tsx
+@@ -3,5 +3,7 @@
+ import Link from "next/link"
+ import { usePathname } from "next/navigation"
++import { useEffect, useState } from "react"
++import { createPortal } from "react-dom"
+ import { useTranslation } from "react-i18next"
+ import { usePermissions } from "@/hooks/use-permissions"
+ import { getBucketNavigationItems, isBucketNavigationItemActive } from "@/lib/bucket-navigation"
+@@ -15,4 +17,6 @@
+   const pathname = usePathname()
+   const { t } = useTranslation()
+   const { canAccessPath, isAdmin, hasResolvedAdmin, hasFetchedPolicy } = usePermissions()
++  const [slot, setSlot] = useState<HTMLElement | null>(null)
++  useEffect(() => setSlot(document.getElementById("bucket-navigation")), [])
+   if (!hasResolvedAdmin || (!isAdmin && !hasFetchedPolicy)) return null
+@@ -23,6 +27,6 @@
+-  return (
++  const navigation = (
+     <nav aria-label={t("Bucket navigation")} className="min-w-0 overflow-x-auto border-b">
+       <ul className="flex min-w-max gap-1">
+         {items.map((item) => {
+           const active = isBucketNavigationItemActive(item.route, pathname)
+           return (
+@@ -47,4 +51,5 @@
+       </ul>
+     </nav>
+   )
++  return slot ? createPortal(navigation, slot) : navigation
+ }

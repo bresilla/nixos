@@ -123,6 +123,7 @@ form.q button svg { width: 18px; height: 18px; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 .hit > * { grid-column: 2; }
 .hit { cursor: pointer; }
+@media (max-width: 640px) { .hit { margin-inline: 0; padding-inline: var(--s2); } }
 .hit .rank button, .hit .meta .tool { cursor: pointer; }
 .hit .where { display: flex; gap: var(--s2); align-items: center; font-size: var(--site-font-tiny); color: var(--mute); min-width: 0; }
 .hit .where img { position: absolute; left: var(--s4); top: calc(var(--s5) + 2px); width: 36px; height: 36px; padding: 6px;

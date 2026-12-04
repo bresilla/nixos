@@ -952,7 +952,6 @@ def ago(stamp):
 # switch, then boxes of rows; a side column of boxes on the detail pages.
 
 STYLE = site_ui.STYLE + """
-main { max-width: 1280px; }
 :root { --h: 34px; }
 .foot button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--h);
   padding: 0 14px; box-sizing: border-box; white-space: nowrap; line-height: 1; font-size: var(--site-font-small); margin: 0; }

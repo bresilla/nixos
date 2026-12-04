@@ -48,12 +48,12 @@ export function tabTitle(site: string, title: string): string {
 export function page(opts: PageOptions): string {
   const e = escapeHtml;
   const nav = opts.links
-    .map(([key, href, label]) => `<a href="${e(href)}" class="${key === opts.active ? "on" : ""}">${e(label)}</a>`)
+    .map(([key, href, label]) => `<a href="${e(href)}" ${key === opts.active ? "class=on aria-current=location" : ""}>${e(label)}</a>`)
     .join("");
   const account =
     (opts.accountExtra || "") +
     (opts.name
-      ? `<span class=mute>${e(opts.name)}</span><a href="${SIGN_OUT}" class=item>Sign out</a>`
+      ? `<details class=site-account><summary aria-label="${e(opts.name)} account">${icon("user")}</summary><div><span class=mute>${e(opts.name)}</span><a href="${SIGN_OUT}" class=item>Sign out</a></div></details>`
       : opts.signIn !== false
         ? `<a href="/oauth2/start?rd=${encodeURIComponent(opts.here || "/")}" class=item>Sign in</a>`
         : "");
@@ -94,10 +94,10 @@ export function tabs(items: readonly TabItem[]): string {
   const out = items
     .map(([href, label, ico, count, state, on]) => {
       const badge = count ? `<span class="count ${state || ""}">${e(String(count))}</span>` : "";
-      return `<a href="${e(href)}" class="${on ? "on" : ""}">${icon(ico)}<span class=label>${e(label)}</span>${badge}</a>`;
+      return `<a href="${e(href)}" ${on ? "class=on aria-current=page" : ""}>${icon(ico)}<span class=label>${e(label)}</span>${badge}</a>`;
     })
     .join("");
-  return `<div class=tabs>${out}</div>`;
+  return `<nav class=tabs aria-label="Page tabs">${out}</nav>`;
 }
 
 export function band(
@@ -106,10 +106,10 @@ export function band(
   opts: { crumbs?: readonly Crumb[]; summary?: string; items?: readonly TabItem[]; small?: string } = {},
 ): string {
   const e = escapeHtml;
-  const trail = (opts.crumbs || []).map(([href, label]) => `<a href="${e(href)}">${e(label)}</a> /`).join("");
+  const trail = (opts.crumbs || []).map(([href, label]) => `<a href="${e(href)}">${e(label)}</a><span class=sep aria-hidden=true>/</span>`).join("");
   const small = opts.small ? ` <small>${e(opts.small)}</small>` : "";
-  const head = `<div class=head><div class=title>${icon(ico)}${e(title)}${small}</div><div class=summary>${opts.summary || ""}</div></div>`;
-  return `<div class=band>${trail ? `<div class=crumbs>${trail}</div>` : ""}${head}${tabs(opts.items || [])}</div>`;
+  const head = `<div class=head><div class=title>${icon(ico)}${trail}<strong>${e(title)}</strong>${small}</div><div class=summary>${opts.summary || ""}</div></div>`;
+  return `<div class=band>${head}${tabs(opts.items || [])}</div>`;
 }
 
 export function tile(

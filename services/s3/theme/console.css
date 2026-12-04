@@ -47,16 +47,15 @@ body { font: var(--site-font-size)/var(--site-line-height) var(--site-font); col
 
 header.site { position: sticky; top: 0; z-index: 30; }
 header.site svg { box-sizing: content-box; flex: none; }
-header.site .who .site-account { display: flex; align-items: center; color: var(--mute); }
-header.site .who .site-account:hover { color: var(--fg); }
-header.site .site-account svg { display: none; }
 .site-body { min-height: 100svh; }
 .service-context { --accent: var(--brand); }
 .service-title [data-slot="breadcrumb-list"] { font: inherit; color: var(--fg); }
-@media (max-width: 640px) {
-  header.site .site-account span { display: none; }
-  header.site .site-account svg { display: block; width: 18px; height: 18px; }
-}
+#bucket-navigation:empty, #bucket-navigation:not(:empty) + nav { display: none; }
+#bucket-navigation nav { border: 0; }
+.service-context:has(#bucket-navigation:not(:empty)) { border-bottom: 1px solid var(--service-edge); }
+#bucket-navigation a { display: flex; align-items: center; min-height: var(--site-tab-height); padding: 0 12px;
+  font: inherit; color: var(--mute); border-radius: 0; }
+#bucket-navigation a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--brand); }
 
 /* Controls and frames with the other sites' corners, text at their sizes. */
 .site-body [data-slot="button"], .site-body [data-slot="input"], .site-body [data-slot="select-trigger"],

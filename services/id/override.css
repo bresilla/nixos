@@ -28,15 +28,14 @@ a, a:hover { color: var(--accent-ink); }
 .text-muted, .text-body-secondary, .form-text { color: var(--mute) !important; }
 ::selection { background: color-mix(in srgb, var(--accent) 40%, transparent); }
 
-header.site { flex: none; --site-header-bg: var(--bs-secondary-bg); }
+header.site { flex: none; }
 header.site .mute { color: var(--mute); }
 header.site svg { box-sizing: content-box; }
 header.site a { color: var(--fg); }
 body > footer.footer { display: none; }
 
-/* The page body: cache's width and spacing, its headings. */
-body > main, body > .container-lg, body > div > main, #main > main { width: 100%; max-width: var(--site-page-width); margin: 0 auto; padding: 48px 32px 64px; box-sizing: border-box; }
-h1, h2 { font-size: 30px; line-height: 1.2; font-weight: normal; letter-spacing: -0.01em; margin: 0 0 32px; }
+body > main, body > .container-lg, body > div > main, #main > main { width: min(var(--site-page-width), calc(100% - 32px)); margin: 0 auto; padding: 16px 0 48px; box-sizing: border-box; }
+h1, h2 { font-size: 20px; line-height: 1.4; font-weight: normal; margin: 0 0 16px; }
 h3, h4, h5, h6 { font-size: 16px; font-weight: normal; color: var(--accent-ink); margin: 32px 0 12px; }
 hr { border-color: var(--line); opacity: 1; }
 /* A refused sign-in: its title in the same column as the page under it. */
@@ -99,7 +98,7 @@ main.form-signin .alert { margin: 0 0 24px; }
 .card { border-radius: 12px; }
 .card-body { padding: 20px 24px; }
 .card-header { padding: 14px 24px; }
-.card-header, .modal-header { background: color-mix(in srgb, var(--accent) calc(var(--tint) * 2), var(--bg)); border-color: var(--line); }
+.card-header, .modal-header { background: var(--panel); border-color: var(--line); }
 .card-footer, .modal-footer { border-color: var(--line); background: transparent; }
 .list-group { --bs-list-group-border-radius: 8px; }
 .list-group-item-action:hover, .list-group-item-action:focus, .dropdown-item:hover { background: var(--hover); color: var(--fg); }
@@ -135,25 +134,34 @@ code { color: inherit; background: color-mix(in srgb, var(--accent) 12%, transpa
 img.oauth2-img { width: 72px; height: 72px; margin: 18px auto 10px; }
 .card.text-center:hover { border-color: var(--accent); }
 
-/* Bootstrap's own column width loses to the shared one, so every page sits in the
-   same centred column as cache's and build's. */
-#main > main[class*="container"] { max-width: var(--site-page-width) !important; padding-left: 32px; padding-right: 32px; }
+#main > main[class*="container"] { max-width: var(--site-page-width) !important; padding-inline: 0; }
 
-/* The settings and admin side menu is a sidebar like git's and s3's: no box and no
-   dividers, items as the header's tabs, quiet monochrome icons. */
-.list-group.side-menu { --bs-list-group-bg: transparent; --bs-list-group-border-width: 0; gap: 2px; min-width: 220px;
-  border: 0; border-radius: 0; background: transparent; }
-.list-group.side-menu > .list-group-item { display: flex; align-items: center; gap: 10px; min-height: var(--site-sidebar-item-height);
-  padding: 0 12px; border: 0 !important; border-radius: var(--site-nav-radius) !important; margin: 0;
-  background: transparent; color: var(--mute); transition: background-color 120ms ease, color 120ms ease; }
+.list-group.side-menu { --bs-list-group-bg: transparent; --bs-list-group-border-width: 0; border-radius: 0; }
+.list-group.side-menu > .list-group-item { display: flex; align-items: center; gap: 10px; margin: 0; background: transparent; color: var(--mute); }
 .list-group.side-menu > .list-group-item:hover { color: var(--fg); background: color-mix(in srgb, var(--accent) var(--site-nav-hover), transparent); }
 .list-group.side-menu > .list-group-item.active { color: var(--fg); background: color-mix(in srgb, var(--accent) var(--site-nav-active), transparent); }
 .list-group.side-menu img { width: 16px; height: 16px; filter: grayscale(1) opacity(0.7); }
 [data-bs-theme="dark"] .list-group.side-menu img { filter: grayscale(1) invert(1) opacity(0.7); }
-#settings-window { padding-left: 32px !important; }
+main:has(.side-menu) { padding-top: 0; }
+main :has(> .side-menu) { flex-direction: column !important; }
+.id-context-title, main .side-menu { position: relative; background: var(--site-band-bg); }
+.id-context-title::before, main .side-menu::before { content: ""; position: absolute; z-index: -1;
+  inset: 0 calc(50% - 50vw); background: inherit; border-bottom: inherit; }
+main:has(.side-menu) { isolation: isolate; }
+.id-context-title { display: flex; align-items: center; min-height: var(--site-context-height); font-size: 18px; }
+main .side-menu { flex-direction: row !important; align-items: stretch; gap: 4px; min-width: 0; max-width: 100%; margin: 0 0 16px;
+  overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--line); }
+main .side-menu > li, main .side-menu > a { flex: none; }
+main .side-menu :is(.side-menu-item, .list-group-item) { height: var(--site-tab-height); padding: 0 12px;
+  border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 0 !important; white-space: nowrap; }
+main .side-menu :is(.side-menu-item, .list-group-item).active { background: transparent !important; border-bottom-color: var(--accent) !important; }
+#settings-window { min-width: 0; padding-left: 0 !important; }
 /* Table rows as on cache and build: 12px cells, everything centred in its row. */
 .table > :not(caption) > * > * { vertical-align: middle; padding: 12px; }
 .table > thead th { font-size: var(--site-font-tiny); text-transform: uppercase; letter-spacing: 0.06em; }
 .table td > p, .table td > div, .table td > :last-child { margin-bottom: 0; }
 #settings-window table td, #settings-window table th { vertical-align: middle !important; padding: 12px !important; }
 #settings-window table td > br { display: none; }
+@media (max-width: 640px) {
+  body > main, body > .container-lg, body > div > main, #main > main { width: calc(100% - 16px); }
+}

@@ -1,5 +1,7 @@
 @HEADER@ {
   display: flex;
+  position: relative;
+  z-index: 5;
   align-items: center;
   gap: var(--site-header-gap);
   box-sizing: border-box;
@@ -46,6 +48,7 @@
 @HEADER@ nav:empty {
   display: none;
 }
+@HEADER@ .site-nav-toggle { display: none; }
 @HEADER@ > a:has(+ nav:empty),
 @HEADER@ > a:last-of-type:not(:has(~ nav)) {
   border-right: 0;
@@ -79,6 +82,16 @@
   align-items: center;
   flex: none;
 }
+@HEADER@ .site-account { position: relative; }
+@HEADER@ .site-account summary { display: flex; align-items: center; gap: 4px; padding: 6px; cursor: pointer; border-radius: var(--site-radius); }
+@HEADER@ .site-account summary::-webkit-details-marker { display: none; }
+@HEADER@ .site-account summary::after { content: "▾"; font-size: 10px; }
+@HEADER@ .site-account summary svg { width: 18px; height: 18px; }
+@HEADER@ .site-account summary:hover, @HEADER@ .site-account[open] summary { background: var(--hover); }
+@HEADER@ .site-account > div { position: absolute; z-index: 20; inset: calc(100% + 4px) 0 auto auto;
+  min-width: 150px; padding: 6px; border: 1px solid var(--line); border-radius: var(--site-radius); background: var(--raised); }
+@HEADER@ .site-account > div .mute { display: block; padding: 4px 10px; overflow-wrap: anywhere; }
+@HEADER@ .site-account > div a.item { border: 0; }
 @HEADER@ .who a,
 @HEADER@ .who button {
   font-size: var(--site-font-size);
@@ -117,4 +130,15 @@
   @HEADER@ .who .mute {
     display: none;
   }
+}
+@media (max-width: 767px) {
+  .site-navigation-ready @HEADER@ .site-nav-toggle { display: grid; place-items: center; flex: none; margin: 0;
+    width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--site-radius-small); background: transparent; color: var(--fg); font-size: 0; }
+  .site-navigation-ready @HEADER@ .site-nav-toggle::before { content: ""; width: 14px; height: 10px; box-sizing: border-box;
+    border-block: 1.5px solid currentColor; background: linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat; }
+  .site-navigation-ready @HEADER@:has(> nav:empty) .site-nav-toggle,
+  .site-navigation-ready @HEADER@:has(> .site-nav-toggle) > nav { display: none; }
+  .site-navigation-ready @HEADER@:has(> .site-nav-toggle[aria-expanded="true"]) > nav:not(:empty) {
+    display: flex; position: absolute; inset: 100% 0 auto; flex-direction: column; align-items: stretch;
+    padding: 6px var(--site-header-padding); background: var(--site-header-bg); border-bottom: 1px solid var(--line); }
 }

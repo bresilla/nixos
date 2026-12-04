@@ -146,6 +146,9 @@ header.site .who product-switcher button { background: transparent; border-color
 header.site .who product-switcher svg { width: 18px; height: 18px; }
 .cdk-overlay-container { z-index: 1000; }
 .vault-native-tabs:empty { display: none; }
+.vault-views { appearance: auto; min-width: 0; max-width: 50%; padding: 2px 6px; border: 1px solid var(--service-edge);
+  border-radius: var(--site-radius-small); background: var(--service-field); color: var(--fg); font: 400 var(--site-font-size)/1.4 var(--site-font); }
+.vault-views[hidden], bit-tab-nav-bar[data-vault-views] { display: none !important; }
 .vault-native-tabs bit-toggle-group {
   display: flex; width: 100% !important; height: auto; padding: 0; gap: 4px; background: transparent; border: 0;
 }
@@ -196,6 +199,9 @@ main bit-table :is(th,td) { padding: 8px 12px; border-color: var(--service-edge)
 main bit-status-lockup { display: block; padding: 20px; }
 main bit-status-lockup bit-svg svg { width: 48px; height: 48px; }
 @media (max-width: 640px) {
+  app-vault-onboarding bit-accordion > button { display: grid !important; grid-template-columns: 32px minmax(0, 1fr) 24px; gap: 8px; }
+  app-vault-onboarding bit-accordion > button > .tw-flex-col { grid-column: 2 / -1; width: auto !important; align-items: start; }
+  app-vault-onboarding bit-accordion > button > :nth-child(3) { grid-column: 2; justify-self: start; }
   bit-layout[data-vault-layout] main#main-content:has(app-header) { padding: 12px 8px 24px !important; }
   header.site .who { gap: 2px; }
   main bit-container:has(> div > ng-component > h2) > div { padding: 12px; }

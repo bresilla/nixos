@@ -99,7 +99,7 @@ def load_dump(name):
         return {}
 
 STYLE = site_ui.STYLE + """
-header .who .seg a { height: 24px; padding: 0 10px; font-size: var(--site-font-tiny); }
+.band .seg a { height: 26px; padding: 0 10px; font-size: var(--site-font-tiny); }
 form:has(input[name=kind][value=btrbk]:checked) .for-restic,
 form:has(input[name=kind][value=restic]:checked) .for-btrbk { display: none; }
 .key-box { display: flex; gap: var(--s2); align-items: flex-start; }
@@ -902,7 +902,7 @@ class Report:
                      if t.get("state") != "removed"]
         summary = (badge("fail" if fails else "ok", f"{fails} failed") + badge("warn" if warns else "ok", f"{warns} to look at")
                    + (f'<span class=mute>reported {e(" · ".join(ages))}</span>' if ages else ""))
-        return site_ui.band(title, icon, summary=summary, items=items)
+        return site_ui.band(title, icon, summary=summary + view_switch(view), items=items)
 
     def render(self, key, tab, flash=""):
         view, _, _, tabs = SECTIONS[key]
@@ -915,6 +915,10 @@ class Report:
 def first(view):
     key, (_, _, tabs) = next(iter(VIEWS[view][1].items()))
     return f"/{key}/{tabs[0][0]}"
+
+
+def view_switch(view):
+    return site_ui.segmented([(f"/-/view/{key}", label, key == view) for key, (label, _) in VIEWS.items()])
 
 
 CSRF_KEY = secrets.token_bytes(32)
@@ -1046,9 +1050,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, title, body, name, view, active):
         links = [(k, f"/{k}", s[0]) for k, s in VIEWS[view][1].items()]
-        switch = site_ui.segmented([(f"/-/view/{v}", label, v == view) for v, (label, _) in VIEWS.items()])
+        if code != 200 and name:
+            body = view_switch(view) + body
         page = site_ui.page(site="status", title=title, body=body, links=links, active=active, name=name, here=self.path,
-                            style=STYLE, script=SCRIPT, account_extra=switch if name else "").encode()
+                            style=STYLE, script=SCRIPT).encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))

@@ -23,6 +23,12 @@
   const nativeTabs = document.createElement("div");
   nativeTabs.className = "service-width vault-native-tabs";
   tabs.after(nativeTabs);
+  const views = document.createElement("select");
+  views.className = "vault-views";
+  views.hidden = true;
+  band.querySelector(".service-title").append(views);
+  let viewLinks = [];
+  views.onchange = () => viewLinks[views.selectedIndex]?.click();
   const item = '[data-testid="nav-item-interactive"]';
   const controls = new WeakMap();
   let side;
@@ -98,6 +104,20 @@
   function sync() {
     const main = document.querySelector("bit-layout main#main-content");
     placeControls(main?.querySelector("app-header"), "product-switcher, app-account-menu", header.querySelector(".who"));
+    const subnav = main?.querySelector("app-header bit-tab-nav-bar[slot=tabs]");
+    viewLinks = Array.from(subnav?.querySelectorAll('bit-tab-link a[href]:not([aria-disabled="true"])') || []);
+    views.hidden = viewLinks.length < 2;
+    subnav?.toggleAttribute("data-vault-views", !views.hidden);
+    if (!views.hidden) {
+      views.setAttribute("aria-label", main.querySelector("app-header h1")?.textContent.trim() || "Page");
+      viewLinks.forEach((link, index) => {
+        const option = views.options[index] || views.appendChild(document.createElement("option"));
+        const name = link.textContent.trim();
+        if (option.text !== name) option.text = name;
+        if (link.getAttribute("aria-current") === "page" || link.hash === location.hash) views.selectedIndex = index;
+      });
+      while (views.options.length > viewLinks.length) views.remove(views.options.length - 1);
+    }
     placeControls(main?.querySelector("app-send tools-send-list"), "bit-toggle-group", nativeTabs);
     const checklist = main?.querySelector("app-vault-onboarding");
     const items = main?.querySelector("app-vault-items")?.closest("app-vault > div");

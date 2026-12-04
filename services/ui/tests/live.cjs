@@ -24,7 +24,8 @@ const {PNG}=require(path.join(process.env.SITE_PLAYWRIGHT,'lib/utilsBundle.js'))
         assert.deepEqual(errors,[],specimen.name);
         if(live) {
           assert.equal(await page.evaluate(()=>typeof BresillaUI),'object',specimen.name);
-          assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--site-header-height').trim()),'49px');
+          const tokens=JSON.parse(fs.readFileSync(path.resolve(process.env.SITE_UI || 'result','tokens.json'),'utf8'));
+          assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--site-header-height').trim()),tokens['header-height']);
         }
       }
       const selector=specimen.name==='git'?'#navbar':specimen.name==='id'?'header.site':'header';

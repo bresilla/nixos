@@ -43,10 +43,13 @@ export function renderSurfacesCss(accentVar = "--accent"): string {
 }
 :root, [data-bs-theme="light"], [data-bs-theme="dark"], .theme_light, .theme_dark, .light, .dark {
   --page: color-mix(in srgb, ${v} var(--tint), var(--bg));
-  --raised: color-mix(in srgb, ${v} calc(var(--tint) * 1.6), var(--bg));
-  --panel: color-mix(in srgb, ${v} calc(var(--tint) * 2.5), var(--bg));
-  --line: color-mix(in srgb, ${v} 22%, transparent);
-  --line-strong: color-mix(in srgb, ${v} 45%, transparent);
+  --raised: color-mix(in srgb, ${v} var(--tint), light-dark(#fff, #161718));
+  --field: color-mix(in srgb, ${v} var(--tint), light-dark(#fff, #191a1c));
+  --panel: color-mix(in srgb, ${v} calc(var(--tint) * 2), light-dark(#f1f3f5, #1b1c1e));
+  --line: color-mix(in srgb, ${v} 25%, light-dark(#d0d7de, #3f4248));
+  --line-strong: color-mix(in srgb, ${v} 38%, light-dark(#a6b0bd, #555a61));
+  --site-header-bg: color-mix(in srgb, ${v} calc(var(--tint) * 2.5), light-dark(#f6f7fa, #18191b));
+  --site-band-bg: color-mix(in srgb, ${v} calc(var(--tint) * 1.5), light-dark(#f9fafb, #1a1b1e));
   --hover: color-mix(in srgb, ${v} var(--site-hover-tint), transparent);
   --s1: calc(var(--site-space) * 0.5);
   --s2: var(--site-space);

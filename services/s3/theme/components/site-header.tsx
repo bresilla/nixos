@@ -29,16 +29,13 @@ function Account() {
   }
 
   return (
-    <>
-      {name ? (
-        <Link href="/account" className="site-account" aria-label={name} title={name}>
-          <span>{name}</span><RiUserSettingsLine aria-hidden />
-        </Link>
-      ) : null}
-      <a href="#" className="item" onClick={signOut}>
-        {t("Sign out")}
-      </a>
-    </>
+    <details className="site-account">
+      <summary aria-label={name || t("Account")}><RiUserSettingsLine aria-hidden /></summary>
+      <div>
+        {name && <Link href="/account" className="item">{name}</Link>}
+        <a href="#" className="item" onClick={signOut}>{t("Sign out")}</a>
+      </div>
+    </details>
   )
 }
 
@@ -57,6 +54,8 @@ export function SiteHeader({ signedIn = false, children }: { signedIn?: boolean;
       <Link href="/">{getThemeManifest().brand.name}</Link>
       {children}
       <div className="who">{signedIn ? <Account /> : null}</div>
+      {children && <button type="button" className="site-nav-toggle" aria-label="Main navigation"
+        aria-controls="site-sections" aria-expanded="false">☰</button>}
     </header>
   )
 }

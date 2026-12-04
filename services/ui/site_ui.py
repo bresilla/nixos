@@ -41,9 +41,11 @@ def tab_title(site, title):
 def page(*, site, title, body, links, active, name=None, here="/", flash="", style=STYLE, script=SCRIPT,
          account_extra="", sign_in=True):
     e = html.escape
-    nav = "".join(f'<a href="{e(href)}" class="{"on" if key == active else ""}">{e(label)}</a>' for key, href, label in links)
+    nav = "".join(f'<a href="{e(href)}" {"class=on aria-current=location" if key == active else ""}>{e(label)}</a>'
+                  for key, href, label in links)
     account = account_extra + (
-        f'<span class=mute>{e(name)}</span><a href="{SIGN_OUT}" class=item>Sign out</a>' if name
+        f'<details class=site-account><summary aria-label="{e(name)} account">{icon("user")}</summary>'
+        f'<div><span class=mute>{e(name)}</span><a href="{SIGN_OUT}" class=item>Sign out</a></div></details>' if name
         else f'<a href="/oauth2/start?rd={quote(here)}" class=item>Sign in</a>' if sign_in else ""
     )
     values = {"ATTRS": "", "LOGO": logo(), "HOME": "/", "NAME": e(site), "NAV": nav, "ACCOUNT": account}
@@ -97,19 +99,19 @@ def tabs(items):
     out = ""
     for href, label, ico, count, state, on in items:
         badge = f'<span class="count {state or ""}">{e(str(count))}</span>' if count else ""
-        out += f'<a href="{e(href)}" class="{"on" if on else ""}">{icon(ico)}<span class=label>{e(label)}</span>{badge}</a>'
-    return f"<div class=tabs>{out}</div>" if out else ""
+        out += f'<a href="{e(href)}" {"class=on aria-current=page" if on else ""}>{icon(ico)}<span class=label>{e(label)}</span>{badge}</a>'
+    return f'<nav class=tabs aria-label="Page tabs">{out}</nav>' if out else ""
 
 
 def band(title, ico="", *, crumbs=(), summary="", items=(), small=""):
     """Renders the full-bleed subheader band with crumbs, summary, and tabs."""
     e = html.escape
-    trail = "".join(f'<a href="{e(href)}">{e(label)}</a> /' for href, label in crumbs)
+    trail = "".join(f'<a href="{e(href)}">{e(label)}</a><span class=sep aria-hidden=true>/</span>' for href, label in crumbs)
     head = (
-        f'<div class=head><div class=title>{icon(ico)}{e(title)}{f" <small>{e(small)}</small>" if small else ""}</div>'
+        f'<div class=head><div class=title>{icon(ico)}{trail}<strong>{e(title)}</strong>{f" <small>{e(small)}</small>" if small else ""}</div>'
         f'<div class=summary>{summary}</div></div>'
     )
-    return f'<div class=band>{f"<div class=crumbs>{trail}</div>" if trail else ""}{head}{tabs(items)}</div>'
+    return f'<div class=band>{head}{tabs(items)}</div>'
 
 
 def tile(title, rows, state=None, *, href=None, note="", foot=""):

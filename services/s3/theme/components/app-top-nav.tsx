@@ -30,7 +30,7 @@ export function AppTopNav() {
   return (
     <>
       <SiteHeader signedIn>
-        <nav className="service-sections" aria-label={t("Main navigation")}>
+        <nav className="service-sections" id="site-sections" aria-label={t("Main navigation")}>
           {sections.map(group => (
             <Link key={group.label} href={group.pages[0].to!} className={group === section ? "on" : undefined}
               aria-current={group === section ? "location" : undefined}>{t(group.label)}</Link>
@@ -42,6 +42,7 @@ export function AppTopNav() {
           {Icon && <Icon aria-hidden />}
           <span>{getThemeManifest().brand.name}</span><span aria-hidden>/</span><TopNavBreadcrumb />
         </div>
+        <div id="bucket-navigation" className="service-width" />
         {section && (
           <nav className="ui secondary pointing menu" aria-label={t(section.label)}>
             <div className="service-width service-tab-row">

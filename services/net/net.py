@@ -256,7 +256,7 @@ def groups_page(who, flash):
         + '</td></tr>' for i, n, ip, p, parent in groups())
     parents = "".join(f'<option value="{e(c[1])}">{e(c[1])} · {e(c[2])}/{c[3]}</option>'
                       for c in cidrs() if c[1] != "innernet-server")
-    table = (f'<table><tr><th>Group</th><th>Range</th><th class=num>Peers</th><th>Reaches</th><th></th></tr>{rows}</table>'
+    table = (f'<div class=scroll><table><tr><th>Group</th><th>Range</th><th class=num>Peers</th><th>Reaches</th><th></th></tr>{rows}</table></div>'
              if rows else '<div class="card empty">No groups yet.</div>')
     body = (head("Groups") + '<p class=mute>A group is an address range; a peer gets the next free address in its group. '
             'Who reaches whom is set under Access.</p>' + table +

@@ -172,8 +172,18 @@ const servicesDir = path.resolve(uiDir, '..');
           await page.goto('https://ui.test/');
           await page.locator('link[rel="icon"]').waitFor({ state: 'attached' });
           const headerBox = await page.locator('header').boundingBox();
-          assert(headerBox && headerBox.height >= 48, `${specimen.name} header height`);
+          assert.equal(headerBox?.height, 51, `${specimen.name} header height`);
           assert(headerBox.width <= width + 1, `${specimen.name} header overflow at ${width}`);
+          const nav = page.locator('#site-sections');
+          if (width === 390 && await nav.locator('a').count()) {
+            const toggle = page.getByRole('button', {name:'Main navigation'});
+            assert.equal(await nav.isVisible(), false);
+            await toggle.click();
+            assert.equal(await nav.isVisible(), true);
+            await page.keyboard.press('Escape');
+            assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+            assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
+          }
           assert.deepEqual(errors, [], `${specimen.name} ${colorScheme} ${width}`);
           await context.close();
         }
@@ -207,7 +217,11 @@ const servicesDir = path.resolve(uiDir, '..');
         const errors = [];
         page.on('pageerror', (e) => errors.push(e.message));
         await page.goto('https://id.bresilla.com/ui/apps');
-        if (role !== 'anonymous') await page.locator('header.site .who span').waitFor();
+        if (role !== 'anonymous') {
+          await page.getByLabel('alice account').click();
+          await page.locator('header.site .who span').waitFor();
+          await page.keyboard.press('Escape');
+        }
         assert.equal(await page.locator('nav.navbar').count(), 0);
         assert.equal(await page.title(), 'Apps · id');
         await page.locator('header.site .site-switch-btn').click();

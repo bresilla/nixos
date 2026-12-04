@@ -445,6 +445,23 @@ const servicesDir = path.resolve(uiDir, '..');
         return { positionedByBody, keys };
       });
       assert.deepEqual(menuPositioning, { positionedByBody: true, keys: ['Escape'] });
+      await page.setViewportSize({ width: 320, height: 900 });
+      const loginFits = await page.evaluate(() => {
+        const login = document.createElement('div');
+        login.className = 'console-ui site-login';
+        login.innerHTML = '<div class="site-login-card"><div style="display:grid"><button data-slot="button">Sign in with DepartmentOfInteroperabilityAndServices</button></div></div>';
+        document.body.append(login);
+        BresillaUI.zoom(1.5);
+        const button = login.querySelector('button');
+        const box = button.getBoundingClientRect();
+        const card = login.firstElementChild.getBoundingClientRect();
+        const fits = box.left >= card.left && box.right <= card.right && card.right <= innerWidth
+          && button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight;
+        login.remove();
+        BresillaUI.zoom(1);
+        return fits;
+      });
+      assert(loginFits, 'storage provider label fits the sign-in card at mobile zoom');
       const props = await page.evaluate(() => ({
         brand: document.documentElement.style.getPropertyValue('--brand'),
         accentInline: document.documentElement.style.getPropertyValue('--accent'),

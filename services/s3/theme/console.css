@@ -103,12 +103,13 @@ body :is([role="option"], [role^="menuitem"])[data-highlighted] { background: va
 
 /* Sign in: the same framed card as id's and the vault's, with room inside and a soft shadow. */
 .site-login { display: flex; justify-content: center; padding: 96px 24px 64px; }
-.site-login-card { width: 100%; max-width: 420px; padding: 40px; box-sizing: border-box; border: 1px solid var(--line);
+.site-login-card { width: 100%; max-width: 420px; min-width: 0; padding: 40px min(40px, 6%); box-sizing: border-box; border: 1px solid var(--line);
   border-radius: 12px; background: var(--panel);
   box-shadow: 0 12px 40px -24px oklch(from var(--brand) l c h / 0.45); }
 .site-login-card h1 { font-size: 30px; line-height: 1.2; font-weight: normal; letter-spacing: -0.01em; margin: 0 0 8px; }
 .site-login-card .space-y-7 > * + * { margin-top: 24px; }
-.site-login-card button { height: 42px; border-radius: 8px; font-size: var(--site-font-size); }
+.console-ui .site-login-card button[data-slot="button"] { min-width: 0; height: auto; min-height: 44px; padding-block: .6em;
+  white-space: normal; overflow-wrap: anywhere; border-radius: 8px; font-size: var(--site-font-size); line-height: 1.4; }
 .site-login-card button:hover { filter: brightness(1.08); }
 /* Notices in the shared font, not the console's own. */
 [data-sonner-toaster], [data-sonner-toast] { font-family: var(--site-font) !important; }

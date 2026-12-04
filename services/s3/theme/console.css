@@ -43,7 +43,7 @@
 
 html { min-height: 100%; overscroll-behavior: none; background: var(--background);
   accent-color: var(--brand); scrollbar-color: color-mix(in srgb, var(--brand) 60%, transparent) transparent; }
-body { font: var(--site-font-size)/var(--site-line-height) var(--site-font); color: var(--fg); }
+body { position: relative; font: var(--site-font-size)/var(--site-line-height) var(--site-font); color: var(--fg); }
 ::selection { background: color-mix(in srgb, var(--brand) 40%, transparent); }
 
 header.site { position: sticky; top: 0; z-index: 30; }

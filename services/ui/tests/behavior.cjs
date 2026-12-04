@@ -428,6 +428,23 @@ const servicesDir = path.resolve(uiDir, '..');
         return radii;
       });
       assert.deepEqual(portalRadii, ['12px', '8px']);
+      const menuPositioning = await page.evaluate(async () => {
+        const portal = document.createElement('div');
+        portal.setAttribute('data-base-ui-portal', '');
+        portal.innerHTML = '<div role="presentation" style="position:absolute"><div role="menu"><button role="menuitem">Download</button></div></div>';
+        document.body.append(portal);
+        const positioner = portal.firstElementChild;
+        const keys = [];
+        portal.addEventListener('keydown', event => keys.push(event.key));
+        const positionedByBody = positioner.offsetParent === document.body && getComputedStyle(document.body).position === 'relative';
+        positioner.setAttribute('data-anchor-hidden', '');
+        await Promise.resolve();
+        positioner.removeAttribute('data-anchor-hidden');
+        await Promise.resolve();
+        portal.remove();
+        return { positionedByBody, keys };
+      });
+      assert.deepEqual(menuPositioning, { positionedByBody: true, keys: ['Escape'] });
       const props = await page.evaluate(() => ({
         brand: document.documentElement.style.getPropertyValue('--brand'),
         accentInline: document.documentElement.style.getPropertyValue('--accent'),

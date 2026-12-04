@@ -4,7 +4,7 @@
     ./mpris.nix
     ./yubikey-agent.nix
     ./drop.nix
-    ./secy.nix
+    ./besa.nix
     ./greenclip.nix
     ./lan-mouse.nix
   ];

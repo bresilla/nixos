@@ -31,6 +31,7 @@ in
     ./charge-limit.nix
     ./patty
     ./u2f
+    ./gaze
   ];
 
   options.bresilla.features.system.virtualisation.enable =

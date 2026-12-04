@@ -115,6 +115,19 @@ export function bindZoomShortcuts(): void {
     if (event.changed.some(cookie => cookie.name === COOKIE_NAME) ||
         event.deleted.some(cookie => cookie.name === COOKIE_NAME)) sync();
   });
+  let wheelDelta = 0;
+  let lastWheel = 0;
+  document.addEventListener("wheel", event => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+        event.defaultPrevented || !event.cancelable || !event.deltaY) return;
+    event.preventDefault();
+    if (event.timeStamp - lastWheel > 200 || Math.sign(event.deltaY) !== Math.sign(wheelDelta)) wheelDelta = 0;
+    lastWheel = event.timeStamp;
+    wheelDelta += event.deltaY;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(wheelDelta) < 40) return;
+    stepZoom(wheelDelta < 0 ? 1 : -1);
+    wheelDelta = 0;
+  }, { passive: false });
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {

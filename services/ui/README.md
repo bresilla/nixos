@@ -10,7 +10,7 @@ Zero-dependency TypeScript + Bun design system and browser runtime consumed by a
 - `src/css.ts` + `src/styles/`: generates `tokens.css`, `surfaces.css` (`--accent`), `surfaces-brand.css` (`--brand` for shadcn/`s3`), `palette.css`, `header.css`, `id-header.css`, and `base.css`.
 - `src/runtime/`: TypeScript browser runtime compiled with `bun build` into `theme.js` (`BresillaUI`):
   - Cross-subdomain accent hue sync via `bresilla_hue` cookie (`Domain=.bresilla.com`), preserving intentional random-hue-on-reload.
-  - Cross-subdomain zoom sync via `bresilla_zoom` cookie (`Domain=.bresilla.com`), controlled via `Ctrl++`/`Ctrl+-`/`Ctrl+0`.
+  - Cross-subdomain zoom sync via the `bresilla_zoom` cookie (`Domain=.bresilla.com`). Use `Ctrl++`, `Ctrl+-`, or `Ctrl` + mouse wheel to change it, and `Ctrl+0` to reset. The browser’s own zoom menu still controls its per-site zoom.
   - Searchable service switcher opened by the site logo, `Ctrl+K`, or `⌘K`.
   - Shared `[data-copy]`, `[data-save]`, custom `.pick` selects, tinted SVG favicon, and `"page · site"` title normalizer.
 - `src/build.ts`: deterministic build script invoked by `default.nix` (`pkgs.bun`, zero external npm packages).

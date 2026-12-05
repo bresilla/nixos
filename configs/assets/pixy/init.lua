@@ -831,6 +831,22 @@ if pixy.spark then
       ["exit-burst"]     = true,
       ["error-glitch"]   = true,
       ["focus-frame"]    = true,
+      -- Semantic command & environment HUD (15)
+      ["unknown-flash"]  = true,
+      ["valid-ping"]     = false,
+      ["macro-peek"]     = true,
+      ["missing-path"]   = true,
+      ["clobber-warn"]   = true,
+      ["unclosed-mark"]  = true,
+      ["sudo-aura"]      = true,
+      ["danger-pulse"]   = true,
+      ["branch-guard"]   = true,
+      ["secret-shield"]  = true,
+      ["context-frame"]  = true,
+      ["jobs-badge"]     = true,
+      ["direnv-pulse"]   = true,
+      ["long-done"]      = true,
+      ["exit-cue"]       = true,
     },
   })
 end

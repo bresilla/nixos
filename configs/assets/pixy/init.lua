@@ -760,11 +760,11 @@ if pixy.spark then
     speed = 1.0,
     effects = {
       -- Type (8)
-      ["scope"]          = true,
+      ["scope"]          = false,
       ["ember"]          = false,
       ["fountain"]       = false,
       ["relay"]          = false,
-      ["fireflies"]      = false,
+      ["fireflies"]      = true,
       ["prism"]          = false,
       ["typewriter"]     = false,
       ["plasma"]         = false,
@@ -782,9 +782,9 @@ if pixy.spark then
       ["warp"]           = false,
       ["laser"]          = false,
       -- Complete with Tab (7)
-      ["overprint"]      = true,
-      ["hard-drop"]      = true,
-      ["flipboard"]      = false,
+      ["overprint"]      = false,
+      ["hard-drop"]      = false,
+      ["flipboard"]      = true,
       ["zipper"]         = false,
       ["inkbrush"]       = false,
       ["terrain-scan"]   = false,

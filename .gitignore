@@ -19,3 +19,4 @@
 __pycache__/
 *.pyc
 /configs/assets/nix/access-tokens.conf
+configs/assets/zathura/zathurarc

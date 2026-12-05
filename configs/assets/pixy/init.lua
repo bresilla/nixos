@@ -755,55 +755,97 @@ if pixy.spark then
   pixy.spark({
     enabled = true,
     fps = 60,
+    intensity = 1.25,
+    scale = 1.15,
+    speed = 1.0,
     effects = {
-      -- Type (4)
+      -- Type (8)
       ["scope"]          = true,
       ["ember"]          = false,
       ["fountain"]       = false,
       ["relay"]          = false,
-      -- Move 1 char (1)
+      ["fireflies"]      = false,
+      ["prism"]          = false,
+      ["typewriter"]     = false,
+      ["plasma"]         = false,
+      -- Move 1 char (2)
       ["chevron"]        = true,
-      -- Jump (6)
+      ["afterimage"]     = false,
+      -- Jump (9)
       ["comet"]          = true,
       ["shadow"]         = true,
       ["grapple"]        = true,
       ["portals"]        = false,
       ["lightcycle"]     = false,
       ["comic-panels"]   = false,
-      -- Complete with Tab (6)
+      ["lightning"]      = false,
+      ["warp"]           = false,
+      ["laser"]          = false,
+      -- Complete with Tab (8)
       ["overprint"]      = true,
       ["hard-drop"]      = true,
       ["flipboard"]      = false,
       ["zipper"]         = false,
       ["inkbrush"]       = false,
       ["terrain-scan"]   = false,
-      -- Backspace (2)
+      ["matrix-rain"]    = false,
+      ["neon-sweep"]     = false,
+      -- Backspace (4)
       ["vortex"]         = true,
       ["chomp"]          = false,
-      -- Forward delete (1)
+      ["implode"]        = false,
+      ["vaporize"]       = false,
+      -- Forward delete (3)
       ["shatter"]        = true,
-      -- Cut word Ctrl+W (4)
+      ["supernova"]      = false,
+      ["glitch"]         = false,
+      -- Cut word Ctrl+W (5)
       ["slash"]          = true,
       ["swallow"]        = false,
       ["gravity-well"]   = false,
       ["rollup"]         = false,
-      -- Yank Ctrl+Y / Paste (4)
+      ["blackhole"]      = false,
+      -- Yank Ctrl+Y / Paste (5)
       ["rejoin"]         = true,
       ["release"]        = false,
       ["gravity-return"] = false,
       ["unroll"]         = false,
-      -- Space (2)
+      ["materialize"]    = false,
+      -- Space (3)
       ["ripples"]        = true,
       ["seismic"]        = false,
-      -- History Up/Down (5)
+      ["fireworks"]      = false,
+      -- History Up/Down (6)
       ["tape-seek"]      = true,
       ["etching"]        = true,
       ["hard-cut"]       = true,
       ["pages"]          = false,
       ["dither-drift"]   = false,
-      -- Transpose Ctrl+T (2)
+      ["timewarp"]       = false,
+      -- Transpose Ctrl+T (3)
       ["cube-turn"]      = true,
       ["crossing"]       = false,
+      ["orbit"]          = false,
+      -- Lifecycle & pane triggers (7)
+      ["launch-flare"]   = true,
+      ["shockwave"]      = false,
+      ["abort-crackle"]  = true,
+      ["wipe-wave"]      = true,
+      ["exit-burst"]     = true,
+      ["error-glitch"]   = true,
+      ["focus-frame"]    = true,
     },
   })
 end
+
+-- Custom Lua spark example (uncomment to enable):
+-- if pixy.spark_effect then
+--   pixy.spark_effect("my_halo", {
+--     on = { "accept", "space" },
+--     duration_ms = 320,
+--     render = function(cv, ev, t)
+--       local r = 2 + t * 8
+--       cv:ring(ev.x0 * 2 + 1, ev.y0 * 4 + 2, r, r * 0.65, "#ffaa44", (1 - t) * 90, 24)
+--     end,
+--   })
+-- end

@@ -781,14 +781,13 @@ if pixy.spark then
       ["lightning"]      = false,
       ["warp"]           = false,
       ["laser"]          = false,
-      -- Complete with Tab (8)
+      -- Complete with Tab (7)
       ["overprint"]      = true,
       ["hard-drop"]      = true,
       ["flipboard"]      = false,
       ["zipper"]         = false,
       ["inkbrush"]       = false,
       ["terrain-scan"]   = false,
-      ["matrix-rain"]    = false,
       ["neon-sweep"]     = false,
       -- Backspace (4)
       ["vortex"]         = true,
@@ -811,10 +810,9 @@ if pixy.spark then
       ["gravity-return"] = false,
       ["unroll"]         = false,
       ["materialize"]    = false,
-      -- Space (3)
+      -- Space (2)
       ["ripples"]        = true,
       ["seismic"]        = false,
-      ["fireworks"]      = false,
       -- History Up/Down (6)
       ["tape-seek"]      = true,
       ["etching"]        = true,
@@ -826,11 +824,10 @@ if pixy.spark then
       ["cube-turn"]      = true,
       ["crossing"]       = false,
       ["orbit"]          = false,
-      -- Lifecycle & pane triggers (7)
+      -- Lifecycle & pane triggers (6)
       ["launch-flare"]   = true,
       ["shockwave"]      = false,
       ["abort-crackle"]  = true,
-      ["wipe-wave"]      = true,
       ["exit-burst"]     = true,
       ["error-glitch"]   = true,
       ["focus-frame"]    = true,

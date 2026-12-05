@@ -1,4 +1,4 @@
-{ stdenvNoCC, stdenv, fetchzip, fetchurl, bun, cacert, makeWrapper, patchelf }:
+{ stdenvNoCC, stdenv, fetchzip, fetchurl, bun, cacert, makeWrapper, patchelf, edgePackages }:
 let
   version = "0.9.1";
   src = fetchzip {
@@ -10,6 +10,7 @@ let
     url = "https://github.com/tunnetio/Tunnet/releases/download/v${version}/tunnet-server-${version}-x86_64-unknown-linux-musl.tar.gz";
     sha256 = "3392b1da62f1ac7a8072ac65b8f20f16abf5539171671c18f6bd131cff6d77e7";
   };
+  edge = edgePackages.callPackage ./edge.nix { inherit src version; };
   dependencies = stdenvNoCC.mkDerivation {
     pname = "tunnet-dashboard-dependencies";
     inherit version src;
@@ -59,7 +60,8 @@ in stdenvNoCC.mkDerivation {
     native="$modules/argon2/prebuilds/linux-x64/argon2.glibc.node"
     cp node_modules/argon2/prebuilds/linux-x64/argon2.glibc.node "$native"
     patchelf --set-rpath ${stdenv.cc.cc.lib}/lib "$native"
-    tar xf ${server} --strip-components=1 -C "$out/bin" --wildcards '*/tunnet-control' '*/tunnet-edge'
+    tar xf ${server} --strip-components=1 -C "$out/bin" --wildcards '*/tunnet-control'
+    ln -s ${edge}/bin/tunnet-edge "$out/bin/tunnet-edge"
     cp LICENSE COMMERCIAL-LICENSE.md "$out/share/licenses/"
     makeWrapper ${bun}/bin/bun "$out/bin/tunnet-dashboard" --add-flags "$out/lib/dashboard/server/index.mjs"
     makeWrapper ${bun}/bin/bun "$out/bin/tunnet-management" --add-flags "$out/lib/management.js"

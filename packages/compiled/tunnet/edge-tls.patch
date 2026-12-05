@@ -1,0 +1,11 @@
+diff --git a/crates/tunnet-edge/src/main.rs b/crates/tunnet-edge/src/main.rs
+--- a/crates/tunnet-edge/src/main.rs
++++ b/crates/tunnet-edge/src/main.rs
+@@ -111,6 +111,7 @@ struct RegisterArgs {
+ 
+ #[tokio::main]
+ async fn main() -> anyhow::Result<()> {
++    let _ = rustls::crypto::ring::default_provider().install_default();
+     let _ = dotenvy::dotenv();
+     let cli = Cli::parse();
+     init_logging(cli.json_logs);

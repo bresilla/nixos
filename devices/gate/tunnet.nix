@@ -122,6 +122,7 @@ in {
       DynamicUser = true;
       StateDirectory = "tunnet-edge";
       StateDirectoryMode = "0700";
+      LimitCORE = 0;
       UMask = "0077";
       LoadCredential = [ "token:${edgeToken}" "cert:${certDir}/fullchain.pem" "key:${certDir}/key.pem" ];
       Restart = "on-failure";

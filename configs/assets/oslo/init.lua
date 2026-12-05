@@ -10,6 +10,23 @@ local oslo = require "oslo"
 -- No version banner or exit hint at startup.
 oslo.misc.welcome = false
 
+if (oslo.fs.read("/etc/hostname") or ""):match("^%S+") == "core"
+    and oslo.secret and oslo.secret.bind and oslo.on.ssh_secrets then
+  local function machine_password(host)
+    return { "besa", "pw", "get", "--local", "devices/" .. host .. "/bresilla" }
+  end
+
+  oslo.secret.bind("machine-pass", machine_password("core"))
+  oslo.ssh.secrets.rules = {
+    { iface = "netbird0", host = "*.netbird", direct = true, allow = { "machine-pass" } },
+  }
+  oslo.on.ssh_secrets(function(ctx)
+    local host = ctx.hostname:lower():match("^([a-z0-9][a-z0-9-]*)%.netbird$")
+    return { ["machine-pass"] = host and machine_password(host) or false }
+  end)
+  oslo.ssh.secrets.enabled = true
+end
+
 -- Three Ctrl-C takes the terminal back from a job that will not give it up. The job is *stopped*
 -- rather than killed and lands in `jobs`, so `fg`, `bg` and `kill %1` all still work on it, and
 -- `exit` asks before leaving one behind.

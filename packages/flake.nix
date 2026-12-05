@@ -60,6 +60,7 @@
           hypr-rdp = hypr-rdp.packages.${system}.hypr-rdp;
           breezex-cursor = pkgs.callPackage ./extracted/breezex-cursor.nix { };
           privaxy = pkgs.callPackage ./extracted/privaxy.nix { };
+          tunnet = pkgs.callPackage ./extracted/tunnet.nix { };
         }
         # WiFiman Teleport: Ubiquiti ships the daemon for x86_64 only.
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {

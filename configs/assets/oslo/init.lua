@@ -16,13 +16,28 @@ if (oslo.fs.read("/etc/hostname") or ""):match("^%S+") == "core"
     return { "besa", "pw", "get", "--local", "devices/" .. host .. "/bresilla" }
   end
 
+  local gate = "gate.bresilla.com"
   oslo.secret.bind("machine-pass", machine_password("core"))
   oslo.ssh.secrets.rules = {
+    { host = gate, allow = { "machine-pass", "sudo-pass", "cloudflare-dns-token" } },
     { iface = "netbird0", host = "*.netbird", direct = true, allow = { "machine-pass" } },
   }
   oslo.on.ssh_secrets(function(ctx)
-    local host = ctx.hostname:lower():match("^([a-z0-9][a-z0-9-]*)%.netbird$")
-    return { ["machine-pass"] = host and machine_password(host) or false }
+    local hostname = ctx.hostname:lower()
+    local secrets = { ["machine-pass"] = false, ["sudo-pass"] = false, ["cloudflare-dns-token"] = false }
+    if hostname == gate and ctx.port == 22 then
+      secrets["machine-pass"] = machine_password("gate")
+      for _, name in ipairs(oslo.secret.dynamic()) do
+        if name == "sudo-pass" or name == "cloudflare-dns-token" then
+          -- An absent override uses the binding from the current Core shell.
+          secrets[name] = nil
+        end
+      end
+    elseif ctx.iface == "netbird0" and ctx.direct then
+      local host = hostname:match("^([a-z0-9][a-z0-9-]*)%.netbird$")
+      if host then secrets["machine-pass"] = machine_password(host) end
+    end
+    return secrets
   end)
   oslo.ssh.secrets.enabled = true
 end

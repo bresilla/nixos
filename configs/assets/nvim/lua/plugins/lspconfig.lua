@@ -152,25 +152,19 @@ return {
     vim.lsp.enable('lua_ls')
 
     local function fol_binary()
-      local on_path = vim.fn.exepath('folc')
+      local on_path = vim.fn.exepath('fol')
       if on_path ~= '' then
         return on_path
       end
       for _, candidate in ipairs({
-        vim.fn.expand('~/data/code/bresilla/fol/target/debug/folc'),
-        vim.fn.expand('~/data/code/bresilla/fol/target/release/folc'),
+        vim.fn.expand('~/data/code/bresilla/fol/target/debug/fol'),
+        vim.fn.expand('~/data/code/bresilla/fol/target/release/fol'),
       }) do
         if vim.fn.executable(candidate) == 1 then
           return candidate
         end
       end
-      if vim.env.FOL_HOME and vim.env.FOL_HOME ~= '' then
-        local fol_bin = vim.fn.exepath('fol')
-        if fol_bin ~= '' then
-          return fol_bin
-        end
-      end
-      return 'folc'
+      return 'fol'
     end
 
     local fol_std_store = vim.fn.expand('~/data/code/bresilla/fol/lang/library')

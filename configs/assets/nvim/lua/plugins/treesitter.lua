@@ -14,24 +14,16 @@ return {
             local parser_config = parsers.get_parser_configs()
 
             local function resolve_fol_cmd()
-                for _, name in ipairs({ 'folc' }) do
-                    local on_path = vim.fn.exepath(name)
-                    if on_path ~= '' then
-                        return on_path
-                    end
+                local on_path = vim.fn.exepath('fol')
+                if on_path ~= '' then
+                    return on_path
                 end
                 for _, candidate in ipairs({
-                    vim.fn.expand('~/data/code/bresilla/fol/target/debug/folc'),
-                    vim.fn.expand('~/data/code/bresilla/fol/target/release/folc'),
+                    vim.fn.expand('~/data/code/bresilla/fol/target/debug/fol'),
+                    vim.fn.expand('~/data/code/bresilla/fol/target/release/fol'),
                 }) do
                     if vim.fn.executable(candidate) == 1 then
                         return candidate
-                    end
-                end
-                if vim.env.FOL_HOME and vim.env.FOL_HOME ~= '' then
-                    local fol_bin = vim.fn.exepath('fol')
-                    if fol_bin ~= '' then
-                        return fol_bin
                     end
                 end
                 return nil

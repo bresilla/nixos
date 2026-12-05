@@ -750,3 +750,60 @@ pixy.zone("pop.choose", {
 pixy.zone("oslo.direnv", {
   pixy.segment("report", direnv_report),
 })
+
+if pixy.spark then
+  pixy.spark({
+    enabled = true,
+    fps = 60,
+    effects = {
+      -- Type (4)
+      ["scope"]          = true,
+      ["ember"]          = false,
+      ["fountain"]       = false,
+      ["relay"]          = false,
+      -- Move 1 char (1)
+      ["chevron"]        = true,
+      -- Jump (6)
+      ["comet"]          = true,
+      ["shadow"]         = true,
+      ["grapple"]        = true,
+      ["portals"]        = false,
+      ["lightcycle"]     = false,
+      ["comic-panels"]   = false,
+      -- Complete with Tab (6)
+      ["overprint"]      = true,
+      ["hard-drop"]      = true,
+      ["flipboard"]      = false,
+      ["zipper"]         = false,
+      ["inkbrush"]       = false,
+      ["terrain-scan"]   = false,
+      -- Backspace (2)
+      ["vortex"]         = true,
+      ["chomp"]          = false,
+      -- Forward delete (1)
+      ["shatter"]        = true,
+      -- Cut word Ctrl+W (4)
+      ["slash"]          = true,
+      ["swallow"]        = false,
+      ["gravity-well"]   = false,
+      ["rollup"]         = false,
+      -- Yank Ctrl+Y / Paste (4)
+      ["rejoin"]         = true,
+      ["release"]        = false,
+      ["gravity-return"] = false,
+      ["unroll"]         = false,
+      -- Space (2)
+      ["ripples"]        = true,
+      ["seismic"]        = false,
+      -- History Up/Down (5)
+      ["tape-seek"]      = true,
+      ["etching"]        = true,
+      ["hard-cut"]       = true,
+      ["pages"]          = false,
+      ["dither-drift"]   = false,
+      -- Transpose Ctrl+T (2)
+      ["cube-turn"]      = true,
+      ["crossing"]       = false,
+    },
+  })
+end

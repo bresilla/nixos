@@ -1,4 +1,4 @@
-{ rustPlatform, aws-lc, pkg-config, src, version }:
+{ rustPlatform, aws-lc, mold, pkg-config, src, version }:
 rustPlatform.buildRustPackage {
   pname = "tunnet-edge";
   inherit version src;
@@ -6,6 +6,6 @@ rustPlatform.buildRustPackage {
   cargoHash = "sha256-jEKN4lLTTvt734W35gYoydWAbmzrVen6yDBVGeF6Hrc=";
   cargoBuildFlags = [ "-p" "tunnet-edge" ];
   cargoTestFlags = [ "-p" "tunnet-edge" ];
-  nativeBuildInputs = [ pkg-config ];
+  nativeBuildInputs = [ mold pkg-config ];
   buildInputs = [ aws-lc ];
 }

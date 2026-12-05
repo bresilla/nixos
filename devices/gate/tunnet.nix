@@ -1,8 +1,11 @@
-{ bresilla, pkgs, ... }:
+{ bresilla, config, pkgs, ... }:
 let
   app = bresilla.tunnet-dashboard;
   site = import ../../services/ui { inherit pkgs; };
   origin = "https://gate.bresilla.com";
+  tunnelDomain = "bresilla.app";
+  certDir = config.security.acme.certs.${tunnelDomain}.directory;
+  edgeToken = "/var/lib/tunnet-secrets/edge-token";
   database = {
     PGHOST = "/run/postgresql";
     DATABASE_URL = "postgres:///tunnet";
@@ -94,12 +97,64 @@ in {
     };
   };
 
+  security.acme = {
+    acceptTerms = true;
+    certs.${tunnelDomain} = {
+      domain = "*.${tunnelDomain}";
+      dnsProvider = "cloudflare";
+      credentialFiles.CF_DNS_API_TOKEN_FILE = "/var/lib/tunnet-secrets/cloudflare-dns-token";
+      reloadServices = [ "tunnet-edge.service" ];
+    };
+  };
+
+  systemd.services.tunnet-edge = {
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "acme-${tunnelDomain}.service" "tunnet-control.service" ];
+    after = [ "acme-${tunnelDomain}.service" "tunnet-control.service" ];
+    unitConfig.ConditionPathExists = edgeToken;
+    environment = {
+      CONTROL_PLANE_URL = "http://127.0.0.1:8080";
+      TUNNET_EDGE_HTTPS_BIND = "127.0.0.1:8443";
+      TUNNET_EDGE_METRICS_BIND = "127.0.0.1:9092";
+      TUNNET_EDGE_STATE_DIR = "/var/lib/tunnet-edge";
+    };
+    serviceConfig = {
+      DynamicUser = true;
+      StateDirectory = "tunnet-edge";
+      StateDirectoryMode = "0700";
+      UMask = "0077";
+      LoadCredential = [ "token:${edgeToken}" "cert:${certDir}/fullchain.pem" "key:${certDir}/key.pem" ];
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    script = ''
+      TUNNET_EDGE_TOKEN=$(< "$CREDENTIALS_DIRECTORY/token")
+      export TUNNET_EDGE_TOKEN
+      exec ${app}/bin/tunnet-edge run --cert "$CREDENTIALS_DIRECTORY/cert" --key "$CREDENTIALS_DIRECTORY/key"
+    '';
+  };
+
   networking.firewall.allowedTCPPorts = [ 80 443 ];
   services.caddy.enable = true;
+  services.caddy.virtualHosts."*.${tunnelDomain}" = {
+    useACMEHost = tunnelDomain;
+    extraConfig = ''
+      reverse_proxy https://127.0.0.1:8443 {
+        header_up Host {http.request.host}
+        transport http {
+          tls_server_name {http.request.host}
+        }
+      }
+    '';
+  };
   services.caddy.virtualHosts."gate.bresilla.com".extraConfig = ''
     handle_path /_site/* {
       root * ${site}
       file_server
+    }
+    @agents path /v1/enroll /v1/enroll/status /v1/register /v1/poll /v1/ws /v1/tunnels /v1/tunnels/*
+    handle @agents {
+      reverse_proxy 127.0.0.1:8080
     }
     @api path /api/* /.well-known/* /auth/*
     handle @api {

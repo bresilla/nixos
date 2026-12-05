@@ -59,7 +59,7 @@ in stdenvNoCC.mkDerivation {
     native="$modules/argon2/prebuilds/linux-x64/argon2.glibc.node"
     cp node_modules/argon2/prebuilds/linux-x64/argon2.glibc.node "$native"
     patchelf --set-rpath ${stdenv.cc.cc.lib}/lib "$native"
-    tar xf ${server} --strip-components=1 -C "$out/bin" --wildcards '*/tunnet-control'
+    tar xf ${server} --strip-components=1 -C "$out/bin" --wildcards '*/tunnet-control' '*/tunnet-edge'
     cp LICENSE COMMERCIAL-LICENSE.md "$out/share/licenses/"
     makeWrapper ${bun}/bin/bun "$out/bin/tunnet-dashboard" --add-flags "$out/lib/dashboard/server/index.mjs"
     makeWrapper ${bun}/bin/bun "$out/bin/tunnet-management" --add-flags "$out/lib/management.js"

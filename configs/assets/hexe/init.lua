@@ -95,6 +95,7 @@ hexe.mux = {
   },
 
   selection_color = 238,
+  margin = { x = 2, y = 1 },
 
   mouse = {
     selection_override = { "ctrl", "alt" },

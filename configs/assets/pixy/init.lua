@@ -190,7 +190,8 @@ local function prompt_container(ctx)
   local kind = container(ctx)
   if not kind or kind == "none" then return nil end
   local mark = kind == "lxc" and " >> " or " :: "
-  return pixy.row({pixy.text(" ", {bg = 0, fg = 0}), pixy.text(mark, {bg = 5, fg = 0})})
+  local style = is_unfocused(ctx) and style_git_unfocused or {bg = 5, fg = 0}
+  return pixy.row({pixy.text(" ", {bg = 0, fg = 0}), pixy.text(mark, style)})
 end
 
 local function prompt_language(ctx)
@@ -201,7 +202,7 @@ end
 local function prompt_pod(ctx)
   local name = trim(tostring(value(ctx, "pod_name") or pixy.host.env("HEXE_POD_NAME") or ""))
   if not name then return nil end
-  return pixy.text("| " .. name .. " |", {bg = 5, fg = 0})
+  return pixy.text("| " .. name .. " |", is_unfocused(ctx) and style_git_unfocused or {bg = 5, fg = 0})
 end
 
 local function prompt_directory(ctx)

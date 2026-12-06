@@ -760,6 +760,7 @@ if pixy.spark then
     speed = 1.0,
     cadence = true,
     dampen = true,
+    palette = "term",
     effects = {
       -- Type (8)
       ["scope"]          = false,
@@ -857,8 +858,8 @@ if pixy.spark then
       ["zoom-burst"]      = true,
       ["copy-mode"]       = true,
       ["search-mode"]     = true,
-      ["tab-sweep"]       = true,
-      ["chip-slide"]      = true,
+      ["tab-sweep"]       = false,
+      ["chip-slide"]      = false,
       ["bell-ripple"]     = true,
       ["scroll-edge"]     = true,
       ["share-badge"]     = true,
@@ -893,6 +894,13 @@ if pixy.spark then
       ["case-flip"]       = true,
       ["search-accept"]   = true,
       ["vi-op"]           = true,
+      -- Screen-space multiplexer UI sparks (6)
+      ["tab-spark"]       = true,
+      ["split-zip"]       = true,
+      ["focus-hop"]       = true,
+      ["float-pop"]       = true,
+      ["chip-spark"]      = true,
+      ["bar-click"]       = true,
     },
   })
 end

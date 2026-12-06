@@ -758,6 +758,8 @@ if pixy.spark then
     intensity = 1.25,
     scale = 1.15,
     speed = 1.0,
+    cadence = true,
+    dampen = true,
     effects = {
       -- Type (8)
       ["scope"]          = false,
@@ -878,6 +880,19 @@ if pixy.spark then
       ["secret-pulse"]    = true,
       ["sync-pulse"]      = true,
       ["copy-flash"]      = true,
+      -- Outer-border mux & editor polish effects (12)
+      ["capture-pulse"]   = true,
+      ["split-flash"]     = true,
+      ["resize-edge"]     = true,
+      ["prompt-jump"]     = true,
+      ["config-reload"]   = true,
+      ["unset-var"]       = true,
+      ["operator-glint"]  = true,
+      ["recall-arg"]      = true,
+      ["undo-wave"]       = true,
+      ["case-flip"]       = true,
+      ["search-accept"]   = true,
+      ["vi-op"]           = true,
     },
   })
 end

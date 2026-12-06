@@ -9,6 +9,7 @@ local system = pixy.system
 local progress = pixy.progress
 
 local style_git = {bg = 1, fg = 0}
+local style_git_unfocused = {bg = 237, fg = 250}
 local style_host = {bg = 237, fg = 15, italic = true}
 local style_directory = {bg = 237, fg = 15}
 local style_recording = {bg = 1, fg = 15, bold = true}
@@ -16,6 +17,15 @@ local style_recording = {bg = 1, fg = 15, bold = true}
 local function value(ctx, name)
   if ctx.values and ctx.values[name] ~= nil then return ctx.values[name] end
   return nil
+end
+
+local function is_unfocused(ctx)
+  local f = value(ctx, "focused")
+  return f == false or f == "false" or f == "0"
+end
+
+local function prompt_accent(ctx)
+  return is_unfocused(ctx) and style_git_unfocused or style_git
 end
 
 local function pane_value(ctx, name)
@@ -134,18 +144,18 @@ end
 local function prompt_distro(ctx)
   local text = distro(ctx)
   if not text then return nil end
-  return pixy.text(" " .. text, style_git)
+  return pixy.text(" " .. text, prompt_accent(ctx))
 end
 
 local function prompt_username(ctx)
   local text = username(ctx)
   if not text then return nil end
-  return pixy.text(" " .. text .. " ", style_git)
+  return pixy.text(" " .. text .. " ", prompt_accent(ctx))
 end
 
-local function prompt_direnv()
+local function prompt_direnv(ctx)
   if not pixy.host.env("DIRENV_DIR") then return nil end
-  return pixy.text("▓", style_git)
+  return pixy.text("▓", prompt_accent(ctx))
 end
 
 local function prompt_nix()
@@ -185,7 +195,7 @@ end
 
 local function prompt_language(ctx)
   if not ctx.values.language then return nil end
-  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", {bg = 0, fg = 1})
+  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", {bg = 0, fg = is_unfocused(ctx) and 245 or 1})
 end
 
 local function prompt_pod(ctx)
@@ -202,7 +212,7 @@ end
 local function prompt_git_branch(ctx)
   local branch = git.branch(ctx)
   if not branch then return nil end
-  return pixy.text(" " .. branch .. " ", style_git)
+  return pixy.text(" " .. branch .. " ", prompt_accent(ctx))
 end
 
 local function prompt_git_status(ctx)
@@ -214,7 +224,7 @@ local function prompt_git_status(ctx)
   end
   text = trim(tostring(text or ""))
   if not text then return nil end
-  return pixy.text(" " .. text .. " ", style_git)
+  return pixy.text(" " .. text .. " ", prompt_accent(ctx))
 end
 
 -- **The turning glyph, on the clock.** It used to turn on a counter the caller kept and sent as
@@ -258,7 +268,7 @@ local function prompt_vimode(ctx)
   local marks = {I = " I ", insert = " I ", N = " N ", normal = " N ", R = " R ", replace = " R ", V = " V ", visual = " V "}
   local mark = marks[ctx.values.vimode] or " " .. ctx.values.vimode .. " "
   local resting = ctx.values.vimode == "I" or ctx.values.vimode == "insert"
-  return pixy.text(mark, resting and style_directory or style_git)
+  return pixy.text(mark, resting and style_directory or prompt_accent(ctx))
 end
 
 local function status_spinner(ctx)

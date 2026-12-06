@@ -127,7 +127,7 @@ if on_path("pixy") then
              "--width", "$cols",
              "--set", "status=$status", "--set", "duration_ms=$duration_ms",
              "--set", "jobs=$jobs", "--set", "language=$language",
-             "--set", "vimode=$vimode" },
+             "--set", "vimode=$vimode", "--set", "focused=$focused" },
     timeout_ms = 10,
     async = true,
   }
@@ -149,7 +149,8 @@ if on_path("pixy") then
     command = "pixy",
     args = { "render", "prompt.right", "--target=ansi",
              "--set", "status=$status", "--set", "language=$language",
-             "--set", "vimode=$vimode", "--frames-ms", "$frames_ms",
+             "--set", "vimode=$vimode", "--set", "focused=$focused",
+             "--frames-ms", "$frames_ms",
              -- The turning glyph is opt-in, so a prompt that never asked for one
              -- does not grow it. `frame=$frame` used to be the request as well as
              -- the counter; the counter is gone, the request is not.

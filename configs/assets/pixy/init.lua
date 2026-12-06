@@ -912,6 +912,7 @@ if pixy.spark then
       ["float-pop"]       = true,
       ["chip-spark"]      = true,
       ["bar-click"]       = true,
+      ["focus-wake"]      = true,
     },
   })
 end

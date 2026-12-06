@@ -913,6 +913,20 @@ if pixy.spark then
       ["chip-spark"]      = true,
       ["bar-click"]       = true,
       ["focus-wake"]      = true,
+      -- Round 2 Oslo & clear effects (13)
+      ["clear-trail"]     = true,
+      ["trash-whoosh"]    = true,
+      ["job-stash"]       = true,
+      ["finder-lens"]     = true,
+      ["menu-fan"]        = true,
+      ["scratch-portal"]  = true,
+      ["mark-pin"]        = true,
+      ["make-forge"]      = true,
+      ["nav-warp"]        = true,
+      ["ssh-tunnel"]      = true,
+      ["rewrite-wink"]    = true,
+      ["idle-drift"]      = true,
+      ["user-spark"]      = true,
     },
   })
 end

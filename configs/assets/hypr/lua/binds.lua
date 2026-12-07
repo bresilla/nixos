@@ -80,10 +80,10 @@ return function(ctx)
 
     hl.bind(super_meta .. " + Up", function()
         ctx.focus_workspace_delta(-1)
-    end)
+    end, { submap_universal = true, dont_inhibit = true })
     hl.bind(super_meta .. " + Down", function()
         ctx.focus_workspace_delta(1)
-    end)
+    end, { submap_universal = true, dont_inhibit = true })
 
     hl.bind(super_meta_shift .. " + Up", function()
         ctx.move_window_to_workspace_delta(-1)

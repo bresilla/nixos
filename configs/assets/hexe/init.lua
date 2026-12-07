@@ -124,7 +124,11 @@ hexe.mux = {
 
     adhoc = {
       size = { width = 82, height = 72 },
-      color = { active = 4, passive = 237 },
+      color = { active = 1, passive = 237 },
+      style = {
+        border = border,
+        position = "bottomright",
+      },
     },
 
     match = {

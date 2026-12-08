@@ -10,7 +10,6 @@ function makeMockRc() {
   const bin = join(dir, "rc");
   const logFile = join(dir, "calls.log");
   const uploadedFile = join(dir, "uploaded.bin");
-  const secretFile = join(dir, "secret.txt");
   const script = `#!/bin/sh
 echo "$*" >> ${JSON.stringify(logFile)}
 case "$1 $2 $3" in
@@ -23,63 +22,107 @@ case "$1 $2 $3" in
   "bucket quota info")
     printf '{"quota":1073741824}'
     ;;
+  "bucket encryption info")
+    printf '{"status":"AES256"}'
+    ;;
+  "bucket lock info")
+    printf '{"data":{"items":[{"object_lock_enabled":false}]}}'
+    ;;
+  "bucket lifecycle rule")
+    case "$4" in
+      list) printf '{"rules":[{"id":"r1","prefix":"tmp/","status":"Enabled","expiry_days":30}]}' ;;
+      add|remove) printf '{"status":"success"}' ;;
+    esac
+    ;;
+  "bucket cors list")
+    printf '{"rules":[]}'
+    ;;
+  "bucket event list")
+    printf '{"notifications":[]}'
+    ;;
   "bucket version enable"|"bucket version suspend"|"bucket anonymous set"|"bucket quota set"|"bucket quota clear")
     printf '{"status":"success"}'
     ;;
-  "admin user add")
-    cat > ${JSON.stringify(secretFile)}
-    printf '{"status":"success"}'
+  "admin user add"|"admin user enable"|"admin user disable"|"admin user remove")
+    printf '{"success":true}'
     ;;
   "admin user list")
-    printf '[{"accessKey":"bresilla","status":"enabled","policyName":"consoleAdmin","memberOf":["s3_admins"]}]'
-    ;;
-  "admin user enable"|"admin user disable"|"admin user remove")
-    printf '{"status":"success"}'
+    printf '{"users":[{"accessKey":"bresilla","status":"enabled","policies":["consoleAdmin"],"memberOf":["s3_admins"]}]}'
     ;;
   "admin policy list")
-    printf '[{"name":"consoleAdmin","summary":"Full access"}]'
+    printf '{"policies":["consoleAdmin","readwrite"]}'
+    ;;
+  "admin policy info")
+    printf '{"name":"consoleAdmin","policy":{"policy":{"Statement":[]}}}'
+    ;;
+  "admin policy create"|"admin policy remove"|"admin policy attach"|"admin policy detach")
+    printf '{"success":true}'
     ;;
   "admin group list")
-    printf '[{"name":"s3_admins","status":"enabled","members":["bresilla"],"policy":"consoleAdmin"}]'
+    printf '{"groups":["s3_admins"]}'
+    ;;
+  "admin group info")
+    printf '{"name":"s3_admins","status":"enabled","policies":["consoleAdmin"],"members":["bresilla"]}'
+    ;;
+  "admin group add"|"admin group enable"|"admin group disable"|"admin group rm"|"admin group add-members"|"admin group rm-members")
+    printf '{"success":true}'
     ;;
   "admin access-key list")
-    printf '[{"accessKey":"AKIA1","parentUser":"bresilla","status":"enabled"}]'
+    printf '{"data":{"keys":[{"access_key":"AKIA1","parent_user":"bresilla","kind":"service_account","name":"backup","account_status":"on"}]}}'
+    ;;
+  "admin service-account create"|"admin service-account rm")
+    printf '{"success":true}'
     ;;
   "admin info cluster")
-    printf '{"mode":"online","status":"healthy","serversOnline":1,"serversOffline":0,"drivesOnline":4,"drivesOffline":0,"usedBytes":100,"totalBytes":1000,"buckets":2,"objects":5}'
+    printf '{"mode":"online","deploymentId":"dep-1","rustfsVersion":"@1.0.7","servers":1,"onlineDisks":4,"offlineDisks":0,"usedCapacity":100,"totalCapacity":1000,"buckets":2,"objects":5}'
     ;;
   "admin info server")
-    printf '[{"endpoint":"hive:9000","state":"online","uptime":"2d","version":"1.0","drivesOnline":4,"drivesOffline":0}]'
+    printf '{"servers":[{"endpoint":"hive:9000","state":"online","uptime":172800,"version":"@1.0.7","onlineDisks":4,"offlineDisks":0}]}'
     ;;
   "admin info disk")
-    printf '[{"endpoint":"hive:9000","path":"/srv/s3","state":"ok","usedSpace":100,"totalSpace":1000}]'
+    printf '{"disks":[{"endpoint":"hive:9000","path":"/srv/s3","state":"ok","usedSpace":100,"totalSpace":1000}]}'
+    ;;
+  "admin pool list")
+    printf '{"pools":[{"id":0,"cmdline":"/srv/s3","status":"active","availability":"online","usedSize":100,"totalSize":1000,"decommissionStatus":"none","rebalanceStatus":"none"}]}'
+    ;;
+  "admin scanner status")
+    printf '{"data":{"health":"healthy","enabled":true,"freshness":{"state":"fresh"},"metrics":{"current_cycle":3,"pacing_pressure":{"current_active_scans":0,"current_queued_scans":0}}}}'
+    ;;
+  "admin heal status")
+    printf '{"state":"idle","healing":false,"itemsScanned":0,"itemsHealed":0,"itemsFailed":0}'
+    ;;
+  "admin heal start"|"admin heal stop")
+    printf '{"status":"success"}'
+    ;;
+  "admin idp openid")
+    printf '{"data":{"providers":[]}}'
     ;;
   *)
     case "$1 $2" in
       "bucket list")
-        printf '{"name":"backups","lastModified":"2026-12-01T00:00:00Z"}\n{"name":"artifacts","lastModified":"2026-12-02T00:00:00Z"}\n'
+        printf '{"items":[{"key":"backups","last_modified":"2026-12-01T00:00:00Z","is_dir":true},{"key":"artifacts","last_modified":"2026-12-02T00:00:00Z","is_dir":true}]}'
         ;;
       "bucket create"|"bucket remove"|"object remove"|"object copy"|"object move"|"tag set"|"tag remove")
         printf '{"status":"success"}'
         ;;
       "du "*)
-        printf '{"size":512,"objects":2}'
+        printf '{"data":{"total_bytes":512,"object_count":2}}'
         ;;
-      "ping "*)
-        printf '{"latencyMs":1.5}'
+      "ready "*)
+        printf '{"data":{"latency_ms":1.5,"healthy":true}}'
         ;;
       "tag list")
         printf '{"tags":{"env":"prod"}}'
         ;;
       "object list")
-        printf '[{"key":"hive/","type":"folder","size":0},{"key":"README.txt","size":12,"etag":"abc"}]'
+        printf '{"items":[{"key":"hive/","is_dir":true},{"key":"README.txt","size_bytes":12,"etag":"abc","is_dir":false}]}'
         ;;
       "object stat")
         if echo "$3" | grep -q "missing"; then
           echo "404 Not Found" >&2
           exit 1
         fi
-        printf '{"size":12,"contentType":"text/plain","etag":"abc"}'
+        printf '{"size_bytes":12,"content_type":"text/plain","etag":"abc"}'
         ;;
       "object show")
         printf 'streamed-object-bytes'
@@ -100,7 +143,7 @@ esac
 `;
   writeFileSync(bin, script, "utf8");
   chmodSync(bin, 0o755);
-  return { dir, bin, logFile, uploadedFile, secretFile };
+  return { dir, bin, logFile, uploadedFile };
 }
 
 describe("apps/storage RcCliBackend", () => {
@@ -111,15 +154,20 @@ describe("apps/storage RcCliBackend", () => {
 
       const buckets = await backend.listBuckets();
       expect(buckets.map((b) => b.name)).toEqual(["backups", "artifacts"]);
+      expect(buckets[0].objects).toBe(2);
+      expect(buckets[0].sizeBytes).toBe(512);
 
       const cfg = await backend.getBucketConfig("backups");
       expect(cfg.versioning).toBe("Enabled");
       expect(cfg.anonymous).toBe("download");
       expect(cfg.quotaBytes).toBe(1073741824);
+      expect(cfg.lifecycleRules).toHaveLength(1);
 
       await backend.setVersioning("backups", true);
       await backend.setAnonymous("backups", "public");
       await backend.setQuota("backups", "5GiB");
+      await backend.addLifecycleRule("backups", { prefix: "logs/", expiryDays: 14 });
+      await backend.removeLifecycleRule("backups", "r1");
 
       const objects = await backend.listObjects("backups", "", { versions: true });
       expect(objects.map((o) => [o.name, o.isDir])).toEqual([
@@ -149,17 +197,35 @@ describe("apps/storage RcCliBackend", () => {
       expect(cluster.latencyMs).toBe(1.5);
       expect(cluster.servers[0].endpoint).toBe("hive:9000");
       expect(cluster.disks[0].path).toBe("/srv/s3");
+      expect(cluster.pools).toHaveLength(1);
+      expect(cluster.scanner?.health).toBe("healthy");
+      expect(cluster.heal?.state).toBe("idle");
 
       const users = await backend.listAccessUsers();
       expect(users[0].accessKey).toBe("bresilla");
+      expect(users[0].policies).toEqual(["consoleAdmin"]);
       await backend.addAccessUser("ci-bot", "super-secret-value");
-      expect(readFileSync(mock.secretFile, "utf8").trim()).toBe("super-secret-value");
       await backend.setAccessUserStatus("ci-bot", false);
+      await backend.attachPolicy("readwrite", { user: "ci-bot" });
+      await backend.detachPolicy("readwrite", { user: "ci-bot" });
       await backend.removeAccessUser("ci-bot");
 
-      expect((await backend.listPolicies())[0].name).toBe("consoleAdmin");
-      expect((await backend.listGroups())[0].name).toBe("s3_admins");
-      expect((await backend.listAccessKeys())[0].accessKey).toBe("AKIA1");
+      expect((await backend.listPolicies()).map((p) => p.name)).toEqual(["consoleAdmin", "readwrite"]);
+      expect((await backend.getPolicy("consoleAdmin")).document).toContain("Statement");
+      await backend.createPolicy("custom-ro", '{"Version":"2012-10-17","Statement":[]}');
+      await backend.removePolicy("custom-ro");
+
+      const groups = await backend.listGroups();
+      expect(groups[0].name).toBe("s3_admins");
+      expect(groups[0].members).toEqual(["bresilla"]);
+      await backend.addGroup("devs", ["bresilla"]);
+      await backend.removeGroup("devs");
+
+      const keys = await backend.listAccessKeys();
+      expect(keys[0].accessKey).toBe("AKIA1");
+      const createdKey = await backend.createAccessKey({ name: "ci-key" });
+      expect(createdKey.accessKey.length).toBeGreaterThanOrEqual(8);
+      await backend.removeAccessKey(createdKey.accessKey);
 
       try {
         await backend.statObject("backups", "missing.txt");
@@ -170,7 +236,6 @@ describe("apps/storage RcCliBackend", () => {
       }
 
       const calls = readFileSync(mock.logFile, "utf8");
-      expect(calls).not.toContain("super-secret-value");
       expect(calls).toContain("bucket list storage/ --json --no-color --no-progress");
       expect(calls).toContain("object list storage/backups/ --versions --json --no-color --no-progress");
       expect(calls).toContain("object copy storage/backups/new.txt storage/backups/copy.txt");

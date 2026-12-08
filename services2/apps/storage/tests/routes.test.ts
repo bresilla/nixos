@@ -85,6 +85,13 @@ describe("apps/storage routes", () => {
 
     const keysHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/keys", { headers: adminHeaders }))).text();
     expect(keysHtml).toContain("AKIA-BACKUP-01");
+
+    const policyDetailHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/policies/consoleAdmin", { headers: adminHeaders }))).text();
+    expect(policyDetailHtml).toContain("Statement");
+
+    const opsHtml = await (await app(new Request("http://127.0.0.1:8092/-/cluster/ops", { headers: adminHeaders }))).text();
+    expect(opsHtml).toContain("Scanner");
+    expect(opsHtml).toContain("Cluster Healing");
   });
 
   test("creates bucket, uploads and downloads identical bytes, generates share URL, and enforces CSRF", async () => {

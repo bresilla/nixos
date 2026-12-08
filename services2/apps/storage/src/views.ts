@@ -9,19 +9,33 @@ import type {
   BucketConfig,
   BucketSummary,
   ClusterInfo,
+  CreatedAccessKey,
   ObjectEntry,
   ObjectStat,
+  PolicyDocument,
   ShareLink,
 } from "./types";
 
 const EXTRA_CSS = `
 main > .actions { margin: 0 0 var(--s4); }
 .fields > button { justify-self: start; }
-td .actions { justify-content: flex-end; flex-wrap: nowrap; }
+td .actions { justify-content: flex-end; flex-wrap: nowrap; gap: var(--s2); display: inline-flex; align-items: center; }
 .share-box { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .share-box pre { flex: 1; margin: 0; overflow-x: auto; }
-.preview-box pre { max-height: 460px; overflow: auto; margin: 0; font-size: var(--site-font-small); }
+.preview-box pre, .policy-json { max-height: 460px; overflow: auto; margin: 0; font-size: var(--site-font-small); }
 .preview-box img { max-width: 100%; display: block; margin: 0 auto; }
+.inline-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chip-form { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.chip-form button { padding: 0 5px; min-height: 0; line-height: 1.3; font-size: 11px; }
+.mini-form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.mini-form select, .mini-form input { width: auto; min-width: 110px; padding: 3px 6px; font-size: var(--site-font-small); }
+.cred-banner { border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--surface)); border-radius: var(--site-radius); padding: var(--s4); margin-bottom: var(--s4); }
+.cred-banner h4 { margin: 0 0 var(--s2); }
+.cred-row { display: flex; gap: var(--s2); align-items: center; margin-top: var(--s2); flex-wrap: wrap; }
+.cred-row code { padding: 4px 8px; background: var(--bg); border-radius: var(--site-radius-small); user-select: all; }
+.endpoint-strip { display: flex; gap: var(--s3); flex-wrap: wrap; align-items: center; font-size: var(--site-font-small); color: var(--mute); margin: 0 0 var(--s4); }
+.endpoint-strip code { color: var(--fg); }
+.warn-note { border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border-radius: var(--site-radius); padding: var(--s3) var(--s4); margin-bottom: var(--s4); font-size: var(--site-font-small); }
 `;
 
 export function formatBytes(bytes: number | null): string {
@@ -37,8 +51,13 @@ export function formatBytes(bytes: number | null): string {
   return `${val.toFixed(val >= 10 ? 1 : 2)} ${units[idx]}`;
 }
 
-export function storageNavLinks(): NavLink[] {
-  return [["buckets", "/", "Buckets"]];
+export function storageNavLinks(isAdmin = false): NavLink[] {
+  const links: NavLink[] = [["buckets", "/", "Buckets"]];
+  if (isAdmin) {
+    links.push(["access", "/-/access", "Access"]);
+    links.push(["cluster", "/-/cluster", "Cluster"]);
+  }
+  return links;
 }
 
 export function layout(
@@ -65,7 +84,7 @@ export function layout(
     site: "storage",
     title: opts.title,
     body,
-    links: storageNavLinks(),
+    links: storageNavLinks(opts.isAdmin),
     active: opts.nav || "buckets",
     user: opts.user,
     here: opts.here,
@@ -73,19 +92,19 @@ export function layout(
     extraCss: EXTRA_CSS,
     accountMenuItems: opts.isAdmin
       ? [
-          ["/-/access", "Access & IAM", "private"],
-          ["/-/cluster", "Cluster Admin", "settings"],
+          ["/-/access/keys", "Access Keys", "key"],
+          ["/-/cluster/ops", "Cluster Ops", "settings"],
         ]
       : undefined,
   });
 }
 
-/* Renders / — bucket tiles + search + Create bucket reveal. */
+/* Renders / — bucket tiles + S3 endpoint info + search + Create bucket reveal. */
 export function renderBucketsPage(
   assets: SiteUiAssets,
   buckets: BucketSummary[],
   query: string,
-  ctx: { user: string | null; isAdmin: boolean; canWrite: boolean; here: string; flash?: string },
+  ctx: { user: string | null; isAdmin: boolean; canWrite: boolean; here: string; flash?: string; origin?: string },
 ): string {
   const e = escapeHtml;
   const shown = query ? buckets.filter((b) => b.name.toLowerCase().includes(query.toLowerCase())) : buckets;
@@ -96,6 +115,8 @@ export function renderBucketsPage(
     ` ${pill("none", `${totalObjects} objects`)} ${pill("none", formatBytes(totalBytes))}`;
 
   const bandHtml = band(assets, "Buckets", "box", { summary });
+  const endpointUrl = ctx.origin || "https://storage.bresilla.com";
+  const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code> <span>·</span> <span>NetBird (no 100 MB cap):</span> <code>http://hive.netbird:9000</code></div>`;
   const toolbar = `<div class=tb><form method=get action="/" class=joined><input name=q value="${e(query)}" placeholder="Filter buckets…"><button class=ghost>Filter</button></form></div>`;
   const createForm = ctx.canWrite
     ? reveal(
@@ -106,10 +127,16 @@ export function renderBucketsPage(
           <input id=bucket-name name=bucket required placeholder="lowercase, numbers, hyphens">
           <label>versioning</label>
           <label class=check><input type=checkbox name=versioning value=on> enable versioning</label>
+          <label>object lock</label>
+          <label class=check><input type=checkbox name=object_lock value=on> enable WORM object lock (implies versioning)</label>
           <span></span><button>Create bucket</button>
         </form>`,
       )
     : "";
+
+  const emptyMessage = buckets.length === 0
+    ? `<div class="card empty">No buckets yet. Create one above or connect an S3 client to <code>${e(endpointUrl)}</code>.</div>`
+    : '<div class="card empty">No buckets match that filter.</div>';
 
   const tiles = shown.length
     ? `<div class=grid>${shown
@@ -127,12 +154,12 @@ export function renderBucketsPage(
           ),
         )
         .join("")}</div>`
-    : '<div class="card empty">no matching buckets</div>';
+    : emptyMessage;
 
   return layout(assets, {
     ...ctx,
     title: "buckets",
-    body: `${toolbar}${createForm}${tiles}`,
+    body: `${endpointStrip}${toolbar}${createForm}${tiles}`,
     nav: "buckets",
     bandHtml,
   });
@@ -358,7 +385,7 @@ export function renderObjectPage(
   return layout(assets, { ...ctx, title: stat.key, body, nav: "buckets", bandHtml });
 }
 
-/* Renders /-/buckets/<bucket>/settings — versioning, anonymous policy, quota, and delete bucket. */
+/* Renders /-/buckets/<bucket>/settings — versioning, anonymous, quota, encryption/lock, lifecycle, CORS, events, delete. */
 export function renderBucketSettingsPage(
   assets: SiteUiAssets,
   cfg: BucketConfig,
@@ -412,6 +439,51 @@ export function renderBucketSettingsPage(
     </form>`,
   );
 
+  const protectionBox = section(
+    "Encryption & Object Lock",
+    `<dl class=kv>
+      <dt>Default encryption</dt><dd>${pill(cfg.encryption !== "Not configured" ? "ok" : "none", cfg.encryption)}</dd>
+      <dt>Object lock (WORM)</dt><dd>${pill(cfg.objectLockEnabled ? "ok" : "none", cfg.objectLockEnabled ? "Enabled" : "Disabled")}</dd>
+      <dt>Default retention</dt><dd>${cfg.defaultRetention ? `<code>${e(cfg.defaultRetention)}</code>` : '<span class=mute>none</span>'}</dd>
+    </dl>`,
+  );
+
+  const lcRows = cfg.lifecycleRules.map((r) => [
+    `<code>${e(r.id || "—")}</code>`,
+    r.prefix ? `<code>${e(r.prefix)}</code>` : '<span class=mute>* (all objects)</span>',
+    r.expiryDays != null ? `${r.expiryDays} days` : "—",
+    pill(r.status.toLowerCase() === "enabled" ? "ok" : "none", r.status),
+    `<span class=actions><form class=inline method=post action="${e(base)}/lifecycle/remove"><input type=hidden name=id value="${e(r.id)}"><button class="danger small">Remove</button></form></span>`,
+  ]);
+  const addLcForm = reveal(
+    assets,
+    "Add expiration rule",
+    `<form method=post action="${e(base)}/lifecycle/add" class=fields>
+      <label>prefix (optional)</label><input name=prefix placeholder="e.g. tmp/ or logs/">
+      <label>expire after days</label><input type=number name=expiry_days min=1 max=36500 required placeholder="30">
+      <span></span><button class=small>Add lifecycle rule</button>
+    </form>`,
+  );
+  const lifecycleBox = section(
+    "Lifecycle (ILM) Rules",
+    addLcForm + (lcRows.length ? table(["id", "prefix", "expiration", "status", ""], lcRows, [4]) : '<div class=empty>no lifecycle rules configured</div>'),
+  );
+
+  const corsRows = cfg.corsRules.map((r) => [
+    e(r.origins.join(", ") || "*"),
+    e(r.methods.join(", ") || "—"),
+    e(r.headers.join(", ") || "—"),
+    r.maxAgeSeconds != null ? `${r.maxAgeSeconds}s` : "—",
+  ]);
+  const evtRows = cfg.eventRules.map((r) => [
+    `<code>${e(r.arn)}</code>`,
+    e(r.events.join(", ")),
+    r.prefix || r.suffix ? `<code>${e(r.prefix)}*${e(r.suffix)}</code>` : '<span class=mute>all</span>',
+  ]);
+  const extrasBox =
+    section("CORS Rules", corsRows.length ? table(["origins", "methods", "headers", "max age"], corsRows) : '<div class=empty>no CORS rules configured</div>') +
+    section("Event Notifications", evtRows.length ? table(["target ARN", "events", "filter"], evtRows) : '<div class=empty>no notification rules configured</div>');
+
   const danger = section(
     "Delete bucket",
     `<p class=mute>Remove this bucket from RustFS. Check force delete to empty remaining objects first.</p>
@@ -424,14 +496,20 @@ export function renderBucketSettingsPage(
     "danger",
   );
 
-  return layout(assets, { ...ctx, title: `${cfg.name} settings`, body: versioningBox + accessBox + quotaBox + danger, nav: "buckets", bandHtml });
+  return layout(assets, {
+    ...ctx,
+    title: `${cfg.name} settings`,
+    body: versioningBox + accessBox + quotaBox + protectionBox + lifecycleBox + extrasBox + danger,
+    nav: "buckets",
+    bandHtml,
+  });
 }
 
-/* Renders /-/cluster (overview / servers / disks sub-tabs). */
+/* Renders /-/cluster (overview / servers / disks / ops sub-tabs). */
 export function renderClusterPage(
   assets: SiteUiAssets,
   info: ClusterInfo,
-  tab: "overview" | "servers" | "disks",
+  tab: "overview" | "servers" | "disks" | "ops",
   ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
 ): string {
   const e = escapeHtml;
@@ -441,12 +519,15 @@ export function renderClusterPage(
 
   const bandHtml = band(assets, "Cluster", "server", {
     summary:
-      `${pill(healthState, info.status)} ${pill("none", `${info.buckets} buckets · ${info.objects} objects`)}` +
+      `${pill(healthState, info.status)} ` +
+      (info.version ? `${pill("none", `RustFS ${info.version}`)} ` : "") +
+      `${pill("none", `${info.buckets} buckets · ${info.objects} objects`)}` +
       (info.latencyMs !== null ? ` ${pill("ok", `${info.latencyMs.toFixed(1)} ms`)}` : ""),
     items: [
       ["/-/cluster", "Overview", "overview", "", "", tab === "overview"],
       ["/-/cluster/servers", "Servers", "server", info.servers.length, "", tab === "servers"],
-      ["/-/cluster/disks", "Disks", "disk", info.disks.length, "", tab === "disks"],
+      ["/-/cluster/disks", "Disks & Pools", "disk", info.disks.length, "", tab === "disks"],
+      ["/-/cluster/ops", "Health & Ops", "settings", "", "", tab === "ops"],
     ],
   });
 
@@ -461,87 +542,270 @@ export function renderClusterPage(
     ]);
     body = section("Servers", table(["endpoint", "state", "version", "uptime", "drives"], rows));
   } else if (tab === "disks") {
-    const rows = info.disks.map((d) => {
+    const poolRows = info.pools.map((p) => {
+      const [pBar] = bar(p.totalBytes > 0 ? p.usedBytes / p.totalBytes : 0);
+      return [
+        `#${p.id}`,
+        `<code>${e(p.cmdline)}</code>`,
+        pill(p.status === "active" && p.availability === "online" ? "ok" : "warn", `${p.status} · ${p.availability}`),
+        `${e(p.rebalanceStatus)} / ${e(p.decommissionStatus)}`,
+        `${e(formatBytes(p.usedBytes))} / ${e(formatBytes(p.totalBytes))}`,
+        pBar,
+      ];
+    });
+    const diskRows = info.disks.map((d) => {
       const [dBar] = bar(d.totalBytes > 0 ? d.usedBytes / d.totalBytes : 0);
       return [
         `${dot(d.state === "ok" ? "ok" : "fail")}<code>${e(d.path)}</code>`,
         `<code>${e(d.endpoint)}</code>`,
-        pill(d.state === "ok" ? "ok" : "fail", d.state),
+        pill(d.state === "ok" ? "ok" : "fail", d.healing ? "healing" : d.state),
         `${e(formatBytes(d.usedBytes))} / ${e(formatBytes(d.totalBytes))}`,
         dBar,
       ];
     });
-    body = section("Drives", table(["path", "server", "state", "used / total", "usage"], rows));
+    body =
+      (poolRows.length ? section("Storage Pools", table(["pool", "volume", "status", "rebalance / decomm", "used / total", "usage"], poolRows)) : "") +
+      section("Drives", table(["path", "server", "state", "used / total", "usage"], diskRows));
+  } else if (tab === "ops") {
+    const scannerHtml = info.scanner
+      ? `<dl class=kv>
+          <dt>Health</dt><dd>${pill(info.scanner.health === "healthy" ? "ok" : "warn", info.scanner.health)}</dd>
+          <dt>Freshness</dt><dd>${pill(info.scanner.freshness === "fresh" ? "ok" : "warn", info.scanner.freshness)}</dd>
+          <dt>Current cycle</dt><dd>${info.scanner.currentCycle}</dd>
+          <dt>Active / queued scans</dt><dd>${info.scanner.activeScans} active · ${info.scanner.queuedScans} queued</dd>
+        </dl>`
+      : '<div class=empty>scanner status unavailable</div>';
+
+    const healHtml = info.heal
+      ? `<dl class=kv>
+          <dt>State</dt><dd>${pill(info.heal.healing ? "warn" : "ok", info.heal.state)}</dd>
+          <dt>Items scanned</dt><dd>${info.heal.itemsScanned}</dd>
+          <dt>Items healed / failed</dt><dd>${info.heal.itemsHealed} healed · ${info.heal.itemsFailed} failed</dd>
+        </dl>
+        <div class=actions style="margin-top:var(--s3)">
+          <form class=inline method=post action="/-/cluster/heal/start"><input type=hidden name=scan_mode value=normal><button class=small>Start normal heal</button></form>
+          <form class=inline method=post action="/-/cluster/heal/start"><input type=hidden name=scan_mode value=deep><button class="ghost small">Start deep heal</button></form>
+          ${info.heal.healing ? '<form class=inline method=post action="/-/cluster/heal/stop"><button class="danger small">Stop heal</button></form>' : ""}
+        </div>`
+      : '<div class=empty>heal status unavailable</div>';
+
+    const idpRows = info.idpProviders.map((p) => [
+      `<code>${e(p.name)}</code>`,
+      e(p.type),
+      pill(p.enabled ? "ok" : "none", p.enabled ? "enabled" : "disabled"),
+      `<code>${e(p.endpoint || "—")}</code>`,
+    ]);
+    const idpHtml = idpRows.length
+      ? table(["provider", "type", "status", "endpoint"], idpRows)
+      : '<div class=empty>UI authentication handled via oauth2-proxy → id.bresilla.com</div>';
+
+    body =
+      section("Scanner", scannerHtml) +
+      section("Cluster Healing", healHtml) +
+      section("Identity Providers (RustFS Native OIDC)", idpHtml) +
+      section(
+        "Deployment Info",
+        `<dl class=kv>
+          <dt>Deployment ID</dt><dd><code>${e(info.deploymentId || "—")}</code></dd>
+          <dt>Region</dt><dd><code>${e(info.region || "us-east-1")}</code></dd>
+          <dt>RustFS version</dt><dd><code>${e(info.version || "—")}</code></dd>
+        </dl>`,
+      );
   } else {
     body = `<div class=grid>
       ${tile("Servers", [["online", e(String(info.serversOnline))], ["offline", e(String(info.serversOffline))], ["mode", e(info.mode)]], healthState)}
-      ${tile("Drives", [["online", e(String(info.drivesOnline))], ["offline", e(String(info.drivesOffline))]], info.drivesOffline > 0 ? "fail" : "ok")}
+      ${tile("Drives", [["online", e(String(info.drivesOnline))], ["offline", e(String(info.drivesOffline))], ["pools", e(String(info.pools.length || 1))]], info.drivesOffline > 0 ? "fail" : "ok")}
       ${tile("Capacity", [["used", e(formatBytes(info.usedBytes))], ["total", e(formatBytes(info.totalBytes))], ["usage", usageBar]], usageState)}
+      ${info.scanner ? tile("Scanner", [["health", pill(info.scanner.health === "healthy" ? "ok" : "warn", info.scanner.health)], ["freshness", e(info.scanner.freshness)], ["cycle", e(String(info.scanner.currentCycle))]], info.scanner.health === "healthy" ? "ok" : "warn", { href: "/-/cluster/ops" }) : ""}
+      ${info.heal ? tile("Heal", [["state", pill(info.heal.healing ? "warn" : "ok", info.heal.state)], ["scanned", e(String(info.heal.itemsScanned))], ["failed", e(String(info.heal.itemsFailed))]], info.heal.itemsFailed > 0 ? "fail" : "ok", { href: "/-/cluster/ops" }) : ""}
     </div>`;
   }
 
   return layout(assets, { ...ctx, title: "cluster", body, nav: "cluster", bandHtml });
 }
 
-/* Renders /-/access (users / policies / groups / keys sub-tabs). */
+/* Renders /-/access (users / keys / groups / policies sub-tabs). */
 export function renderAccessPage(
   assets: SiteUiAssets,
   tab: "users" | "policies" | "groups" | "keys",
-  data: { users: AccessUser[]; policies: AccessPolicy[]; groups: AccessGroup[]; keys: AccessKeyEntry[] },
+  data: {
+    users: AccessUser[];
+    policies: AccessPolicy[];
+    groups: AccessGroup[];
+    keys: AccessKeyEntry[];
+    createdKey?: CreatedAccessKey | null;
+    warning?: string | null;
+  },
   ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
 ): string {
   const e = escapeHtml;
-  const bandHtml = band(assets, "Access", "key", {
+  const bandHtml = band(assets, "Access & IAM", "key", {
     items: [
       ["/-/access", "Users", "user", data.users.length, "", tab === "users"],
-      ["/-/access/policies", "Policies", "check", data.policies.length, "", tab === "policies"],
+      ["/-/access/keys", "Access Keys", "key", data.keys.length, "", tab === "keys"],
       ["/-/access/groups", "Groups", "org", data.groups.length, "", tab === "groups"],
-      ["/-/access/keys", "Access keys", "key", data.keys.length, "", tab === "keys"],
+      ["/-/access/policies", "Policies", "check", data.policies.length, "", tab === "policies"],
     ],
   });
 
+  const warnBanner = data.warning ? `<div class=warn-note>${e(data.warning)}</div>` : "";
+  const policyOptions = data.policies.map((p) => `<option value="${e(p.name)}">${e(p.name)}</option>`).join("");
+
   let body: string;
   if (tab === "policies") {
-    body = section("IAM Policies", table(["policy", "summary"], data.policies.map((p) => [`<code>${e(p.name)}</code>`, e(p.summary || "—")])));
+    const defaultPolicy = JSON.stringify(
+      {
+        Version: "2012-10-17",
+        Statement: [{ Effect: "Allow", Action: ["s3:GetObject", "s3:ListBucket"], Resource: ["arn:aws:s3:::my-bucket", "arn:aws:s3:::my-bucket/*"] }],
+      },
+      null,
+      2,
+    );
+    const addPolicy = reveal(
+      assets,
+      "Create policy",
+      `<form method=post action="/-/access/policies/create" class=fields>
+        <label>policy name</label><input name=name required placeholder="e.g. backups-ro">
+        <label>JSON document</label><textarea name=document rows=8 required>${e(defaultPolicy)}</textarea>
+        <span></span><button class=small>Create policy</button>
+      </form>`,
+    );
+    const builtIn = new Set(["consoleAdmin", "readwrite", "readonly", "writeonly", "diagnostics", "KMSAuditor", "KMSKeyAdministrator", "KMSKeyUser"]);
+    const rows = data.policies.map((p) => {
+      const inspectHref = `/-/access/policies/${encodeURIComponent(p.name)}`;
+      const del = builtIn.has(p.name)
+        ? '<span class=mute>built-in</span>'
+        : `<form class=inline method=post action="/-/access/policies/remove" onsubmit="return confirm('Delete policy ${e(p.name)}?')"><input type=hidden name=name value="${e(p.name)}"><button class="danger small">Remove</button></form>`;
+      return [
+        `<a href="${e(inspectHref)}"><code>${e(p.name)}</code></a>`,
+        e(p.summary || (builtIn.has(p.name) ? "Built-in RustFS policy" : "Custom IAM policy")),
+        `<span class=actions><a href="${e(inspectHref)}">inspect</a>${del}</span>`,
+      ];
+    });
+    body = addPolicy + section("IAM Policies", table(["policy", "summary", ""], rows, [2]));
   } else if (tab === "groups") {
-    body = section(
-      "IAM Groups",
-      table(
-        ["group", "status", "policy", "members"],
-        data.groups.map((g) => [`<code>${e(g.name)}</code>`, pill(g.status === "enabled" ? "ok" : "none", g.status), e(g.policy || "—"), e(g.members.join(", ") || "—")]),
-      ),
+    const addGroup = reveal(
+      assets,
+      "Create group",
+      `<form method=post action="/-/access/groups/add" class=fields>
+        <label>group name</label><input name=name required placeholder="e.g. developers">
+        <label>initial members</label><input name=members placeholder="comma-separated usernames (optional)">
+        <span></span><button class=small>Create group</button>
+      </form>`,
     );
+    const rows = data.groups.map((g) => {
+      const polChips = g.policies.length
+        ? `<div class=inline-chips>${g.policies
+            .map(
+              (pol) =>
+                `<form class=chip-form method=post action="/-/access/policies/detach"><input type=hidden name=group value="${e(g.name)}"><input type=hidden name=policy value="${e(pol)}"><span class=chip>${e(pol)}</span><button class="ghost small" title="Detach">×</button></form>`,
+            )
+            .join("")}</div>`
+        : '<span class=mute>none</span>';
+      const attachPol = policyOptions
+        ? `<form class=mini-form method=post action="/-/access/policies/attach"><input type=hidden name=group value="${e(g.name)}"><select name=policy>${policyOptions}</select><button class="ghost small">+Policy</button></form>`
+        : "";
+      const addMem = `<form class=mini-form method=post action="/-/access/groups/members/add"><input type=hidden name=name value="${e(g.name)}"><input name=members placeholder="add user…" required><button class="ghost small">+Member</button></form>`;
+      const toggle = `<form class=inline method=post action="/-/access/groups/toggle"><input type=hidden name=name value="${e(g.name)}"><input type=hidden name=enabled value="${g.status === "enabled" ? "off" : "on"}"><button class="ghost small">${g.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
+      const del = `<form class=inline method=post action="/-/access/groups/remove" onsubmit="return confirm('Remove group ${e(g.name)}?')"><input type=hidden name=name value="${e(g.name)}"><button class="danger small">Remove</button></form>`;
+      return [
+        `<code>${e(g.name)}</code>`,
+        pill(g.status === "enabled" ? "ok" : "none", g.status),
+        `${polChips}${attachPol}`,
+        `${e(g.members.join(", ") || "—")} ${addMem}`,
+        `<span class=actions>${toggle}${del}</span>`,
+      ];
+    });
+    body = addGroup + section("IAM Groups", table(["group", "status", "policies", "members", ""], rows, [4]));
   } else if (tab === "keys") {
-    body = section(
-      "Service & Access Keys",
-      table(
-        ["access key", "owner", "status", "expires"],
-        data.keys.map((k) => [`<code>${e(k.accessKey)}</code>`, e(k.parentUser || "—"), pill(k.status === "enabled" ? "ok" : "none", k.status), e(k.expiration || "never")]),
-      ),
+    const createdBanner = data.createdKey
+      ? `<div class=cred-banner>
+          <h4>Access key created — save the secret key now (shown once)</h4>
+          <div class=cred-row><span>Access key:</span> <code id="new-ak">${e(data.createdKey.accessKey)}</code> <button type=button class="ghost small" data-copy="new-ak">Copy</button></div>
+          <div class=cred-row><span>Secret key:</span> <code id="new-sk">${e(data.createdKey.secretKey)}</code> <button type=button class="ghost small" data-copy="new-sk">Copy</button></div>
+        </div>`
+      : "";
+    const addKey = reveal(
+      assets,
+      "Create access key",
+      `<form method=post action="/-/access/keys/create" class=fields>
+        <label>name (optional)</label><input name=name placeholder="e.g. restic-backup">
+        <label>description</label><input name=description placeholder="optional description">
+        <label>access key (optional)</label><input name=access_key placeholder="leave blank to auto-generate">
+        <label>secret key (optional)</label><input type=password name=secret_key placeholder="leave blank to auto-generate" autocomplete=new-password>
+        <label>expiry (ISO 8601)</label><input name=expiry placeholder="optional, e.g. 2027-01-01T00:00:00Z">
+        <span></span><button class=small>Create access key</button>
+      </form>`,
     );
+    const rows = data.keys.map((k) => {
+      const del = `<form class=inline method=post action="/-/access/keys/remove" onsubmit="return confirm('Delete access key ${e(k.accessKey)}?')"><input type=hidden name=access_key value="${e(k.accessKey)}"><button class="danger small">Remove</button></form>`;
+      return [
+        `<code>${e(k.accessKey)}</code>`,
+        e(k.parentUser || "—"),
+        e(k.name || k.description || "—"),
+        pill(k.status === "enabled" ? "ok" : "none", k.status),
+        e(k.expiration || "never"),
+        `<span class=actions>${del}</span>`,
+      ];
+    });
+    body = createdBanner + addKey + section("Service & Access Keys", table(["access key", "owner", "name", "status", "expires", ""], rows, [5]));
   } else {
     const addUser = reveal(
       assets,
       "Add user",
       `<form method=post action="/-/access/users/add" class=fields>
-        <label>access key</label><input name=access_key required placeholder="username">
-        <label>secret key</label><input type=password name=secret_key required minlength=8 autocomplete=new-password>
+        <label>access key (username)</label><input name=access_key required placeholder="username">
+        <label>secret key (password)</label><input type=password name=secret_key required minlength=8 autocomplete=new-password>
         <span></span><button class=small>Create user</button>
       </form>`,
     );
     const rows = data.users.map((u) => {
+      const polChips = u.policies.length
+        ? `<div class=inline-chips>${u.policies
+            .map(
+              (pol) =>
+                `<form class=chip-form method=post action="/-/access/policies/detach"><input type=hidden name=user value="${e(u.accessKey)}"><input type=hidden name=policy value="${e(pol)}"><span class=chip>${e(pol)}</span><button class="ghost small" title="Detach">×</button></form>`,
+            )
+            .join("")}</div>`
+        : '<span class=mute>none</span>';
+      const attachPol = policyOptions
+        ? `<form class=mini-form method=post action="/-/access/policies/attach"><input type=hidden name=user value="${e(u.accessKey)}"><select name=policy>${policyOptions}</select><button class="ghost small">+Policy</button></form>`
+        : "";
       const toggle = `<form class=inline method=post action="/-/access/users/toggle"><input type=hidden name=access_key value="${e(u.accessKey)}"><input type=hidden name=enabled value="${u.status === "enabled" ? "off" : "on"}"><button class="ghost small">${u.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
       const del = `<form class=inline method=post action="/-/access/users/remove" onsubmit="return confirm('Remove user ${e(u.accessKey)}?')"><input type=hidden name=access_key value="${e(u.accessKey)}"><button class="danger small">Remove</button></form>`;
       return [
         `${dot(u.status === "enabled" ? "ok" : "none")}<code>${e(u.accessKey)}</code>`,
         pill(u.status === "enabled" ? "ok" : "none", u.status),
-        e(u.policy || "—"),
+        `${polChips}${attachPol}`,
         e(u.groups.join(", ") || "—"),
         `<span class=actions>${toggle}${del}</span>`,
       ];
     });
-    body = addUser + section("IAM Users", table(["access key", "status", "policy", "groups", ""], rows, [4]));
+    body = addUser + section("IAM Users", table(["access key", "status", "policies", "groups", ""], rows, [4]));
   }
 
-  return layout(assets, { ...ctx, title: "access", body, nav: "access", bandHtml });
+  return layout(assets, { ...ctx, title: "access", body: warnBanner + body, nav: "access", bandHtml });
+}
+
+/* Renders /-/access/policies/<name> — policy JSON document viewer. */
+export function renderPolicyDetailPage(
+  assets: SiteUiAssets,
+  policy: PolicyDocument,
+  ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
+): string {
+  const e = escapeHtml;
+  const bandHtml = band(assets, policy.name, "check", {
+    crumbs: [
+      ["/-/access", "Access"],
+      ["/-/access/policies", "Policies"],
+    ],
+  });
+  const docBox = box(
+    assets,
+    "Policy JSON",
+    `<pre id="policy-doc" class=policy-json>${e(policy.document)}</pre>`,
+    "code",
+    `<button type=button class="ghost small" data-copy="policy-doc">Copy JSON</button>`,
+  );
+  return layout(assets, { ...ctx, title: `policy ${policy.name}`, body: docBox, nav: "access", bandHtml });
 }

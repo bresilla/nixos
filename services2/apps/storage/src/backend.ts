@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCliError, CliError, pipeCommand, runCommand, streamCommand } from "../../../lib";
 import type {
@@ -10,21 +12,32 @@ import type {
   BucketConfig,
   BucketSummary,
   ClusterInfo,
+  CorsRule,
+  CreatedAccessKey,
+  EventRule,
+  HealSummary,
+  IdpProvider,
+  LifecycleRule,
   ObjectEntry,
   ObjectStat,
+  PolicyDocument,
+  PoolInfo,
+  ScannerSummary,
   ShareLink,
   VersioningState,
 } from "./types";
-import { isValidBucket, isValidExpire, isValidKey, isValidPrefix, isValidQuota, parseQuotaBytes } from "./types";
+import { isValidBucket, isValidExpire, isValidIamName, isValidKey, isValidPrefix, isValidQuota, parseQuotaBytes } from "./types";
 
 export interface StorageBackend {
   listBuckets(signal?: AbortSignal): Promise<BucketSummary[]>;
   getBucketConfig(bucket: string, signal?: AbortSignal): Promise<BucketConfig>;
-  createBucket(bucket: string, opts?: { versioning?: boolean }, signal?: AbortSignal): Promise<void>;
+  createBucket(bucket: string, opts?: { versioning?: boolean; objectLock?: boolean }, signal?: AbortSignal): Promise<void>;
   removeBucket(bucket: string, force?: boolean, signal?: AbortSignal): Promise<void>;
   setVersioning(bucket: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
   setAnonymous(bucket: string, policy: AnonymousPolicy, signal?: AbortSignal): Promise<void>;
   setQuota(bucket: string, quota: string | null, signal?: AbortSignal): Promise<void>;
+  addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }, signal?: AbortSignal): Promise<void>;
+  removeLifecycleRule(bucket: string, id: string, signal?: AbortSignal): Promise<void>;
   listObjects(bucket: string, prefix?: string, opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]>;
   statObject(bucket: string, key: string, signal?: AbortSignal): Promise<ObjectStat>;
   downloadObject(bucket: string, key: string, signal?: AbortSignal): ReadableStream<Uint8Array>;
@@ -34,13 +47,50 @@ export interface StorageBackend {
   setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void>;
   shareObject(bucket: string, key: string, expire: string, opts?: { upload?: boolean; contentType?: string }, signal?: AbortSignal): Promise<ShareLink>;
   clusterInfo(signal?: AbortSignal): Promise<ClusterInfo>;
+  startHeal(opts?: { bucket?: string; scanMode?: "normal" | "deep" }, signal?: AbortSignal): Promise<void>;
+  stopHeal(signal?: AbortSignal): Promise<void>;
   listAccessUsers(signal?: AbortSignal): Promise<AccessUser[]>;
   addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void>;
   setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
   removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void>;
+  attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void>;
+  detachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void>;
   listPolicies(signal?: AbortSignal): Promise<AccessPolicy[]>;
+  getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument>;
+  createPolicy(name: string, document: string, signal?: AbortSignal): Promise<void>;
+  removePolicy(name: string, signal?: AbortSignal): Promise<void>;
   listGroups(signal?: AbortSignal): Promise<AccessGroup[]>;
+  addGroup(name: string, members: string[], signal?: AbortSignal): Promise<void>;
+  setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
+  removeGroup(name: string, signal?: AbortSignal): Promise<void>;
+  addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void>;
+  removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void>;
   listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]>;
+  createAccessKey(opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string }, signal?: AbortSignal): Promise<CreatedAccessKey>;
+  removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void>;
+}
+
+function generateAccessKey(): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const bytes = randomBytes(20);
+  let out = "";
+  for (let i = 0; i < 20; i++) out += alphabet[bytes[i] % alphabet.length];
+  return out;
+}
+
+function generateSecretKey(): string {
+  return randomBytes(30).toString("base64url").slice(0, 40);
+}
+
+/* Parses a single JSON value from CLI stdout without unwrapping wrapper keys. */
+function parseJsonRaw(stdout: string, label: string): unknown {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return parseRcJson(stdout, label);
+  }
 }
 
 /* Parses JSON arrays/objects, NDJSON, and multi-line concatenated JSON objects (mc --json / rc --json). */
@@ -52,7 +102,7 @@ export function parseRcJson(stdout: string, label: string): unknown[] {
     if (Array.isArray(whole)) return whole;
     if (whole && typeof whole === "object") {
       const obj = whole as Record<string, unknown>;
-      for (const k of ["items", "entries", "buckets", "objects", "users", "policies", "groups", "keys"]) {
+      for (const k of ["items", "entries", "buckets", "objects", "users", "policies", "groups", "keys", "servers", "disks", "pools", "accounts"]) {
         if (Array.isArray(obj[k])) return obj[k] as unknown[];
       }
       return [whole];
@@ -100,7 +150,7 @@ export function parseRcJson(stdout: string, label: string): unknown[] {
 
 function normVersioning(v: unknown): VersioningState {
   const s = String(v ?? "Disabled").toLowerCase();
-  if (s === "enabled") return "Enabled";
+  if (s === "enabled" || s === "true") return "Enabled";
   if (s === "suspended") return "Suspended";
   return "Disabled";
 }
@@ -111,13 +161,41 @@ function normAnonymous(v: unknown): AnonymousPolicy {
   return "none";
 }
 
+function formatUptimeSec(sec: unknown): string {
+  if (typeof sec === "string" && /[a-zA-Z]/.test(sec)) return sec;
+  const n = Number(sec ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const d = Math.floor(n / 86400);
+  const h = Math.floor((n % 86400) / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
 export function normalizeBucket(raw: Record<string, unknown>): BucketSummary {
   const name = String(raw.name ?? raw.key ?? raw.bucket ?? "").replace(/\/+$/, "");
   return {
     name,
-    createdAt: raw.lastModified != null ? String(raw.lastModified) : raw.createdAt != null ? String(raw.createdAt) : raw.creation_date != null ? String(raw.creation_date) : null,
-    objects: typeof raw.objects === "number" ? raw.objects : null,
-    sizeBytes: typeof raw.size === "number" ? raw.size : typeof raw.sizeBytes === "number" ? raw.sizeBytes : null,
+    createdAt:
+      raw.lastModified != null
+        ? String(raw.lastModified)
+        : raw.last_modified != null
+          ? String(raw.last_modified)
+          : raw.createdAt != null
+            ? String(raw.createdAt)
+            : raw.creation_date != null
+              ? String(raw.creation_date)
+              : null,
+    objects: typeof raw.objects === "number" ? raw.objects : typeof raw.object_count === "number" ? raw.object_count : null,
+    sizeBytes:
+      typeof raw.size === "number"
+        ? raw.size
+        : typeof raw.sizeBytes === "number"
+          ? raw.sizeBytes
+          : typeof raw.total_bytes === "number"
+            ? raw.total_bytes
+            : null,
     versioning: raw.versioning != null ? normVersioning(raw.versioning) : null,
     anonymous: raw.anonymous != null ? normAnonymous(raw.anonymous) : null,
     quotaBytes: typeof raw.quotaBytes === "number" ? raw.quotaBytes : null,
@@ -134,7 +212,7 @@ export function normalizeObject(raw: Record<string, unknown>, prefix = ""): Obje
     key: isDir ? `${trimmed}/` : cleanKey,
     name,
     isDir,
-    sizeBytes: Number(raw.size ?? raw.sizeBytes ?? 0),
+    sizeBytes: Number(raw.size ?? raw.sizeBytes ?? raw.size_bytes ?? 0),
     lastModified: raw.lastModified != null ? String(raw.lastModified) : raw.last_modified != null ? String(raw.last_modified) : null,
     etag: raw.etag != null ? String(raw.etag).replaceAll('"', "") : null,
     versionId: raw.versionId != null ? String(raw.versionId) : raw.version_id != null ? String(raw.version_id) : null,
@@ -150,8 +228,8 @@ export function normalizeStat(bucket: string, key: string, raw: Record<string, u
   return {
     bucket,
     key,
-    sizeBytes: Number(raw.size ?? raw.sizeBytes ?? 0),
-    contentType: String(raw.contentType ?? raw.content_type ?? metadata["content-type"] ?? "application/octet-stream"),
+    sizeBytes: Number(raw.size ?? raw.sizeBytes ?? raw.size_bytes ?? 0),
+    contentType: String(raw.contentType ?? raw.content_type ?? metadata["content-type"] ?? metadata["Content-Type"] ?? "application/octet-stream"),
     etag: raw.etag != null ? String(raw.etag).replaceAll('"', "") : null,
     lastModified: raw.lastModified != null ? String(raw.lastModified) : raw.last_modified != null ? String(raw.last_modified) : null,
     versionId: raw.versionId != null ? String(raw.versionId) : raw.version_id != null ? String(raw.version_id) : null,
@@ -160,13 +238,21 @@ export function normalizeStat(bucket: string, key: string, raw: Record<string, u
   };
 }
 
+const DEFAULT_POLICY_DOCS: Record<string, Record<string, unknown>> = {
+  consoleAdmin: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["admin:*", "s3:*"], Resource: ["arn:aws:s3:::*"] }] },
+  readwrite: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["s3:*"], Resource: ["arn:aws:s3:::*"] }] },
+  readonly: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["s3:GetObject", "s3:ListBucket"], Resource: ["arn:aws:s3:::*"] }] },
+};
+
 /* Fixture-backed S3 backend for local development and tests. */
 export class FixtureStorageBackend implements StorageBackend {
   private buckets: BucketSummary[] = [];
   private objects = new Map<string, Map<string, { meta: ObjectEntry; content: Uint8Array; contentType: string; tags: Record<string, string> }>>();
+  private lifecycle = new Map<string, LifecycleRule[]>();
   private cluster: ClusterInfo;
   private users: AccessUser[];
   private policies: AccessPolicy[];
+  private policyDocs = new Map<string, string>();
   private groups: AccessGroup[];
   private keys: AccessKeyEntry[];
 
@@ -194,12 +280,16 @@ export class FixtureStorageBackend implements StorageBackend {
         });
       }
       this.objects.set(b.name, map);
+      this.lifecycle.set(b.name, b.name === "backups" ? [{ id: "expire-90d", prefix: "tmp/", status: "Enabled", expiryDays: 90, noncurrentExpiryDays: null, storageClass: null }] : []);
     }
 
     const c = (readJson("cluster.json") as Partial<ClusterInfo> | null) ?? {};
     this.cluster = {
       mode: c.mode ?? "online",
       status: c.status ?? "healthy",
+      deploymentId: c.deploymentId ?? "fixture-deployment-0001",
+      version: c.version ?? "@1.0.7",
+      region: c.region ?? "us-east-1",
       latencyMs: c.latencyMs ?? 1.4,
       serversOnline: c.serversOnline ?? 1,
       serversOffline: c.serversOffline ?? 0,
@@ -213,21 +303,38 @@ export class FixtureStorageBackend implements StorageBackend {
         { endpoint: "hive:9000", state: "online", uptime: "14d 6h", version: "rustfs 1.0", drivesOnline: 4, drivesOffline: 0 },
       ],
       disks: c.disks ?? [
-        { endpoint: "hive:9000", path: "/srv/s3", state: "ok", usedBytes: 51539607552, totalBytes: 214748364800 },
+        { endpoint: "hive:9000", path: "/srv/s3", state: "ok", usedBytes: 51539607552, totalBytes: 214748364800, healing: false },
       ],
+      pools: [
+        { id: 0, cmdline: "/srv/s3", status: "active", availability: "online", usedBytes: 51539607552, totalBytes: 214748364800, decommissionStatus: "none", rebalanceStatus: "none" },
+      ],
+      scanner: { health: "healthy", enabled: true, freshness: "fresh", currentCycle: 12, activeScans: 0, queuedScans: 0 },
+      heal: { state: "idle", healing: false, itemsScanned: 0, itemsHealed: 0, itemsFailed: 0 },
+      idpProviders: [{ name: "kanidm", type: "openid", enabled: true, endpoint: "https://id.bresilla.com/oauth2/openid/s3" }],
     };
-    this.users = ((readJson("access.json") as AccessUser[] | null) ?? []).map((u) => ({ ...u, groups: [...u.groups] }));
+    this.users = ((readJson("access.json") as Array<Partial<AccessUser>> | null) ?? []).map((u) => {
+      const policy = String(u.policy ?? "");
+      const policies = Array.isArray(u.policies) ? [...u.policies] : policy ? policy.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      return {
+        accessKey: String(u.accessKey ?? ""),
+        status: u.status === "disabled" ? "disabled" : "enabled",
+        policy: policies.join(", "),
+        policies,
+        groups: Array.isArray(u.groups) ? [...u.groups] : [],
+      };
+    });
     this.policies = [
       { name: "consoleAdmin", summary: "Full S3 and admin access" },
       { name: "readwrite", summary: "Read and write objects across allowed buckets" },
       { name: "readonly", summary: "Read-only object access" },
     ];
+    for (const [k, v] of Object.entries(DEFAULT_POLICY_DOCS)) this.policyDocs.set(k, JSON.stringify(v, null, 2));
     this.groups = [
-      { name: "s3_admins", status: "enabled", members: ["bresilla"], policy: "consoleAdmin" },
-      { name: "s3_users", status: "enabled", members: ["backup-reader"], policy: "readonly" },
+      { name: "s3_admins", status: "enabled", members: ["bresilla"], policy: "consoleAdmin", policies: ["consoleAdmin"] },
+      { name: "s3_users", status: "enabled", members: ["backup-reader"], policy: "readonly", policies: ["readonly"] },
     ];
     this.keys = [
-      { accessKey: "AKIA-BACKUP-01", parentUser: "backup-reader", status: "enabled", expiration: null },
+      { accessKey: "AKIA-BACKUP-01", parentUser: "backup-reader", kind: "service_account", name: "nightly-backup", description: "Backup runner", status: "enabled", expiration: null },
     ];
   }
 
@@ -254,10 +361,16 @@ export class FixtureStorageBackend implements StorageBackend {
       quotaBytes: found.quotaBytes ?? null,
       usedBytes,
       objects,
+      encryption: "Not configured",
+      objectLockEnabled: false,
+      defaultRetention: null,
+      lifecycleRules: [...(this.lifecycle.get(bucket) ?? [])],
+      corsRules: [],
+      eventRules: [],
     };
   }
 
-  async createBucket(bucket: string, opts?: { versioning?: boolean }): Promise<void> {
+  async createBucket(bucket: string, opts?: { versioning?: boolean; objectLock?: boolean }): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     if (this.buckets.some((b) => b.name === bucket)) throw new CliError(`Bucket already exists: ${bucket}`, 409, "invalid_input");
     this.buckets.push({
@@ -265,11 +378,12 @@ export class FixtureStorageBackend implements StorageBackend {
       createdAt: new Date().toISOString(),
       objects: 0,
       sizeBytes: 0,
-      versioning: opts?.versioning ? "Enabled" : "Disabled",
+      versioning: opts?.versioning || opts?.objectLock ? "Enabled" : "Disabled",
       anonymous: "none",
       quotaBytes: null,
     });
     this.objects.set(bucket, new Map());
+    this.lifecycle.set(bucket, []);
   }
 
   async removeBucket(bucket: string, force = false): Promise<void> {
@@ -278,6 +392,7 @@ export class FixtureStorageBackend implements StorageBackend {
     if (!map) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
     if (!force && map.size > 0) throw new CliError("Bucket is not empty", 400, "invalid_input");
     this.objects.delete(bucket);
+    this.lifecycle.delete(bucket);
     this.buckets = this.buckets.filter((b) => b.name !== bucket);
   }
 
@@ -298,6 +413,27 @@ export class FixtureStorageBackend implements StorageBackend {
     if (!found) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
     if (quota !== null && !isValidQuota(quota)) throw new CliError("Invalid quota size (e.g. 10GiB)", 400, "invalid_input");
     found.quotaBytes = quota ? parseQuotaBytes(quota) : null;
+  }
+
+  async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }): Promise<void> {
+    if (!this.objects.has(bucket)) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
+    if (!Number.isInteger(rule.expiryDays) || rule.expiryDays < 1) throw new CliError("Expiry days must be >= 1", 400, "invalid_input");
+    const list = this.lifecycle.get(bucket) ?? [];
+    list.push({
+      id: `rule-${list.length + 1}`,
+      prefix: rule.prefix || "",
+      status: "Enabled",
+      expiryDays: rule.expiryDays,
+      noncurrentExpiryDays: null,
+      storageClass: null,
+    });
+    this.lifecycle.set(bucket, list);
+  }
+
+  async removeLifecycleRule(bucket: string, id: string): Promise<void> {
+    const list = this.lifecycle.get(bucket);
+    if (!list) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
+    this.lifecycle.set(bucket, list.filter((r) => r.id !== id));
   }
 
   async listObjects(bucket: string, prefix = "", _opts?: { versions?: boolean }): Promise<ObjectEntry[]> {
@@ -434,13 +570,27 @@ export class FixtureStorageBackend implements StorageBackend {
     };
   }
 
+  async startHeal(): Promise<void> {
+    if (this.cluster.heal) {
+      this.cluster.heal = { ...this.cluster.heal, state: "running", healing: true };
+    }
+  }
+
+  async stopHeal(): Promise<void> {
+    if (this.cluster.heal) {
+      this.cluster.heal = { ...this.cluster.heal, state: "idle", healing: false };
+    }
+  }
+
   async listAccessUsers(): Promise<AccessUser[]> {
-    return this.users.map((u) => ({ ...u, groups: [...u.groups] }));
+    return this.users.map((u) => ({ ...u, policies: [...u.policies], groups: [...u.groups] }));
   }
 
   async addAccessUser(accessKey: string, secretKey: string): Promise<void> {
-    if (!accessKey.trim() || secretKey.length < 8) throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
-    this.users.push({ accessKey: accessKey.trim(), status: "enabled", policy: "", groups: [] });
+    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
+      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    }
+    this.users.push({ accessKey: accessKey.trim(), status: "enabled", policy: "", policies: [], groups: [] });
   }
 
   async setAccessUserStatus(accessKey: string, enabled: boolean): Promise<void> {
@@ -453,22 +603,129 @@ export class FixtureStorageBackend implements StorageBackend {
     this.users = this.users.filter((x) => x.accessKey !== accessKey);
   }
 
+  async attachPolicy(policy: string, target: { user?: string; group?: string }): Promise<void> {
+    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    if (target.user) {
+      const u = this.users.find((x) => x.accessKey === target.user);
+      if (!u) throw new CliError(`User not found: ${target.user}`, 404, "not_found");
+      if (!u.policies.includes(policy)) u.policies.push(policy);
+      u.policy = u.policies.join(", ");
+    } else if (target.group) {
+      const g = this.groups.find((x) => x.name === target.group);
+      if (!g) throw new CliError(`Group not found: ${target.group}`, 404, "not_found");
+      if (!g.policies.includes(policy)) g.policies.push(policy);
+      g.policy = g.policies.join(", ");
+    }
+  }
+
+  async detachPolicy(policy: string, target: { user?: string; group?: string }): Promise<void> {
+    if (target.user) {
+      const u = this.users.find((x) => x.accessKey === target.user);
+      if (u) {
+        u.policies = u.policies.filter((p) => p !== policy);
+        u.policy = u.policies.join(", ");
+      }
+    } else if (target.group) {
+      const g = this.groups.find((x) => x.name === target.group);
+      if (g) {
+        g.policies = g.policies.filter((p) => p !== policy);
+        g.policy = g.policies.join(", ");
+      }
+    }
+  }
+
   async listPolicies(): Promise<AccessPolicy[]> {
     return this.policies.map((p) => ({ ...p }));
   }
 
+  async getPolicy(name: string): Promise<PolicyDocument> {
+    const doc = this.policyDocs.get(name);
+    if (!doc) throw new CliError(`Policy not found: ${name}`, 404, "not_found");
+    return { name, document: doc };
+  }
+
+  async createPolicy(name: string, document: string): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(document);
+    } catch {
+      throw new CliError("Policy document must be valid JSON", 400, "invalid_input");
+    }
+    this.policyDocs.set(name, JSON.stringify(parsed, null, 2));
+    if (!this.policies.some((p) => p.name === name)) {
+      this.policies.push({ name, summary: "Custom IAM policy" });
+    }
+  }
+
+  async removePolicy(name: string): Promise<void> {
+    this.policies = this.policies.filter((p) => p.name !== name);
+    this.policyDocs.delete(name);
+  }
+
   async listGroups(): Promise<AccessGroup[]> {
-    return this.groups.map((g) => ({ ...g, members: [...g.members] }));
+    return this.groups.map((g) => ({ ...g, members: [...g.members], policies: [...g.policies] }));
+  }
+
+  async addGroup(name: string, members: string[]): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    if (this.groups.some((g) => g.name === name)) throw new CliError(`Group already exists: ${name}`, 409, "invalid_input");
+    this.groups.push({ name, status: "enabled", members: [...members], policy: "", policies: [] });
+  }
+
+  async setGroupStatus(name: string, enabled: boolean): Promise<void> {
+    const g = this.groups.find((x) => x.name === name);
+    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
+    g.status = enabled ? "enabled" : "disabled";
+  }
+
+  async removeGroup(name: string): Promise<void> {
+    this.groups = this.groups.filter((g) => g.name !== name);
+  }
+
+  async addGroupMembers(name: string, members: string[]): Promise<void> {
+    const g = this.groups.find((x) => x.name === name);
+    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
+    for (const m of members) if (m && !g.members.includes(m)) g.members.push(m);
+  }
+
+  async removeGroupMembers(name: string, members: string[]): Promise<void> {
+    const g = this.groups.find((x) => x.name === name);
+    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
+    g.members = g.members.filter((m) => !members.includes(m));
   }
 
   async listAccessKeys(): Promise<AccessKeyEntry[]> {
     return this.keys.map((k) => ({ ...k }));
+  }
+
+  async createAccessKey(opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string }): Promise<CreatedAccessKey> {
+    const accessKey = opts.accessKey?.trim() || generateAccessKey();
+    const secretKey = opts.secretKey?.trim() || generateSecretKey();
+    if (!isValidIamName(accessKey) || secretKey.length < 8) {
+      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    }
+    this.keys.push({
+      accessKey,
+      parentUser: "root",
+      kind: "service_account",
+      name: opts.name?.trim() || "",
+      description: opts.description?.trim() || "",
+      status: "enabled",
+      expiration: opts.expiry?.trim() || null,
+    });
+    return { accessKey, secretKey, name: opts.name?.trim() || "", expiration: opts.expiry?.trim() || null };
+  }
+
+  async removeAccessKey(accessKey: string): Promise<void> {
+    this.keys = this.keys.filter((k) => k.accessKey !== accessKey);
   }
 }
 
 export interface RcCliOptions {
   bin: string;
   alias: string;
+  publicAlias?: string | null;
   configDir?: string | null;
   maxUploadBytes?: number;
 }
@@ -482,109 +739,223 @@ export class RcCliBackend implements StorageBackend {
     return { ...(process.env as Record<string, string>), HOME: this.opts.configDir, RC_CONFIG_DIR: this.opts.configDir };
   }
 
-  private async callJson(args: string[], label: string, signal?: AbortSignal): Promise<unknown[]> {
+  private async callRaw(args: string[], label: string, signal?: AbortSignal, timeoutMs = 25_000): Promise<unknown> {
     const res = await runCommand({
       bin: this.opts.bin,
       args: [...args, "--json", "--no-color", "--no-progress"],
       env: this.env(),
+      timeoutMs,
+      maxBytes: 8 * 1024 * 1024,
       signal,
     });
     if (res.timedOut) throw new CliError(`rc ${label} timed out`, 504, "unavailable");
-    if (res.exitCode !== 0) throw classifyCliError(res.stderr, `rc ${label} failed`);
+    if (res.exitCode !== 0) throw classifyCliError(res.stderr || res.stdout, `rc ${label} failed`);
+    return parseJsonRaw(res.stdout, label);
+  }
+
+  private async callJson(args: string[], label: string, signal?: AbortSignal, timeoutMs = 25_000): Promise<unknown[]> {
+    const res = await runCommand({
+      bin: this.opts.bin,
+      args: [...args, "--json", "--no-color", "--no-progress"],
+      env: this.env(),
+      timeoutMs,
+      maxBytes: 8 * 1024 * 1024,
+      signal,
+    });
+    if (res.timedOut) throw new CliError(`rc ${label} timed out`, 504, "unavailable");
+    if (res.exitCode !== 0) throw classifyCliError(res.stderr || res.stdout, `rc ${label} failed`);
     return parseRcJson(res.stdout, label);
   }
 
   async listBuckets(signal?: AbortSignal): Promise<BucketSummary[]> {
     const rows = await this.callJson(["bucket", "list", `${this.opts.alias}/`], "bucket list", signal);
-    return rows
+    const buckets = rows
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
       .map(normalizeBucket)
       .filter((b) => Boolean(b.name));
+    await Promise.all(
+      buckets.map(async (b) => {
+        try {
+          const duRaw = (await this.callRaw(["du", `${this.opts.alias}/${b.name}`], "du", signal, 3_000)) as Record<string, unknown> | null;
+          const data = (duRaw?.data && typeof duRaw.data === "object" ? duRaw.data : duRaw) as Record<string, unknown> | null;
+          if (data) {
+            if (typeof data.object_count === "number") b.objects = data.object_count;
+            else if (typeof data.objects === "number") b.objects = data.objects;
+            if (typeof data.total_bytes === "number") b.sizeBytes = data.total_bytes;
+            else if (typeof data.size === "number") b.sizeBytes = data.size;
+          }
+        } catch {
+          // Leave summary metrics null if du fails or times out for a large bucket.
+        }
+      }),
+    );
+    return buckets;
   }
 
   async getBucketConfig(bucket: string, signal?: AbortSignal): Promise<BucketConfig> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const target = `${this.opts.alias}/${bucket}`;
-    const [verRows, anonRows, quotaRows, duRows] = await Promise.all([
-      this.callJson(["bucket", "version", "info", target], "bucket version info", signal).catch(() => []),
-      this.callJson(["bucket", "anonymous", "get", target], "bucket anonymous get", signal).catch(() => []),
-      this.callJson(["bucket", "quota", "info", target], "bucket quota info", signal).catch(() => []),
-      this.callJson(["du", target], "du", signal).catch(() => []),
+    const [verRaw, anonRaw, quotaRaw, duRaw, encRaw, lockRaw, lcRaw, corsRaw, evtRaw] = await Promise.all([
+      this.callRaw(["bucket", "version", "info", target], "bucket version info", signal).catch(() => null),
+      this.callRaw(["bucket", "anonymous", "get", target], "bucket anonymous get", signal).catch(() => null),
+      this.callRaw(["bucket", "quota", "info", target], "bucket quota info", signal).catch(() => null),
+      this.callRaw(["du", target], "du", signal, 5_000).catch(() => null),
+      this.callRaw(["bucket", "encryption", "info", target], "bucket encryption info", signal).catch(() => null),
+      this.callRaw(["bucket", "lock", "info", target], "bucket lock info", signal).catch(() => null),
+      this.callRaw(["bucket", "lifecycle", "rule", "list", target], "bucket lifecycle list", signal).catch(() => null),
+      this.callRaw(["bucket", "cors", "list", target], "bucket cors list", signal).catch(() => null),
+      this.callRaw(["bucket", "event", "list", target], "bucket event list", signal).catch(() => null),
     ]);
-    const ver = (verRows[0] as Record<string, unknown> | undefined) ?? {};
-    const anon = (anonRows[0] as Record<string, unknown> | undefined) ?? {};
-    const quota = (quotaRows[0] as Record<string, unknown> | undefined) ?? {};
-    const du = (duRows[0] as Record<string, unknown> | undefined) ?? {};
+
+    const ver = (verRaw && typeof verRaw === "object" ? verRaw : {}) as Record<string, unknown>;
+    const anon = (anonRaw && typeof anonRaw === "object" ? anonRaw : {}) as Record<string, unknown>;
+    const quota = (quotaRaw && typeof quotaRaw === "object" ? quotaRaw : {}) as Record<string, unknown>;
+    const duWrap = (duRaw && typeof duRaw === "object" ? duRaw : {}) as Record<string, unknown>;
+    const du = (duWrap.data && typeof duWrap.data === "object" ? duWrap.data : duWrap) as Record<string, unknown>;
+    const enc = (encRaw && typeof encRaw === "object" ? encRaw : {}) as Record<string, unknown>;
+    const lockWrap = (lockRaw && typeof lockRaw === "object" ? lockRaw : {}) as Record<string, unknown>;
+    const lockData = (lockWrap.data && typeof lockWrap.data === "object" ? lockWrap.data : lockWrap) as Record<string, unknown>;
+    const lockItem = Array.isArray(lockData.items) && lockData.items[0] && typeof lockData.items[0] === "object"
+      ? (lockData.items[0] as Record<string, unknown>)
+      : lockData;
+
+    const lcWrap = (lcRaw && typeof lcRaw === "object" ? lcRaw : {}) as Record<string, unknown>;
+    const lcData = (lcWrap.data && typeof lcWrap.data === "object" ? lcWrap.data : lcWrap) as Record<string, unknown>;
+    const rawLc = Array.isArray(lcData.rules) ? lcData.rules : Array.isArray(lcData.items) ? lcData.items : Array.isArray(lcRaw) ? lcRaw : [];
+    const lifecycleRules: LifecycleRule[] = rawLc
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((r) => ({
+        id: String(r.id ?? r.ID ?? ""),
+        prefix: String(r.prefix ?? (r.filter as { prefix?: string } | undefined)?.prefix ?? ""),
+        status: String(r.status ?? "Enabled"),
+        expiryDays: typeof r.expiry_days === "number" ? r.expiry_days : typeof r.expiration_days === "number" ? r.expiration_days : typeof r.days === "number" ? r.days : null,
+        noncurrentExpiryDays: typeof r.noncurrent_expiry_days === "number" ? r.noncurrent_expiry_days : null,
+        storageClass: r.storage_class != null ? String(r.storage_class) : null,
+      }));
+
+    const corsWrap = (corsRaw && typeof corsRaw === "object" ? corsRaw : {}) as Record<string, unknown>;
+    const rawCors = Array.isArray(corsWrap.rules) ? corsWrap.rules : [];
+    const corsRules: CorsRule[] = rawCors
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((r) => ({
+        origins: Array.isArray(r.allowed_origins ?? r.allowedOrigins) ? ((r.allowed_origins ?? r.allowedOrigins) as unknown[]).map(String) : [],
+        methods: Array.isArray(r.allowed_methods ?? r.allowedMethods) ? ((r.allowed_methods ?? r.allowedMethods) as unknown[]).map(String) : [],
+        headers: Array.isArray(r.allowed_headers ?? r.allowedHeaders) ? ((r.allowed_headers ?? r.allowedHeaders) as unknown[]).map(String) : [],
+        maxAgeSeconds: typeof r.max_age_seconds === "number" ? r.max_age_seconds : null,
+      }));
+
+    const evtWrap = (evtRaw && typeof evtRaw === "object" ? evtRaw : {}) as Record<string, unknown>;
+    const rawEvts = Array.isArray(evtWrap.notifications) ? evtWrap.notifications : [];
+    const eventRules: EventRule[] = rawEvts
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((r) => ({
+        id: String(r.id ?? ""),
+        arn: String(r.arn ?? r.target_arn ?? ""),
+        events: Array.isArray(r.events) ? r.events.map(String) : [],
+        prefix: String(r.prefix ?? ""),
+        suffix: String(r.suffix ?? ""),
+      }));
+
+    const retObj = lockItem.default_retention as { mode?: string; days?: number; years?: number } | null | undefined;
+    const defaultRetention = retObj
+      ? `${retObj.mode ?? "GOVERNANCE"} (${retObj.days ? `${retObj.days}d` : retObj.years ? `${retObj.years}y` : ""})`
+      : null;
+
     return {
       name: bucket,
-      versioning: normVersioning(ver.status ?? ver.versioning),
+      versioning: normVersioning(ver.status ?? ver.versioning ?? ver.enabled),
       anonymous: normAnonymous(anon.permission ?? anon.policy ?? anon.access),
-      quotaBytes: typeof quota.quota === "number" ? quota.quota : typeof quota.size === "number" ? quota.size : null,
-      usedBytes: Number(du.size ?? du.usedBytes ?? 0),
-      objects: Number(du.objects ?? du.count ?? 0),
+      quotaBytes: typeof quota.quota === "number" && quota.quota > 0 ? quota.quota : typeof quota.size === "number" && quota.size > 0 ? quota.size : null,
+      usedBytes: Number(du.total_bytes ?? du.size ?? du.usedBytes ?? 0),
+      objects: Number(du.object_count ?? du.objects ?? du.count ?? 0),
+      encryption: String(enc.algorithm ?? enc.status ?? "Not configured"),
+      objectLockEnabled: Boolean(lockItem.object_lock_enabled),
+      defaultRetention,
+      lifecycleRules,
+      corsRules,
+      eventRules,
     };
   }
 
-  async createBucket(bucket: string, opts?: { versioning?: boolean }, signal?: AbortSignal): Promise<void> {
+  async createBucket(bucket: string, opts?: { versioning?: boolean; objectLock?: boolean }, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const args = ["bucket", "create", `${this.opts.alias}/${bucket}`];
     if (opts?.versioning) args.push("--with-versioning");
-    await this.callJson(args, "bucket create", signal);
+    if (opts?.objectLock) args.push("--with-lock");
+    await this.callRaw(args, "bucket create", signal);
   }
 
   async removeBucket(bucket: string, force = false, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const args = ["bucket", "remove", `${this.opts.alias}/${bucket}`];
     if (force) args.push("--force");
-    await this.callJson(args, "bucket remove", signal);
+    await this.callRaw(args, "bucket remove", signal);
   }
 
   async setVersioning(bucket: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    await this.callJson(["bucket", "version", enabled ? "enable" : "suspend", `${this.opts.alias}/${bucket}`], "bucket version", signal);
+    await this.callRaw(["bucket", "version", enabled ? "enable" : "suspend", `${this.opts.alias}/${bucket}`], "bucket version", signal);
   }
 
   async setAnonymous(bucket: string, policy: AnonymousPolicy, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    await this.callJson(["bucket", "anonymous", "set", policy, `${this.opts.alias}/${bucket}`], "bucket anonymous set", signal);
+    const rcPolicy = policy === "none" ? "private" : policy;
+    await this.callRaw(["bucket", "anonymous", "set", rcPolicy, `${this.opts.alias}/${bucket}`], "bucket anonymous set", signal);
   }
 
   async setQuota(bucket: string, quota: string | null, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const target = `${this.opts.alias}/${bucket}`;
     if (!quota) {
-      await this.callJson(["bucket", "quota", "clear", target], "bucket quota clear", signal);
+      await this.callRaw(["bucket", "quota", "clear", target], "bucket quota clear", signal);
       return;
     }
     if (!isValidQuota(quota)) throw new CliError("Invalid quota size", 400, "invalid_input");
-    await this.callJson(["bucket", "quota", "set", target, "--size", quota], "bucket quota set", signal);
+    await this.callRaw(["bucket", "quota", "set", target, "--size", quota], "bucket quota set", signal);
+  }
+
+  async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    if (!Number.isInteger(rule.expiryDays) || rule.expiryDays < 1) throw new CliError("Expiry days must be >= 1", 400, "invalid_input");
+    const args = ["bucket", "lifecycle", "rule", "add", `${this.opts.alias}/${bucket}`, "--expiry-days", String(rule.expiryDays)];
+    if (rule.prefix?.trim()) args.push("--prefix", rule.prefix.trim());
+    await this.callRaw(args, "bucket lifecycle rule add", signal);
+  }
+
+  async removeLifecycleRule(bucket: string, id: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket) || !id.trim()) throw new CliError("Invalid bucket or rule ID", 400, "invalid_input");
+    await this.callRaw(["bucket", "lifecycle", "rule", "remove", `${this.opts.alias}/${bucket}`, "--id", id.trim()], "bucket lifecycle rule remove", signal);
   }
 
   async listObjects(bucket: string, prefix = "", opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     if (!isValidPrefix(prefix)) throw new CliError("Invalid prefix", 400, "invalid_input");
-    const target = prefix ? `${this.opts.alias}/${bucket}/${prefix}` : `${this.opts.alias}/${bucket}/`;
+    const normPrefix = prefix && !prefix.endsWith("/") ? `${prefix}/` : prefix;
+    const target = normPrefix ? `${this.opts.alias}/${bucket}/${normPrefix}` : `${this.opts.alias}/${bucket}/`;
     const args = ["object", "list", target];
     if (opts?.versions) args.push("--versions");
     const rows = await this.callJson(args, "object list", signal);
     return rows
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-      .map((r) => normalizeObject(r, prefix));
+      .map((r) => normalizeObject(r, normPrefix));
   }
 
   async statObject(bucket: string, key: string, signal?: AbortSignal): Promise<ObjectStat> {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
     const target = `${this.opts.alias}/${bucket}/${key}`;
-    const [rows, tagRows] = await Promise.all([
-      this.callJson(["object", "stat", target], "object stat", signal),
-      this.callJson(["tag", "list", target], "tag list", signal).catch(() => []),
+    const [raw, tagRaw] = await Promise.all([
+      this.callRaw(["object", "stat", target], "object stat", signal),
+      this.callRaw(["tag", "list", target], "tag list", signal).catch(() => null),
     ]);
-    const first = rows[0] as Record<string, unknown> | undefined;
-    if (!first) throw new CliError(`Object not found: ${bucket}/${key}`, 404, "not_found");
+    const first = (Array.isArray(raw) ? raw[0] : raw) as Record<string, unknown> | undefined;
+    if (!first || typeof first !== "object") throw new CliError(`Object not found: ${bucket}/${key}`, 404, "not_found");
     const tags: Record<string, string> = {};
-    const t0 = tagRows[0] as Record<string, unknown> | undefined;
-    if (t0?.tags && typeof t0.tags === "object") {
-      for (const [k, v] of Object.entries(t0.tags as Record<string, unknown>)) tags[k] = String(v);
+    const t0 = (Array.isArray(tagRaw) ? tagRaw[0] : tagRaw) as Record<string, unknown> | undefined;
+    const tagMap = (t0?.tags && typeof t0.tags === "object" ? t0.tags : t0?.tagset && typeof t0.tagset === "object" ? t0.tagset : null) as
+      | Record<string, unknown>
+      | null;
+    if (tagMap) {
+      for (const [k, v] of Object.entries(tagMap)) tags[k] = String(v);
     }
     return normalizeStat(bucket, key, first, tags);
   }
@@ -611,14 +982,14 @@ export class RcCliBackend implements StorageBackend {
       signal,
     });
     if (res.timedOut) throw new CliError("rc pipe timed out", 504, "unavailable");
-    if (res.exitCode !== 0) throw classifyCliError(res.stderr, "rc pipe upload failed");
+    if (res.exitCode !== 0) throw classifyCliError(res.stderr || res.stdout, "rc pipe upload failed");
   }
 
   async copyObject(srcBucket: string, srcKey: string, dstBucket: string, dstKey: string, move = false, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(srcBucket) || !isValidKey(srcKey) || !isValidBucket(dstBucket) || !isValidKey(dstKey)) {
       throw new CliError("Invalid copy target", 400, "invalid_input");
     }
-    await this.callJson(
+    await this.callRaw(
       ["object", move ? "move" : "copy", `${this.opts.alias}/${srcBucket}/${srcKey}`, `${this.opts.alias}/${dstBucket}/${dstKey}`],
       move ? "object move" : "object copy",
       signal,
@@ -629,7 +1000,7 @@ export class RcCliBackend implements StorageBackend {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
     const args = ["object", "remove", `${this.opts.alias}/${bucket}/${key}`];
     if (recursive) args.push("--recursive", "--force");
-    await this.callJson(args, "object remove", signal);
+    await this.callRaw(args, "object remove", signal);
   }
 
   async setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void> {
@@ -637,130 +1008,444 @@ export class RcCliBackend implements StorageBackend {
     const target = `${this.opts.alias}/${bucket}/${key}`;
     const pairs = Object.entries(tags).map(([k, v]) => `${k}=${v}`);
     if (!pairs.length) {
-      await this.callJson(["tag", "remove", target], "tag remove", signal);
+      await this.callRaw(["tag", "remove", target], "tag remove", signal);
       return;
     }
-    await this.callJson(["tag", "set", target, pairs.join("&")], "tag set", signal);
+    await this.callRaw(["tag", "set", target, pairs.join("&")], "tag set", signal);
   }
 
   async shareObject(bucket: string, key: string, expire: string, opts?: { upload?: boolean; contentType?: string }, signal?: AbortSignal): Promise<ShareLink> {
     if (!isValidBucket(bucket) || !isValidKey(key) || !isValidExpire(expire)) {
       throw new CliError("Invalid share parameters", 400, "invalid_input");
     }
-    const args = ["object", "share", `${this.opts.alias}/${bucket}/${key}`, "--expire", expire];
-    if (opts?.upload) args.push("--upload");
-    if (opts?.contentType) args.push("--content-type", opts.contentType);
-    const rows = await this.callJson(args, "object share", signal);
-    const first = (rows[0] as Record<string, unknown> | undefined) ?? {};
+    const runShare = (alias: string) => {
+      const args = ["object", "share", `${alias}/${bucket}/${key}`, "--expire", expire];
+      if (opts?.upload) args.push("--upload");
+      if (opts?.contentType) args.push("--content-type", opts.contentType);
+      return this.callRaw(args, "object share", signal);
+    };
+    let raw: unknown;
+    if (this.opts.publicAlias && this.opts.publicAlias !== this.opts.alias) {
+      try {
+        raw = await runShare(this.opts.publicAlias);
+      } catch {
+        raw = await runShare(this.opts.alias);
+      }
+    } else {
+      raw = await runShare(this.opts.alias);
+    }
+    const first = ((Array.isArray(raw) ? raw[0] : raw) as Record<string, unknown> | undefined) ?? {};
     const url = String(first.url ?? first.share ?? first.presigned_url ?? "");
     if (!url) throw new CliError("rc object share returned no URL", 502, "cli_error");
     return { url, expires: expire, method: opts?.upload ? "PUT" : "GET" };
   }
 
   async clusterInfo(signal?: AbortSignal): Promise<ClusterInfo> {
-    const [clusterRows, serverRows, diskRows, pingRows] = await Promise.all([
-      this.callJson(["admin", "info", "cluster", this.opts.alias], "admin info cluster", signal),
+    const [clusterRaw, serverRows, diskRows, poolRows, scannerRaw, healRaw, readyRaw, idpRaw] = await Promise.all([
+      this.callRaw(["admin", "info", "cluster", this.opts.alias], "admin info cluster", signal),
       this.callJson(["admin", "info", "server", this.opts.alias], "admin info server", signal).catch(() => []),
       this.callJson(["admin", "info", "disk", this.opts.alias], "admin info disk", signal).catch(() => []),
-      this.callJson(["ping", this.opts.alias, "--count", "1"], "ping", signal).catch(() => []),
+      this.callJson(["admin", "pool", "list", this.opts.alias], "admin pool list", signal).catch(() => []),
+      this.callRaw(["admin", "scanner", "status", this.opts.alias], "admin scanner status", signal).catch(() => null),
+      this.callRaw(["admin", "heal", "status", this.opts.alias], "admin heal status", signal).catch(() => null),
+      this.callRaw(["ready", this.opts.alias], "ready", signal).catch(() => null),
+      this.callRaw(["admin", "idp", "openid", "list", this.opts.alias], "admin idp openid list", signal).catch(() => null),
     ]);
-    const raw = (clusterRows[0] as Record<string, unknown> | undefined) ?? {};
-    const ping = (pingRows[0] as Record<string, unknown> | undefined) ?? {};
+
+    const raw = ((Array.isArray(clusterRaw) ? clusterRaw[0] : clusterRaw) as Record<string, unknown> | undefined) ?? {};
+    const servers = serverRows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((s) => ({
+        endpoint: String(s.endpoint ?? s.name ?? ""),
+        state: String(s.state ?? "online"),
+        uptime: formatUptimeSec(s.uptime),
+        version: String(s.version ?? "—"),
+        drivesOnline: Number(s.onlineDisks ?? s.drivesOnline ?? s.drives_online ?? 0),
+        drivesOffline: Number(s.offlineDisks ?? s.drivesOffline ?? s.drives_offline ?? 0),
+      }));
+
+    const disks = diskRows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((d) => ({
+        endpoint: String(d.endpoint ?? ""),
+        path: String(d.path ?? d.drivePath ?? ""),
+        state: String(d.state ?? "ok"),
+        usedBytes: Number(d.usedSpace ?? d.usedBytes ?? d.usedspace ?? 0),
+        totalBytes: Number(d.totalSpace ?? d.totalBytes ?? d.totalspace ?? 0),
+        healing: Boolean(d.healing),
+      }));
+
+    const pools: PoolInfo[] = poolRows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((p) => ({
+        id: Number(p.id ?? 0),
+        cmdline: String(p.cmdline ?? ""),
+        status: String(p.status ?? "active"),
+        availability: String(p.availability ?? "online"),
+        usedBytes: Number(p.usedSize ?? p.usedBytes ?? 0),
+        totalBytes: Number(p.totalSize ?? p.totalBytes ?? 0),
+        decommissionStatus: String(p.decommissionStatus ?? "none"),
+        rebalanceStatus: String(p.rebalanceStatus ?? "none"),
+      }));
+
+    let scanner: ScannerSummary | null = null;
+    if (scannerRaw && typeof scannerRaw === "object") {
+      const sw = scannerRaw as Record<string, unknown>;
+      const sd = (sw.data && typeof sw.data === "object" ? sw.data : sw) as Record<string, unknown>;
+      const freshness = (sd.freshness && typeof sd.freshness === "object" ? sd.freshness : {}) as Record<string, unknown>;
+      const metrics = (sd.metrics && typeof sd.metrics === "object" ? sd.metrics : {}) as Record<string, unknown>;
+      const pacing = (metrics.pacing_pressure && typeof metrics.pacing_pressure === "object" ? metrics.pacing_pressure : {}) as Record<string, unknown>;
+      if (sd.health || typeof sd.enabled === "boolean") {
+        scanner = {
+          health: String(sd.health ?? "unknown"),
+          enabled: sd.enabled !== false,
+          freshness: String(freshness.state ?? "unknown"),
+          currentCycle: Number(metrics.current_cycle ?? 0),
+          activeScans: Number(pacing.current_active_scans ?? 0),
+          queuedScans: Number(pacing.current_queued_scans ?? 0),
+        };
+      }
+    }
+
+    let heal: HealSummary | null = null;
+    if (healRaw && typeof healRaw === "object") {
+      const h = healRaw as Record<string, unknown>;
+      if ("state" in h || "healing" in h) {
+        heal = {
+          state: String(h.state ?? (h.healing ? "running" : "idle")),
+          healing: Boolean(h.healing),
+          itemsScanned: Number(h.itemsScanned ?? 0),
+          itemsHealed: Number(h.itemsHealed ?? 0),
+          itemsFailed: Number(h.itemsFailed ?? 0),
+        };
+      }
+    }
+
+    let latencyMs: number | null = null;
+    if (readyRaw && typeof readyRaw === "object") {
+      const rw = readyRaw as Record<string, unknown>;
+      const rd = (rw.data && typeof rw.data === "object" ? rw.data : rw) as Record<string, unknown>;
+      if (typeof rd.latency_ms === "number") latencyMs = rd.latency_ms;
+      else if (typeof rd.latencyMs === "number") latencyMs = rd.latencyMs;
+    }
+
+    const idpProviders: IdpProvider[] = [];
+    if (idpRaw && typeof idpRaw === "object") {
+      const iw = idpRaw as Record<string, unknown>;
+      const idata = (iw.data && typeof iw.data === "object" ? iw.data : iw) as Record<string, unknown>;
+      if (Array.isArray(idata.providers)) {
+        for (const p of idata.providers as Record<string, unknown>[]) {
+          if (!p || typeof p !== "object") continue;
+          idpProviders.push({
+            name: String(p.name ?? p.id ?? "openid"),
+            type: "openid",
+            enabled: p.enabled !== false,
+            endpoint: String(p.config_url ?? p.issuer ?? p.endpoint ?? ""),
+          });
+        }
+      }
+    }
+
+    const serversOnline =
+      typeof raw.serversOnline === "number"
+        ? raw.serversOnline
+        : servers.length > 0
+          ? servers.filter((s) => s.state === "online").length
+          : Number(raw.servers ?? 0);
+    const serversOffline =
+      typeof raw.serversOffline === "number"
+        ? raw.serversOffline
+        : servers.filter((s) => s.state !== "online").length;
+    const drivesOnline = Number(raw.onlineDisks ?? raw.drivesOnline ?? raw.drives_online ?? disks.filter((d) => d.state === "ok").length);
+    const drivesOffline = Number(raw.offlineDisks ?? raw.drivesOffline ?? raw.drives_offline ?? disks.filter((d) => d.state !== "ok").length);
+
     return {
       mode: String(raw.mode ?? "online"),
-      status: String(raw.status ?? "healthy"),
-      latencyMs: typeof ping.latencyMs === "number" ? ping.latencyMs : typeof ping.latency_ms === "number" ? ping.latency_ms : null,
-      serversOnline: Number(raw.serversOnline ?? raw.servers_online ?? 0),
-      serversOffline: Number(raw.serversOffline ?? raw.servers_offline ?? 0),
-      drivesOnline: Number(raw.drivesOnline ?? raw.drives_online ?? 0),
-      drivesOffline: Number(raw.drivesOffline ?? raw.drives_offline ?? 0),
-      usedBytes: Number(raw.usedBytes ?? raw.used_bytes ?? 0),
-      totalBytes: Number(raw.totalBytes ?? raw.total_bytes ?? 0),
+      status: String(raw.status ?? (serversOffline > 0 || drivesOffline > 0 ? "degraded" : "healthy")),
+      deploymentId: raw.deploymentId != null ? String(raw.deploymentId) : undefined,
+      version: raw.rustfsVersion != null ? String(raw.rustfsVersion) : servers[0]?.version,
+      region: raw.region != null ? String(raw.region) : undefined,
+      latencyMs,
+      serversOnline,
+      serversOffline,
+      drivesOnline,
+      drivesOffline,
+      usedBytes: Number(raw.usedCapacity ?? raw.usedBytes ?? raw.used_bytes ?? disks.reduce((a, d) => a + d.usedBytes, 0)),
+      totalBytes: Number(raw.totalCapacity ?? raw.totalBytes ?? raw.total_bytes ?? disks.reduce((a, d) => a + d.totalBytes, 0)),
       buckets: Number(raw.buckets ?? 0),
       objects: Number(raw.objects ?? 0),
-      servers: serverRows
-        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-        .map((s) => ({
-          endpoint: String(s.endpoint ?? s.name ?? ""),
-          state: String(s.state ?? "online"),
-          uptime: String(s.uptime ?? "—"),
-          version: String(s.version ?? "—"),
-          drivesOnline: Number(s.drivesOnline ?? s.drives_online ?? 0),
-          drivesOffline: Number(s.drivesOffline ?? s.drives_offline ?? 0),
-        })),
-      disks: diskRows
-        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-        .map((d) => ({
-          endpoint: String(d.endpoint ?? ""),
-          path: String(d.path ?? d.drivePath ?? ""),
-          state: String(d.state ?? "ok"),
-          usedBytes: Number(d.usedSpace ?? d.usedBytes ?? 0),
-          totalBytes: Number(d.totalSpace ?? d.totalBytes ?? 0),
-        })),
+      servers,
+      disks,
+      pools,
+      scanner,
+      heal,
+      idpProviders,
     };
+  }
+
+  async startHeal(opts?: { bucket?: string; scanMode?: "normal" | "deep" }, signal?: AbortSignal): Promise<void> {
+    const args = ["admin", "heal", "start", this.opts.alias];
+    if (opts?.bucket && isValidBucket(opts.bucket)) args.push("--bucket", opts.bucket);
+    if (opts?.scanMode === "deep") args.push("--scan-mode", "deep");
+    await this.callRaw(args, "admin heal start", signal);
+  }
+
+  async stopHeal(signal?: AbortSignal): Promise<void> {
+    await this.callRaw(["admin", "heal", "stop", this.opts.alias], "admin heal stop", signal);
   }
 
   async listAccessUsers(signal?: AbortSignal): Promise<AccessUser[]> {
     const rows = await this.callJson(["admin", "user", "list", this.opts.alias], "admin user list", signal);
     return rows
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-      .map((u) => ({
-        accessKey: String(u.accessKey ?? u.access_key ?? u.name ?? ""),
-        status: String(u.status ?? "enabled").toLowerCase() === "disabled" ? "disabled" : "enabled",
-        policy: String(u.policyName ?? u.policy ?? ""),
-        groups: Array.isArray(u.memberOf) ? u.memberOf.map(String) : Array.isArray(u.groups) ? u.groups.map(String) : [],
-      }));
+      .map((u) => {
+        const policies = Array.isArray(u.policies)
+          ? u.policies.map(String).filter(Boolean)
+          : String(u.policyName ?? u.policy ?? "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+        return {
+          accessKey: String(u.accessKey ?? u.access_key ?? u.name ?? ""),
+          status: String(u.status ?? "enabled").toLowerCase() === "disabled" ? "disabled" : "enabled",
+          policy: policies.join(", "),
+          policies,
+          groups: Array.isArray(u.memberOf) ? u.memberOf.map(String).filter(Boolean) : Array.isArray(u.groups) ? u.groups.map(String).filter(Boolean) : [],
+        };
+      })
+      .filter((u) => Boolean(u.accessKey));
   }
 
   async addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void> {
-    const res = await pipeCommand({
-      bin: this.opts.bin,
-      args: ["admin", "user", "add", this.opts.alias, accessKey, "--no-color", "--no-progress"],
-      env: this.env(),
-      body: new TextEncoder().encode(`${secretKey}\n`),
-      signal,
-    });
-    if (res.timedOut) throw new CliError("rc admin user add timed out", 504, "unavailable");
-    if (res.exitCode !== 0) throw classifyCliError(res.stderr, "rc admin user add failed");
+    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
+      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    }
+    await this.callRaw(["admin", "user", "add", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
   }
 
   async setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "user", enabled ? "enable" : "disable", this.opts.alias, accessKey], "admin user status", signal);
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
+    await this.callRaw(["admin", "user", enabled ? "enable" : "disable", this.opts.alias, accessKey], "admin user status", signal);
   }
 
   async removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
+    await this.callRaw(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
+  }
+
+  async attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const args = ["admin", "policy", "attach", this.opts.alias, policy];
+    if (target.user) {
+      if (!isValidIamName(target.user)) throw new CliError("Invalid user name", 400, "invalid_input");
+      args.push("--user", target.user);
+    } else if (target.group) {
+      if (!isValidIamName(target.group)) throw new CliError("Invalid group name", 400, "invalid_input");
+      args.push("--group", target.group);
+    } else {
+      throw new CliError("Target user or group required", 400, "invalid_input");
+    }
+    await this.callRaw(args, "admin policy attach", signal);
+  }
+
+  async detachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const args = ["admin", "policy", "detach", this.opts.alias, policy];
+    if (target.user) {
+      if (!isValidIamName(target.user)) throw new CliError("Invalid user name", 400, "invalid_input");
+      args.push("--user", target.user);
+    } else if (target.group) {
+      if (!isValidIamName(target.group)) throw new CliError("Invalid group name", 400, "invalid_input");
+      args.push("--group", target.group);
+    } else {
+      throw new CliError("Target user or group required", 400, "invalid_input");
+    }
+    await this.callRaw(args, "admin policy detach", signal);
   }
 
   async listPolicies(signal?: AbortSignal): Promise<AccessPolicy[]> {
     const rows = await this.callJson(["admin", "policy", "list", this.opts.alias], "admin policy list", signal);
     return rows
-      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-      .map((p) => ({ name: String(p.name ?? p.policy ?? ""), summary: String(p.summary ?? "") }));
+      .map((p): AccessPolicy | null => {
+        if (typeof p === "string" && p.trim()) return { name: p.trim(), summary: "" };
+        if (p && typeof p === "object") {
+          const rec = p as Record<string, unknown>;
+          const name = String(rec.name ?? rec.policy ?? "").trim();
+          if (name) return { name, summary: String(rec.summary ?? "") };
+        }
+        return null;
+      })
+      .filter((p): p is AccessPolicy => p !== null)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument> {
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const raw = (await this.callRaw(["admin", "policy", "info", this.opts.alias, name], "admin policy info", signal)) as Record<string, unknown> | null;
+    if (!raw) throw new CliError(`Policy not found: ${name}`, 404, "not_found");
+    const inner = (raw.policy && typeof raw.policy === "object" ? (raw.policy as Record<string, unknown>).policy ?? raw.policy : raw) as unknown;
+    return { name, document: JSON.stringify(inner, null, 2) };
+  }
+
+  async createPolicy(name: string, document: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    try {
+      JSON.parse(document);
+    } catch {
+      throw new CliError("Policy document must be valid JSON", 400, "invalid_input");
+    }
+    const dir = mkdtempSync(join(tmpdir(), "storage-policy-"));
+    const file = join(dir, `${name}.json`);
+    try {
+      writeFileSync(file, document, "utf8");
+      await this.callRaw(["admin", "policy", "create", this.opts.alias, name, file], "admin policy create", signal);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async removePolicy(name: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    await this.callRaw(["admin", "policy", "remove", this.opts.alias, name], "admin policy remove", signal);
   }
 
   async listGroups(signal?: AbortSignal): Promise<AccessGroup[]> {
     const rows = await this.callJson(["admin", "group", "list", this.opts.alias], "admin group list", signal);
-    return rows
-      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-      .map((g) => ({
-        name: String(g.name ?? g.group ?? ""),
-        status: String(g.status ?? "enabled"),
-        members: Array.isArray(g.members) ? g.members.map(String) : [],
-        policy: String(g.policy ?? ""),
-      }));
+    const out: AccessGroup[] = [];
+    const stringNames: string[] = [];
+    for (const r of rows) {
+      if (typeof r === "string" && r.trim()) {
+        stringNames.push(r.trim());
+      } else if (r && typeof r === "object") {
+        const g = r as Record<string, unknown>;
+        const name = String(g.name ?? g.group ?? "").trim();
+        if (!name) continue;
+        const policies = Array.isArray(g.policies)
+          ? g.policies.map(String).filter(Boolean)
+          : String(g.policy ?? "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+        out.push({
+          name,
+          status: String(g.status ?? "enabled"),
+          members: Array.isArray(g.members) ? g.members.map(String).filter(Boolean) : [],
+          policy: policies.join(", "),
+          policies,
+        });
+      }
+    }
+    if (stringNames.length > 0) {
+      const detailed = await Promise.all(
+        stringNames.map(async (name): Promise<AccessGroup> => {
+          try {
+            const info = (await this.callRaw(["admin", "group", "info", this.opts.alias, name], "admin group info", signal, 5_000)) as Record<
+              string,
+              unknown
+            > | null;
+            const policies = Array.isArray(info?.policies) ? info.policies.map(String).filter(Boolean) : [];
+            return {
+              name,
+              status: String(info?.status ?? "enabled"),
+              members: Array.isArray(info?.members) ? info.members.map(String).filter(Boolean) : [],
+              policy: policies.join(", "),
+              policies,
+            };
+          } catch {
+            return { name, status: "enabled", members: [], policy: "", policies: [] };
+          }
+        }),
+      );
+      out.push(...detailed);
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async addGroup(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    const args = ["admin", "group", "add", this.opts.alias, name];
+    if (clean.length > 0) args.push("--members", clean.join(","));
+    await this.callRaw(args, "admin group add", signal);
+  }
+
+  async setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    await this.callRaw(["admin", "group", enabled ? "enable" : "disable", this.opts.alias, name], "admin group status", signal);
+  }
+
+  async removeGroup(name: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    await this.callRaw(["admin", "group", "rm", this.opts.alias, name], "admin group rm", signal);
+  }
+
+  async addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    await this.callRaw(["admin", "group", "add-members", this.opts.alias, name, clean.join(",")], "admin group add-members", signal);
+  }
+
+  async removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
+    await this.callRaw(["admin", "group", "rm-members", this.opts.alias, name, clean.join(",")], "admin group rm-members", signal);
   }
 
   async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {
-    const rows = await this.callJson(["admin", "access-key", "list", this.opts.alias], "admin access-key list", signal);
-    return rows
+    const raw = await this.callRaw(["admin", "access-key", "list", this.opts.alias], "admin access-key list", signal);
+    let items: unknown[] = [];
+    if (Array.isArray(raw)) {
+      items = raw;
+    } else if (raw && typeof raw === "object") {
+      const rec = raw as Record<string, unknown>;
+      const data = (rec.data && typeof rec.data === "object" ? rec.data : rec) as Record<string, unknown>;
+      if (Array.isArray(data.keys)) items = data.keys;
+      else if (Array.isArray(data.accounts)) items = data.accounts;
+    }
+    return items
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-      .map((k) => ({
-        accessKey: String(k.accessKey ?? k.access_key ?? ""),
-        parentUser: String(k.parentUser ?? k.parent_user ?? ""),
-        status: String(k.status ?? "enabled"),
-        expiration: k.expiration != null ? String(k.expiration) : null,
-      }));
+      .map((k) => {
+        const expRaw = k.expiration ?? k.expiry;
+        const exp = expRaw != null && String(expRaw) !== "1970-01-01T00:00:00Z" ? String(expRaw) : null;
+        const stRaw = String(k.account_status ?? k.accountStatus ?? k.status ?? "enabled").toLowerCase();
+        const status = stRaw === "off" || stRaw === "disabled" ? "disabled" : "enabled";
+        return {
+          accessKey: String(k.access_key ?? k.accessKey ?? ""),
+          parentUser: String(k.parent_user ?? k.parentUser ?? ""),
+          kind: String(k.kind ?? "service_account"),
+          name: String(k.name ?? ""),
+          description: String(k.description ?? ""),
+          status,
+          expiration: exp,
+        };
+      })
+      .filter((k) => Boolean(k.accessKey));
+  }
+
+  async createAccessKey(
+    opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string },
+    signal?: AbortSignal,
+  ): Promise<CreatedAccessKey> {
+    const accessKey = opts.accessKey?.trim() || generateAccessKey();
+    const secretKey = opts.secretKey?.trim() || generateSecretKey();
+    if (!isValidIamName(accessKey) || secretKey.length < 8) {
+      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    }
+    const args = ["admin", "service-account", "create", this.opts.alias, accessKey, secretKey];
+    if (opts.name?.trim()) args.push("--name", opts.name.trim());
+    if (opts.description?.trim()) args.push("--description", opts.description.trim());
+    if (opts.expiry?.trim()) args.push("--expiry", opts.expiry.trim());
+    await this.callRaw(args, "admin service-account create", signal);
+    return { accessKey, secretKey, name: opts.name?.trim() || "", expiration: opts.expiry?.trim() || null };
+  }
+
+  async removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid access key", 400, "invalid_input");
+    await this.callRaw(["admin", "service-account", "rm", this.opts.alias, accessKey], "admin service-account rm", signal);
   }
 }
 
@@ -770,17 +1455,6 @@ export interface McCliOptions {
   publicAlias?: string | null;
   configDir?: string | null;
   maxUploadBytes?: number;
-}
-
-function formatUptimeSec(sec: unknown): string {
-  const n = Number(sec ?? 0);
-  if (!Number.isFinite(n) || n <= 0) return "—";
-  const d = Math.floor(n / 86400);
-  const h = Math.floor((n % 86400) / 3600);
-  const m = Math.floor((n % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
 }
 
 function parseMcError(stdout: string, stderr: string, fallback: string): CliError {
@@ -797,7 +1471,7 @@ function parseMcError(stdout: string, stderr: string, fallback: string): CliErro
   return classifyCliError(raw, fallback);
 }
 
-/* Executes pinned minio-client (mc) commands against RustFS S3 and Admin APIs. */
+/* Executes pinned minio-client (mc) commands against S3 and Admin APIs as fallback. */
 export class McCliBackend implements StorageBackend {
   constructor(private readonly opts: McCliOptions) {}
 
@@ -839,7 +1513,7 @@ export class McCliBackend implements StorageBackend {
     await Promise.all(
       buckets.map(async (b) => {
         try {
-          const duRows = await this.callJson(["du", `${this.opts.alias}/${b.name}`], "du", signal, 3_500);
+          const duRows = await this.callJson(["du", `${this.opts.alias}/${b.name}`], "du", signal, 3_000);
           const du = duRows[0] as Record<string, unknown> | undefined;
           if (du) {
             if (typeof du.objects === "number") b.objects = du.objects;
@@ -860,7 +1534,7 @@ export class McCliBackend implements StorageBackend {
       this.callJson(["version", "info", target], "version info", signal).catch(() => []),
       this.callJson(["anonymous", "get", target], "anonymous get", signal).catch(() => []),
       this.callJson(["quota", "info", target], "quota info", signal).catch(() => []),
-      this.callJson(["du", target], "du", signal).catch(() => []),
+      this.callJson(["du", target], "du", signal, 5_000).catch(() => []),
     ]);
     const ver = (verRows[0] as Record<string, unknown> | undefined) ?? {};
     const verObj = (ver.versioning && typeof ver.versioning === "object" ? ver.versioning : ver) as Record<string, unknown>;
@@ -874,13 +1548,20 @@ export class McCliBackend implements StorageBackend {
       quotaBytes: typeof quota.quota === "number" && quota.quota > 0 ? quota.quota : typeof quota.size === "number" && quota.size > 0 ? quota.size : null,
       usedBytes: Number(du.size ?? du.usedBytes ?? 0),
       objects: Number(du.objects ?? du.count ?? 0),
+      encryption: "Not configured",
+      objectLockEnabled: false,
+      defaultRetention: null,
+      lifecycleRules: [],
+      corsRules: [],
+      eventRules: [],
     };
   }
 
-  async createBucket(bucket: string, opts?: { versioning?: boolean }, signal?: AbortSignal): Promise<void> {
+  async createBucket(bucket: string, opts?: { versioning?: boolean; objectLock?: boolean }, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const args = ["mb", `${this.opts.alias}/${bucket}`];
     if (opts?.versioning) args.push("--with-versioning");
+    if (opts?.objectLock) args.push("--with-lock");
     await this.callJson(args, "mb", signal);
   }
 
@@ -912,6 +1593,16 @@ export class McCliBackend implements StorageBackend {
     await this.callJson(["quota", "set", target, "--size", quota], "quota set", signal);
   }
 
+  async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }, signal?: AbortSignal): Promise<void> {
+    const args = ["ilm", "rule", "add", `${this.opts.alias}/${bucket}`, "--expire-days", String(rule.expiryDays)];
+    if (rule.prefix?.trim()) args.push("--prefix", rule.prefix.trim());
+    await this.callJson(args, "ilm rule add", signal);
+  }
+
+  async removeLifecycleRule(bucket: string, id: string, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["ilm", "rule", "rm", `${this.opts.alias}/${bucket}`, "--id", id], "ilm rule rm", signal);
+  }
+
   async listObjects(bucket: string, prefix = "", opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     if (!isValidPrefix(prefix)) throw new CliError("Invalid prefix", 400, "invalid_input");
@@ -940,11 +1631,7 @@ export class McCliBackend implements StorageBackend {
     if (tagMap && typeof tagMap === "object") {
       for (const [k, v] of Object.entries(tagMap)) tags[k] = String(v);
     }
-    const stat = normalizeStat(bucket, key, first, tags);
-    if (stat.contentType === "application/octet-stream" && stat.metadata["Content-Type"]) {
-      stat.contentType = stat.metadata["Content-Type"];
-    }
-    return stat;
+    return normalizeStat(bucket, key, first, tags);
   }
 
   downloadObject(bucket: string, key: string, signal?: AbortSignal): ReadableStream<Uint8Array> {
@@ -1068,39 +1755,58 @@ export class McCliBackend implements StorageBackend {
     }
     const bucketsObj = info.buckets as { count?: number } | undefined;
     const objectsObj = info.objects as { count?: number } | undefined;
-    const usedBytes = disks.reduce((acc, d) => acc + d.usedBytes, 0);
-    const totalBytes = disks.reduce((acc, d) => acc + d.totalBytes, 0);
     return {
       mode: String(info.mode ?? "online"),
       status: servers.every((s) => s.state === "online") ? "healthy" : "degraded",
+      deploymentId: info.deploymentID != null ? String(info.deploymentID) : undefined,
+      version: servers[0]?.version,
       latencyMs,
       serversOnline: servers.filter((s) => s.state === "online").length,
       serversOffline: servers.filter((s) => s.state !== "online").length,
       drivesOnline: Number(backend.onlineDisks ?? disks.filter((d) => d.state === "ok").length),
       drivesOffline: Number(backend.offlineDisks ?? disks.filter((d) => d.state !== "ok").length),
-      usedBytes,
-      totalBytes,
+      usedBytes: disks.reduce((acc, d) => acc + d.usedBytes, 0),
+      totalBytes: disks.reduce((acc, d) => acc + d.totalBytes, 0),
       buckets: Number(bucketsObj?.count ?? 0),
       objects: Number(objectsObj?.count ?? 0),
       servers,
       disks,
+      pools: [],
+      scanner: null,
+      heal: null,
+      idpProviders: [],
     };
+  }
+
+  async startHeal(): Promise<void> {
+    throw new CliError("Heal controls require rustfs-cli (rc)", 501, "unavailable");
+  }
+
+  async stopHeal(): Promise<void> {
+    throw new CliError("Heal controls require rustfs-cli (rc)", 501, "unavailable");
   }
 
   async listAccessUsers(signal?: AbortSignal): Promise<AccessUser[]> {
     const rows = await this.callJson(["admin", "user", "list", this.opts.alias], "admin user list", signal);
     return rows
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).accessKey))
-      .map((u) => ({
-        accessKey: String(u.accessKey ?? ""),
-        status: String(u.userStatus ?? u.status ?? "enabled").toLowerCase() === "disabled" ? "disabled" : "enabled",
-        policy: String(u.policyName ?? u.policy ?? ""),
-        groups: Array.isArray(u.memberOf) ? u.memberOf.map((g) => (typeof g === "string" ? g : String((g as { name?: string }).name ?? ""))).filter(Boolean) : [],
-      }));
+      .map((u) => {
+        const policies = String(u.policyName ?? u.policy ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return {
+          accessKey: String(u.accessKey ?? ""),
+          status: String(u.userStatus ?? u.status ?? "enabled").toLowerCase() === "disabled" ? "disabled" : "enabled",
+          policy: policies.join(", "),
+          policies,
+          groups: Array.isArray(u.memberOf) ? u.memberOf.map((g) => (typeof g === "string" ? g : String((g as { name?: string }).name ?? ""))).filter(Boolean) : [],
+        };
+      });
   }
 
   async addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void> {
-    if (!accessKey.trim() || secretKey.length < 8) {
+    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
       throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
     }
     await this.callJson(["admin", "user", "add", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
@@ -1114,6 +1820,20 @@ export class McCliBackend implements StorageBackend {
     await this.callJson(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
   }
 
+  async attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
+    const args = ["admin", "policy", "attach", this.opts.alias, policy];
+    if (target.user) args.push("--user", target.user);
+    else if (target.group) args.push("--group", target.group);
+    await this.callJson(args, "admin policy attach", signal);
+  }
+
+  async detachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
+    const args = ["admin", "policy", "detach", this.opts.alias, policy];
+    if (target.user) args.push("--user", target.user);
+    else if (target.group) args.push("--group", target.group);
+    await this.callJson(args, "admin policy detach", signal);
+  }
+
   async listPolicies(signal?: AbortSignal): Promise<AccessPolicy[]> {
     const rows = await this.callJson(["admin", "policy", "list", this.opts.alias], "admin policy list", signal);
     return rows
@@ -1121,16 +1841,57 @@ export class McCliBackend implements StorageBackend {
       .map((p) => ({ name: String(p.policy ?? p.name ?? ""), summary: "" }));
   }
 
+  async getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument> {
+    const rows = await this.callJson(["admin", "policy", "info", this.opts.alias, name], "admin policy info", signal);
+    return { name, document: JSON.stringify(rows[0] ?? {}, null, 2) };
+  }
+
+  async createPolicy(name: string, document: string, signal?: AbortSignal): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "storage-policy-"));
+    const file = join(dir, `${name}.json`);
+    try {
+      writeFileSync(file, document, "utf8");
+      await this.callJson(["admin", "policy", "create", this.opts.alias, name, file], "admin policy create", signal);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async removePolicy(name: string, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "policy", "remove", this.opts.alias, name], "admin policy remove", signal);
+  }
+
   async listGroups(signal?: AbortSignal): Promise<AccessGroup[]> {
     const rows = await this.callJson(["admin", "group", "list", this.opts.alias], "admin group list", signal);
     const names = rows.flatMap((r) => {
+      if (typeof r === "string" && r.trim()) return [r.trim()];
       if (!r || typeof r !== "object") return [];
       const rec = r as Record<string, unknown>;
       if (Array.isArray(rec.groups)) return rec.groups.map(String);
       if (typeof rec.group === "string" && rec.group) return [rec.group];
       return [];
     });
-    return names.map((name) => ({ name, status: "enabled", members: [], policy: "" }));
+    return names.map((name) => ({ name, status: "enabled", members: [], policy: "", policies: [] }));
+  }
+
+  async addGroup(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "group", "add", this.opts.alias, name, ...members], "admin group add", signal);
+  }
+
+  async setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "group", enabled ? "enable" : "disable", this.opts.alias, name], "admin group status", signal);
+  }
+
+  async removeGroup(name: string, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "group", "remove", this.opts.alias, name], "admin group remove", signal);
+  }
+
+  async addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "group", "add", this.opts.alias, name, ...members], "admin group add", signal);
+  }
+
+  async removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "group", "remove", this.opts.alias, name, ...members], "admin group remove", signal);
   }
 
   async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {
@@ -1144,15 +1905,37 @@ export class McCliBackend implements StorageBackend {
         if (!Array.isArray(list)) continue;
         for (const item of list as Record<string, unknown>[]) {
           if (!item || typeof item !== "object") continue;
+          const exp = item.expiration != null && String(item.expiration) !== "1970-01-01T00:00:00Z" ? String(item.expiration) : null;
           out.push({
             accessKey: String(item.accessKey ?? ""),
             parentUser: String(item.parentUser ?? parentUser),
-            status: String(item.accountStatus ?? item.status ?? "enabled"),
-            expiration: item.expiration != null ? String(item.expiration) : null,
+            kind: "service_account",
+            name: String(item.name ?? ""),
+            description: String(item.description ?? ""),
+            status: String(item.accountStatus ?? item.status ?? "enabled") || "enabled",
+            expiration: exp,
           });
         }
       }
     }
     return out;
+  }
+
+  async createAccessKey(
+    opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string },
+    signal?: AbortSignal,
+  ): Promise<CreatedAccessKey> {
+    const accessKey = opts.accessKey?.trim() || generateAccessKey();
+    const secretKey = opts.secretKey?.trim() || generateSecretKey();
+    const args = ["admin", "accesskey", "create", this.opts.alias, "--access-key", accessKey, "--secret-key", secretKey];
+    if (opts.name?.trim()) args.push("--name", opts.name.trim());
+    if (opts.description?.trim()) args.push("--description", opts.description.trim());
+    if (opts.expiry?.trim()) args.push("--expiry", opts.expiry.trim());
+    await this.callJson(args, "admin accesskey create", signal);
+    return { accessKey, secretKey, name: opts.name?.trim() || "", expiration: opts.expiry?.trim() || null };
+  }
+
+  async removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "accesskey", "remove", this.opts.alias, accessKey], "admin accesskey remove", signal);
   }
 }

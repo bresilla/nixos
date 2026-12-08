@@ -7,7 +7,7 @@ let
     libDir = ../lib;
   };
   rootEnv = "/var/lib/s3/root.env";
-  mcDir = "/var/lib/rustfs/mc";
+  rcDir = "/var/lib/rustfs/rc";
 in {
   options.bresilla.services2.s3 = {
     domain = lib.mkOption { type = lib.types.str; };
@@ -29,8 +29,8 @@ in {
 
     systemd.services.s3-root = {
       description = "RustFS's root key";
-      before = [ "rustfs.service" "storage-ui-mc-alias.service" ];
-      requiredBy = [ "rustfs.service" "storage-ui-mc-alias.service" ];
+      before = [ "rustfs.service" "storage-ui-rc-alias.service" ];
+      requiredBy = [ "rustfs.service" "storage-ui-rc-alias.service" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ pkgs.openssl pkgs.coreutils ];
       script = ''
@@ -82,8 +82,8 @@ in {
       };
     };
 
-    systemd.services.storage-ui-mc-alias = {
-      description = "Provision loopback mc alias config for storage-web";
+    systemd.services.storage-ui-rc-alias = {
+      description = "Provision loopback rc alias config for storage-web";
       after = [ "s3-root.service" ];
       requires = [ "s3-root.service" ];
       before = [ "storage-ui.service" ];
@@ -97,36 +97,58 @@ in {
       };
       script = ''
         install -d -m 0755 -o rustfs -g rustfs /var/lib/rustfs
-        install -d -m 0700 -o rustfs -g rustfs ${mcDir}
-        jq -n \
-          --arg ak "$RUSTFS_ACCESS_KEY" \
-          --arg sk "$RUSTFS_SECRET_KEY" \
-          --arg pub "https://${cfg.domain}" \
-          '{
-            version: "10",
-            aliases: {
-              storage: { url: "http://127.0.0.1:9000", accessKey: $ak, secretKey: $sk, api: "S3v4", path: "on" },
-              public:  { url: $pub,                    accessKey: $ak, secretKey: $sk, api: "S3v4", path: "on" }
-            }
-          }' > ${mcDir}/config.json.tmp
-        chown rustfs:rustfs ${mcDir}/config.json.tmp
-        chmod 0600 ${mcDir}/config.json.tmp
-        mv -f ${mcDir}/config.json.tmp ${mcDir}/config.json
+        install -d -m 0700 -o rustfs -g rustfs ${rcDir}
+        ak=$(printf '%s' "$RUSTFS_ACCESS_KEY" | jq -Rs .)
+        sk=$(printf '%s' "$RUSTFS_SECRET_KEY" | jq -Rs .)
+        pub=$(printf '%s' "https://${cfg.domain}" | jq -Rs .)
+        cat > ${rcDir}/config.toml.tmp <<EOF
+        schema_version = 1
+
+        [defaults]
+        output = "human"
+        color = "never"
+        progress = false
+
+        [[aliases]]
+        name = "storage"
+        endpoint = "http://127.0.0.1:9000"
+        access_key = $ak
+        secret_key = $sk
+        anonymous = false
+        region = "us-east-1"
+        signature = "v4"
+        bucket_lookup = "path"
+        insecure = false
+
+        [[aliases]]
+        name = "public"
+        endpoint = $pub
+        access_key = $ak
+        secret_key = $sk
+        anonymous = false
+        region = "us-east-1"
+        signature = "v4"
+        bucket_lookup = "path"
+        insecure = false
+        EOF
+        chown rustfs:rustfs ${rcDir}/config.toml.tmp
+        chmod 0600 ${rcDir}/config.toml.tmp
+        mv -f ${rcDir}/config.toml.tmp ${rcDir}/config.toml
       '';
     };
 
     systemd.services.storage-ui = {
       description = "${cfg.domain} web UI";
-      after = [ "rustfs.service" "storage-ui-mc-alias.service" ];
+      after = [ "rustfs.service" "storage-ui-rc-alias.service" ];
       wants = [ "rustfs.service" ];
       wantedBy = [ "multi-user.target" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8094";
         STORAGE_ORIGIN = "https://${cfg.domain}";
-        MC_ALIAS = "storage";
-        MC_PUBLIC_ALIAS = "public";
-        MC_CONFIG_DIR = mcDir;
+        RC_ALIAS = "storage";
+        RC_PUBLIC_ALIAS = "public";
+        RC_CONFIG_DIR = rcDir;
         HOME = "/tmp";
       };
       serviceConfig = {
@@ -135,7 +157,7 @@ in {
         User = "rustfs";
         Group = "rustfs";
         StateDirectory = "rustfs";
-        ReadWritePaths = [ mcDir ];
+        ReadWritePaths = [ rcDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;

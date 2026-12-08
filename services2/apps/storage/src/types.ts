@@ -11,6 +11,30 @@ export interface BucketSummary {
   quotaBytes: number | null;
 }
 
+export interface LifecycleRule {
+  id: string;
+  prefix: string;
+  status: string;
+  expiryDays: number | null;
+  noncurrentExpiryDays: number | null;
+  storageClass: string | null;
+}
+
+export interface CorsRule {
+  origins: string[];
+  methods: string[];
+  headers: string[];
+  maxAgeSeconds: number | null;
+}
+
+export interface EventRule {
+  id: string;
+  arn: string;
+  events: string[];
+  prefix: string;
+  suffix: string;
+}
+
 export interface BucketConfig {
   name: string;
   versioning: VersioningState;
@@ -18,6 +42,12 @@ export interface BucketConfig {
   quotaBytes: number | null;
   usedBytes: number;
   objects: number;
+  encryption: string;
+  objectLockEnabled: boolean;
+  defaultRetention: string | null;
+  lifecycleRules: LifecycleRule[];
+  corsRules: CorsRule[];
+  eventRules: EventRule[];
 }
 
 export interface ObjectEntry {
@@ -64,11 +94,50 @@ export interface DiskInfo {
   state: string;
   usedBytes: number;
   totalBytes: number;
+  healing?: boolean;
+}
+
+export interface PoolInfo {
+  id: number;
+  cmdline: string;
+  status: string;
+  availability: string;
+  usedBytes: number;
+  totalBytes: number;
+  decommissionStatus: string;
+  rebalanceStatus: string;
+}
+
+export interface ScannerSummary {
+  health: string;
+  enabled: boolean;
+  freshness: string;
+  currentCycle: number;
+  activeScans: number;
+  queuedScans: number;
+}
+
+export interface HealSummary {
+  state: string;
+  healing: boolean;
+  itemsScanned: number;
+  itemsHealed: number;
+  itemsFailed: number;
+}
+
+export interface IdpProvider {
+  name: string;
+  type: string;
+  enabled: boolean;
+  endpoint: string;
 }
 
 export interface ClusterInfo {
   mode: string;
   status: string;
+  deploymentId?: string;
+  version?: string;
+  region?: string;
   latencyMs: number | null;
   serversOnline: number;
   serversOffline: number;
@@ -80,12 +149,17 @@ export interface ClusterInfo {
   objects: number;
   servers: ServerNodeInfo[];
   disks: DiskInfo[];
+  pools: PoolInfo[];
+  scanner: ScannerSummary | null;
+  heal: HealSummary | null;
+  idpProviders: IdpProvider[];
 }
 
 export interface AccessUser {
   accessKey: string;
   status: "enabled" | "disabled";
   policy: string;
+  policies: string[];
   groups: string[];
 }
 
@@ -94,23 +168,40 @@ export interface AccessPolicy {
   summary: string;
 }
 
+export interface PolicyDocument {
+  name: string;
+  document: string;
+}
+
 export interface AccessGroup {
   name: string;
   status: string;
   members: string[];
   policy: string;
+  policies: string[];
 }
 
 export interface AccessKeyEntry {
   accessKey: string;
   parentUser: string;
+  kind: string;
+  name: string;
+  description: string;
   status: string;
+  expiration: string | null;
+}
+
+export interface CreatedAccessKey {
+  accessKey: string;
+  secretKey: string;
+  name: string;
   expiration: string | null;
 }
 
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const EXPIRE_RE = /^[1-9][0-9]{0,3}[smhd]$/;
 const QUOTA_RE = /^[1-9][0-9]{0,6}(B|KiB|MiB|GiB|TiB|K|M|G|T)?$/i;
+const IAM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 
 export function isValidBucket(name: string): boolean {
   return BUCKET_RE.test(name) && !name.includes("..");
@@ -134,6 +225,10 @@ export function isValidExpire(expire: string): boolean {
 
 export function isValidQuota(quota: string): boolean {
   return QUOTA_RE.test(quota);
+}
+
+export function isValidIamName(name: string): boolean {
+  return IAM_NAME_RE.test(name);
 }
 
 export function parseQuotaBytes(text: string): number {

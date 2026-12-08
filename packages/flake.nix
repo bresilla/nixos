@@ -55,6 +55,9 @@
             unstable = nixpkgs-unstable.legacyPackages.${system};
           };
           nvtop = pkgs.callPackage ./compiled/nvtop.nix { };
+          waypipe = pkgs.callPackage ./compiled/waypipe.nix {
+            unstable = nixpkgs-unstable.legacyPackages.${system};
+          };
           searx = pkgs.callPackage ./compiled/searx.nix { };
           gaze = gaze.packages.${system}.gaze;
           hypr-rdp = hypr-rdp.packages.${system}.hypr-rdp;
@@ -69,6 +72,7 @@
           };
           wifiman-desktopd = pkgs.callPackage ./extracted/wifiman-desktopd.nix { };
           wifiman = pkgs.callPackage ./compiled/wifiman.nix { };
+          isaacsim = pkgs.callPackage ./extracted/isaacsim.nix { };
         }
         # The Fairphone 6's own drivers, and Windows games on ARM64 Steam.
         // nixpkgs.lib.optionalAttrs (system == "aarch64-linux") {

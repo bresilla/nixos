@@ -1,0 +1,23 @@
+diff --git a/src/tracking.rs b/src/tracking.rs
+index ffb85fe..e44abbe 100644
+--- a/src/tracking.rs
++++ b/src/tracking.rs
+@@ -1317,15 +1317,16 @@ fn translate_timestamp(
+     }
+ 
+     let tv_sec = join_u64(tv_sec_hi, tv_sec_lo);
++    /* A time before the target clock's epoch maps to its epoch */
+     let realtime = libc::CLOCK_REALTIME;
+     let (new_sec, new_nsec) = if to_channel {
+         /* Convert from clock_id to CLOCK_REALTIME */
+         let (diff_sec, diff_nsec) = clock_sub(realtime, clock_id)?;
+-        time_add((tv_sec, tv_nsec), (diff_sec, diff_nsec)).ok_or_else(|| tag!("overflow"))?
++        time_add((tv_sec, tv_nsec), (diff_sec, diff_nsec)).unwrap_or((0, 0))
+     } else {
+         /* Convert from CLOCK_REALTIME to clock_id */
+         let (diff_sec, diff_nsec) = clock_sub(clock_id, realtime)?;
+-        time_add((tv_sec, tv_nsec), (diff_sec, diff_nsec)).ok_or_else(|| tag!("overflow"))?
++        time_add((tv_sec, tv_nsec), (diff_sec, diff_nsec)).unwrap_or((0, 0))
+     };
+     let (new_sec_hi, new_sec_lo) = split_u64(new_sec);
+     Ok((new_sec_hi, new_sec_lo, new_nsec))

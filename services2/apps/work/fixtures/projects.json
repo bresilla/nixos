@@ -1,0 +1,22 @@
+[
+  {
+    "name": "nixos",
+    "description": "Personal NixOS configurations and Hive services",
+    "tags": ["nix", "infra"],
+    "gitea": "bresilla/nixos",
+    "version": "26.05",
+    "build": "succeeded",
+    "todo": 2,
+    "doing": 1
+  },
+  {
+    "name": "muros",
+    "description": "Nix flake CI runner and builder scheduler",
+    "tags": ["rust", "ci"],
+    "gitea": "nix/muros",
+    "version": "0.1.2",
+    "build": "succeeded",
+    "todo": 1,
+    "doing": 0
+  }
+]

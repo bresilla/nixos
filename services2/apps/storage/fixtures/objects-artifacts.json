@@ -1,0 +1,10 @@
+[
+  {
+    "key": "releases/muros-0.1.2-x86_64.tar.gz",
+    "size": 15728640,
+    "lastModified": "2026-12-05T18:10:00Z",
+    "etag": "99887766",
+    "contentType": "application/gzip",
+    "sample": "mock-tarball"
+  }
+]

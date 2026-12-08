@@ -1,0 +1,11 @@
+[
+  {
+    "number": 1,
+    "project": "nixos",
+    "title": "Service web unification",
+    "closed": false,
+    "notes": "Standardize all service web UIs on Bun + CLI/JSON while keeping each site separate.",
+    "done": 0,
+    "total": 2
+  }
+]

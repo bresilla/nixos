@@ -1,0 +1,102 @@
+{
+  "pinToken": "fixture-pin-token-secret",
+  "storage": {
+    "storedBytes": 68719476736,
+    "validChunks": 48210,
+    "deletedChunks": 14,
+    "freeDiskBytes": 284541583360,
+    "gcLast": "pass 1 at 2026-12-07 03:32: 0 deleted chunks left"
+  },
+  "pins": {
+    "eva-x86_64-linux": {
+      "storePath": "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2",
+      "source": "api",
+      "updated": "2026-12-07T09:15:00Z"
+    },
+    "work-x86_64-linux": {
+      "storePath": "/nix/store/eeee5555ffff6666aaaa7777bbbb8888-work-0.14.0",
+      "source": "api",
+      "updated": "2026-12-06T22:10:00Z"
+    },
+    "linux-aarch64-linux": {
+      "storePath": "/nix/store/99990000111122223333444455556666-linux-6.12.14",
+      "source": "github",
+      "updated": "2026-12-05T14:00:00Z"
+    }
+  },
+  "tokens": [
+    { "cache": "*", "sub": "muros-ci", "access": "pull and push", "validity": "1y", "created": "2026-11-15T10:00:00Z", "by": "bresilla" },
+    { "cache": "bresilla", "sub": "tron", "access": "pull", "validity": "5y", "created": "2026-11-20T12:00:00Z", "by": "bresilla" }
+  ],
+  "caches": [
+    {
+      "name": "bresilla",
+      "publicKey": "bresilla:8a9f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9=",
+      "isPublic": true,
+      "objects": [
+        {
+          "storePath": "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2",
+          "narSizeBytes": 148291584,
+          "createdAt": "2026-12-07T09:14:00Z",
+          "references": ["/nix/store/11112222333344445555666677778888-wayland-libs-1.23"],
+          "system": "x86_64-linux"
+        },
+        {
+          "storePath": "/nix/store/11112222333344445555666677778888-wayland-libs-1.23",
+          "narSizeBytes": 34603008,
+          "createdAt": "2026-12-04T12:00:00Z",
+          "references": [],
+          "system": "x86_64-linux"
+        },
+        {
+          "storePath": "/nix/store/00001111222233334444555566667777-old-eva-0.7.9",
+          "narSizeBytes": 142606336,
+          "createdAt": "2026-11-28T08:00:00Z",
+          "references": [],
+          "system": "x86_64-linux"
+        },
+        {
+          "storePath": "/nix/store/77778888999900001111222233334444-eva-next-rc1",
+          "narSizeBytes": 150994944,
+          "createdAt": "2026-12-07T11:50:00Z",
+          "references": [],
+          "system": "x86_64-linux"
+        }
+      ]
+    },
+    {
+      "name": "packages",
+      "publicKey": "packages:1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2=",
+      "isPublic": true,
+      "objects": [
+        {
+          "storePath": "/nix/store/eeee5555ffff6666aaaa7777bbbb8888-work-0.14.0",
+          "narSizeBytes": 41943040,
+          "createdAt": "2026-12-06T22:09:00Z",
+          "references": [],
+          "system": "x86_64-linux"
+        }
+      ]
+    },
+    {
+      "name": "kernels",
+      "publicKey": "kernels:9f8e7d6c5b4a39281716253445566778899aabbccdd=",
+      "isPublic": true,
+      "objects": [
+        {
+          "storePath": "/nix/store/99990000111122223333444455556666-linux-6.12.14",
+          "narSizeBytes": 268435456,
+          "createdAt": "2026-12-05T13:55:00Z",
+          "references": [],
+          "system": "aarch64-linux"
+        }
+      ]
+    },
+    {
+      "name": "private-dev",
+      "publicKey": "private-dev:abcdef0123456789abcdef0123456789abcdef01234=",
+      "isPublic": false,
+      "objects": []
+    }
+  ]
+}

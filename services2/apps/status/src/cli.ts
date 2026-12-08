@@ -1,0 +1,77 @@
+import { applyDumpChange, loadSnapshotFromDirs, saveTargetsFile } from "./engine";
+
+function parseFlags(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i++;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function strFlag(flags: Record<string, string | boolean>, key: string): string {
+  const v = flags[key];
+  return typeof v === "string" ? v : "";
+}
+
+function main(): number {
+  const { positional, flags } = parseFlags(process.argv.slice(2));
+  const dataDir = strFlag(flags, "data-dir") || process.env.STATUS_DATA || "/var/lib/status";
+  const dumpDir = strFlag(flags, "dump-dir") || process.env.STATUS_DUMP || "/var/lib/dump";
+  const cmd = positional[0] || "";
+
+  if (cmd === "snapshot") {
+    const snap = loadSnapshotFromDirs(dataDir, dumpDir);
+    process.stdout.write(`${JSON.stringify(snap)}\n`);
+    return 0;
+  }
+
+  if (cmd === "problems") {
+    const snap = loadSnapshotFromDirs(dataDir, dumpDir);
+    const host = strFlag(flags, "host");
+    const topic = strFlag(flags, "topic");
+    const filtered = snap.problems.filter((p) => (!host || p.host === host) && (!topic || p.topic === topic));
+    process.stdout.write(`${JSON.stringify(filtered)}\n`);
+    return 0;
+  }
+
+  if (cmd === "dump") {
+    const action = positional[1];
+    if (action !== "add" && action !== "disk" && action !== "remove" && action !== "forget") {
+      process.stderr.write(`unknown dump action: ${action || "(missing)"}\n`);
+      return 2;
+    }
+    const snap = loadSnapshotFromDirs(dataDir, dumpDir);
+    const result = applyDumpChange(snap.targets, snap.manager, action, {
+      name: strFlag(flags, "name"),
+      kind: strFlag(flags, "kind"),
+      host: strFlag(flags, "host"),
+      user: strFlag(flags, "user"),
+      repository: strFlag(flags, "repository"),
+      keep: strFlag(flags, "keep"),
+      disk: strFlag(flags, "disk"),
+      confirm: strFlag(flags, "confirm"),
+      wipe: strFlag(flags, "wipe"),
+    });
+    if (result.ok) saveTargetsFile(dumpDir, result.targets);
+    process.stdout.write(`${JSON.stringify({ ok: result.ok, redirect: result.redirect, message: result.message })}\n`);
+    return 0;
+  }
+
+  process.stderr.write("usage: hive-status <snapshot|problems|dump add|disk|remove|forget> [--json]\n");
+  return 2;
+}
+
+process.exit(main());

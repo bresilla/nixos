@@ -1,0 +1,14 @@
+[
+  {
+    "name": "backups",
+    "createdAt": "2026-06-01T00:00:00Z",
+    "versioning": "Enabled",
+    "anonymous": "none"
+  },
+  {
+    "name": "artifacts",
+    "createdAt": "2026-08-14T12:30:00Z",
+    "versioning": "Disabled",
+    "anonymous": "download"
+  }
+]

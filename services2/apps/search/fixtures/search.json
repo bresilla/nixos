@@ -1,0 +1,108 @@
+{
+  "web": [
+    {
+      "title": "NixOS & Flakes Book",
+      "url": "https://nixos.org/manual/nixos/stable/",
+      "content": "Declarative Linux distribution built on the Nix package manager with atomic rollbacks and reproducible flakes.",
+      "publishedDate": "2026-11-12",
+      "engines": ["duckduckgo", "bing"]
+    },
+    {
+      "title": "NixOS Wiki — Flakes",
+      "url": "https://nixos.org/learn/",
+      "content": "Getting started with Nix flakes, inputs, outputs, and NixOS modules.",
+      "engines": ["duckduckgo"]
+    },
+    {
+      "title": "Bun — Fast JavaScript runtime & bundler",
+      "url": "https://bun.sh/docs/api/http",
+      "content": "Bun.serve provides a high-performance HTTP server with native TypeScript and streaming support.",
+      "engines": ["bing", "yahoo"]
+    },
+    {
+      "title": "Blocked spam domain example",
+      "url": "https://spam.example/seo-junk",
+      "content": "Should be filtered out when spam.example is blocked.",
+      "engines": ["yahoo"]
+    },
+    {
+      "title": "Lowered tutorial example",
+      "url": "https://w3schools.com/js/",
+      "content": "Lowered site example.",
+      "engines": ["bing"]
+    }
+  ],
+  "images": [
+    {
+      "title": "NixOS Snowflake Logo",
+      "url": "https://nixos.org/",
+      "img_src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200'%3E%3Crect width='320' height='200' fill='%233b82f6'/%3E%3C/svg%3E",
+      "resolution": "1600 x 1000",
+      "img_format": "svg"
+    }
+  ],
+  "videos": [
+    {
+      "title": "NixOS Flakes in 15 Minutes",
+      "url": "https://www.youtube.com/watch?v=example1",
+      "author": "Nix Talks",
+      "publishedDate": "2026-10-05",
+      "metadata": "length: 14:22 | views: 42K"
+    }
+  ],
+  "forums": [
+    {
+      "title": "Best practices for NixOS container web apps",
+      "url": "https://discourse.nixos.org/t/example",
+      "content": "Discussion on running lightweight zero-dependency services inside systemd-nspawn containers.",
+      "engines": ["duckduckgo"]
+    }
+  ],
+  "models": [
+    {
+      "title": "Low-poly Mech Chassis",
+      "url": "https://www.printables.com/model/12345-mech",
+      "thumb": "",
+      "by": "maker42",
+      "likes": 318,
+      "note": "free · printable",
+      "site": "printables.com"
+    }
+  ],
+  "papers": [
+    {
+      "title": "Nix: A Safe and Policy-Free System for Software Deployment",
+      "url": "https://doi.org/10.5555/1052676.1052686",
+      "abstract": "Existing software deployment systems suffer from incomplete dependency specifications and global mutable state.",
+      "year": 2004,
+      "type": "article",
+      "venue": "LISA",
+      "cites": 640,
+      "pdf": "https://edolstra.github.io/pubs/nspfssd-lisa2004-final.pdf",
+      "doi": "https://doi.org/10.5555/1052676.1052686",
+      "authors": ["Eelco Dolstra", "Merijn de Jonge", "Eelco Visser"]
+    }
+  ],
+  "own": [
+    { "title": "bresilla/nixos", "url": "https://git.bresilla.com/bresilla/nixos", "kind": "repo", "note": "NixOS fleet configuration" },
+    { "title": "nixos", "url": "https://work.bresilla.com/p/nixos", "kind": "project", "note": "Fleet & service unification" }
+  ],
+  "infoboxes": [
+    {
+      "infobox": "NixOS",
+      "content": "NixOS is a free and open-source Linux distribution based on the Nix package manager.",
+      "engine": "wikipedia",
+      "attributes": { "Developer": "NixOS Foundation", "Package manager": "Nix" },
+      "urls": [{ "title": "Official site", "url": "https://nixos.org" }]
+    }
+  ],
+  "suggestions": ["nixos flakes", "nixos containers", "nix garbage collection"],
+  "engines": [
+    { "name": "duckduckgo", "enabled": true, "categories": ["general"] },
+    { "name": "bing", "enabled": true, "categories": ["general"] },
+    { "name": "bing_images", "enabled": true, "categories": ["images"] },
+    { "name": "youtube", "enabled": true, "categories": ["videos"] },
+    { "name": "brave", "enabled": false, "categories": ["general"] }
+  ],
+  "ollamaModels": ["qwen3:8b", "llama3.2:latest"]
+}

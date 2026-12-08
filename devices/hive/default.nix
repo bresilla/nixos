@@ -4,7 +4,7 @@ let
   peerPort = 42795;
 in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../../services2 ];
   networking.hostName = "hive";
   networking.firewall.interfaces.${config.bresilla.server.uplink}.allowedUDPPorts = [ peerPort ];
   systemd.services.innernet-hive-endpoint = {

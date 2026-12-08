@@ -1,0 +1,199 @@
+{
+  "hosts": {
+    "hive": {
+      "at": 1796634980,
+      "slow_at": 1796634800,
+      "live": true,
+      "vitals": {
+        "uptime": 1245600,
+        "load": [0.42, 0.38, 0.35],
+        "cpus": 8,
+        "temp": 46.5,
+        "kernel": "6.12.14",
+        "mem": { "total": 34359738368, "available": 22548578304 }
+      },
+      "failed": [],
+      "containers": [
+        { "unit": "container@ci.service", "active": "active", "sub": "running" },
+        { "unit": "container@cache.service", "active": "active", "sub": "running" },
+        { "unit": "container@s3.service", "active": "active", "sub": "running" },
+        { "unit": "container@work.service", "active": "active", "sub": "running" },
+        { "unit": "container@search.service", "active": "active", "sub": "running" }
+      ],
+      "container_stats": [
+        { "unit": "container@ci.service", "NRestarts": 0, "ActiveEnterTimestamp": "@1795400000", "MemoryCurrent": 681574400, "MemoryPeak": 1073741824, "CPUUsageNSec": 1820000000000, "TasksCurrent": 42 },
+        { "unit": "container@cache.service", "NRestarts": 0, "ActiveEnterTimestamp": "@1795400000", "MemoryCurrent": 419430400, "MemoryPeak": 629145600, "CPUUsageNSec": 950000000000, "TasksCurrent": 24 },
+        { "unit": "container@s3.service", "NRestarts": 0, "ActiveEnterTimestamp": "@1795400000", "MemoryCurrent": 524288000, "MemoryPeak": 838860800, "CPUUsageNSec": 610000000000, "TasksCurrent": 31 },
+        { "unit": "container@work.service", "NRestarts": 0, "ActiveEnterTimestamp": "@1795400000", "MemoryCurrent": 157286400, "MemoryPeak": 262144000, "CPUUsageNSec": 220000000000, "TasksCurrent": 12 },
+        { "unit": "container@search.service", "NRestarts": 1, "ActiveEnterTimestamp": "@1795400000", "MemoryCurrent": 314572800, "MemoryPeak": 471859200, "CPUUsageNSec": 430000000000, "TasksCurrent": 19 }
+      ],
+      "timers": [
+        { "activates": "nix-gc.service", "last": 1796580000000000, "next": 1796666400000000, "service": { "ActiveState": "inactive", "Result": "success" } }
+      ],
+      "inner_timers": [
+        { "activates": "attic-gc.service", "machine": "cache", "last": 1796600000000000, "next": 1796686400000000, "service": { "ActiveState": "inactive", "Result": "success" } }
+      ],
+      "certs": [
+        { "name": "build.bresilla.com", "from": 1794000000, "until": 1801800000, "code": 200, "took": 0.018, "issuer": "CN=E5" },
+        { "name": "cache.bresilla.com", "from": 1794000000, "until": 1801800000, "code": 200, "took": 0.012, "issuer": "CN=E5" },
+        { "name": "storage.bresilla.com", "from": 1794000000, "until": 1801800000, "code": 200, "took": 0.021, "issuer": "CN=E5" },
+        { "name": "work.bresilla.com", "from": 1796590000, "until": 1796680000, "code": 200, "took": 0.009, "issuer": "CN=bresilla-ca" }
+      ],
+      "cache_stats": {
+        "chunks": [
+          { "state": "V", "count": 48210, "size": 68719476736 },
+          { "state": "D", "count": 0, "size": 0 }
+        ],
+        "week": { "objects": 312, "size": 9126805504 },
+        "nars": { "count": 4180, "size": 118111600640, "unheld": 18 },
+        "caches": [
+          { "name": "bresilla", "objects": 2910, "size": 45097156608, "newest": "2026-12-07T11:20:00Z" },
+          { "name": "packages", "objects": 1270, "size": 23622320128, "newest": "2026-12-06T22:45:00Z" }
+        ],
+        "gc": [
+          { "at": 1796600000, "text": "Starting attic-gc" },
+          { "at": 1796600020, "text": "unpinned, deleting: abc123-old-pkg" },
+          { "at": 1796600040, "text": "pass 1: 0 deleted chunks left" },
+          { "at": 1796600041, "text": "Finished attic-gc" }
+        ]
+      },
+      "pins": [
+        { "caches": ["bresilla"] },
+        { "caches": ["bresilla", "packages"] }
+      ],
+      "nix_store": {
+        "size": 42949672960,
+        "paths": 14820,
+        "gc": [
+          { "at": 1796580000, "text": "142 store paths deleted, 3.8 GiB freed" }
+        ]
+      },
+      "disks": [
+        { "target": "/", "source": "/dev/nvme0n1p2", "used": 128849018880, "avail": 371150981120, "size": 500000000000 }
+      ],
+      "raid": [],
+      "smart": [
+        { "dev": "/dev/nvme0n1", "model": "Samsung 990 PRO 1TB", "passed": true, "temp": 38, "used": 4, "hours": 4210, "media_errors": 0 }
+      ],
+      "btrfs_errors": [
+        { "mount": "/", "mounted": true, "errors": 0 }
+      ],
+      "scrub": [
+        { "mount": "/", "text": "Scrub started: Sun Dec  6 04:00:00 2026\nStatus: finished\nError summary: no errors found" }
+      ]
+    },
+    "nest": {
+      "at": 1796634975,
+      "slow_at": 1796634790,
+      "live": true,
+      "vitals": {
+        "uptime": 2419200,
+        "load": [0.18, 0.22, 0.21],
+        "cpus": 4,
+        "temp": 41.0,
+        "kernel": "6.12.14",
+        "mem": { "total": 17179869184, "available": 11811160064 }
+      },
+      "failed": [],
+      "units": [
+        { "Id": "nfs-server.service", "Description": "NFS server and services", "ActiveState": "active", "SubState": "exited" },
+        { "Id": "dump-manager.service", "Description": "Dump offsite target manager", "ActiveState": "active", "SubState": "running" }
+      ],
+      "timers": [
+        { "activates": "btrbk-nest.service", "last": 1796631600000000, "next": 1796635200000000, "service": { "ActiveState": "inactive", "Result": "success" } },
+        { "activates": "nix-gc.service", "last": 1796580000000000, "next": 1796666400000000, "service": { "ActiveState": "inactive", "Result": "success" } }
+      ],
+      "backups": {
+        "taken": ["media", "srv", "users"],
+        "snapshots": ["media.RECENT", "srv.RECENT", "users.RECENT"]
+      },
+      "nix_store": {
+        "size": 19327352832,
+        "paths": 6410,
+        "gc": [
+          { "at": 1796580000, "text": "38 store paths deleted, 1.1 GiB freed" }
+        ]
+      },
+      "disks": [
+        { "target": "/srv/pool", "source": "/dev/md0", "used": 2199023255552, "avail": 5800976744448, "size": 8000000000000 }
+      ],
+      "raid": [
+        { "name": "md0", "level": "raid1", "state": "clean", "degraded": "0", "sync": "idle" }
+      ],
+      "smart": [
+        { "dev": "/dev/sda", "model": "WDC WD80EFZX", "passed": true, "temp": 34, "used": 12, "hours": 14200, "media_errors": 0 }
+      ],
+      "btrfs_errors": [
+        { "mount": "/srv/pool", "mounted": true, "errors": 0 }
+      ],
+      "scrub": [
+        { "mount": "/srv/pool", "text": "Scrub started: Sun Dec  6 03:00:00 2026\nStatus: finished\nError summary: no errors found" }
+      ]
+    }
+  },
+  "sizes": {
+    "hive": {
+      "at": 1796634000,
+      "container_disk": [
+        { "name": "ci", "size": 4294967296 },
+        { "name": "cache", "size": 2147483648 },
+        { "name": "s3", "size": 1073741824 },
+        { "name": "work", "size": 536870912 },
+        { "name": "search", "size": 805306368 }
+      ]
+    },
+    "nest": {
+      "at": 1796634000,
+      "shares_du": {
+        "live": [
+          { "share": "media", "total": 1288490188800, "exclusive": 1181116006400 },
+          { "share": "srv", "total": 322122547200, "exclusive": 295279001600 },
+          { "share": "users", "total": 161061273600, "exclusive": 139586437120 }
+        ],
+        "snapshots": [
+          { "share": "media", "count": 24, "exclusive": 42949672960 },
+          { "share": "srv", "count": 24, "exclusive": 21474836480 },
+          { "share": "users", "count": 24, "exclusive": 10737418240 }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "tron": { "kind": "btrbk", "host": "tron.netbird", "user": "dump", "keep": "14d 8w 12m", "state": "active", "disk": "wwn-0x5000", "serial": "WD-TRON-01" },
+    "cloud": { "kind": "restic", "repository": "rclone:b2:bresilla-dump", "keep": "14d 8w 12m", "state": "active" },
+    "spare": { "kind": "btrbk", "host": "spare.netbird", "user": "dump", "keep": "7d 4w", "state": "active" }
+  },
+  "manager": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDumpManagerFixtureKeyExample00000000000000 nest@dump",
+    "targets": {
+      "tron": { "state": "ready" },
+      "cloud": { "state": "ready" },
+      "spare": {
+        "state": "pick-disk",
+        "detail": "pick its disk",
+        "disks": [
+          { "id": "disk-blank-1", "model": "Seagate IronWolf 4TB", "size": 4000787030016, "serial": "ST4000-BLANK", "path": "/dev/sdb", "blank": true },
+          { "id": "disk-used-0", "model": "Samsung 980", "size": 500107862016, "serial": "S980-ROOT", "path": "/dev/nvme0n1", "blank": false }
+        ]
+      }
+    }
+  },
+  "dumped": {
+    "tron": {
+      "at": 1796634900,
+      "mounted": true,
+      "copies": ["media.RECENT", "srv.RECENT", "users.RECENT"],
+      "disk": { "used": 1825361100800, "size": 4000787030016 },
+      "btrfs_errors": 0,
+      "push": { "at": 1796620000, "ok": true, "output": ["btrbk: sent 3 subvolumes to tron.netbird"] }
+    },
+    "cloud": {
+      "at": 1796634900,
+      "restic": { "at": 1796615000, "ok": true, "output": ["snapshot 8d2f41a0 saved"] }
+    }
+  },
+  "history": [
+    { "at": 1796400000, "chunks": 65000000000, "nix": { "hive": 41000000000, "nest": 18500000000 }, "containers": { "ci": 4000000000 }, "cache": { "bresilla": 43000000000, "packages": 22000000000 }, "disks": { "hive:/": 122000000000, "nest:/srv/pool": 2150000000000 }, "shares": { "media": 1250000000000 } },
+    { "at": 1796630000, "chunks": 68719476736, "nix": { "hive": 42949672960, "nest": 19327352832 }, "containers": { "ci": 4294967296 }, "cache": { "bresilla": 45097156608, "packages": 23622320128 }, "disks": { "hive:/": 128849018880, "nest:/srv/pool": 2199023255552 }, "shares": { "media": 1288490188800 } }
+  ]
+}

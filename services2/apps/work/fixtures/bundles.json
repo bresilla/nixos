@@ -1,0 +1,20 @@
+[
+  {
+    "kind": "agent",
+    "name": "reviewer",
+    "description": "Code review and regression verification",
+    "files": ["AGENT.md"]
+  },
+  {
+    "kind": "skill",
+    "name": "doccleanup",
+    "description": "Strip rationale from comments",
+    "files": ["SKILL.md"]
+  },
+  {
+    "kind": "template",
+    "name": "rust",
+    "description": "Rust library + CLI template with .make.lua",
+    "files": ["template.lua", "Cargo.toml", ".make.lua"]
+  }
+]

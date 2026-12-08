@@ -1,0 +1,1518 @@
+{
+  "meta": {
+    "domain": "git.bresilla.com",
+    "ssh_domain": "ssh-git.bresilla.com",
+    "ci_url": "https://build.bresilla.com",
+    "radicle_alias": "bresilla",
+    "radicle_seeds": [
+      "iris.radicle.network",
+      "rosa.radicle.network",
+      "index.radicle.garden",
+      "seed.pipapo.org",
+      "radicle.jarg.io",
+      "seed.cielago.xyz",
+      "seed.heptapod.dev"
+    ],
+    "radicle_last_backup": "2026-12-08T03:30:00Z",
+    "gitea_last_backup": "2026-12-08T03:00:00Z",
+    "known_hosts": [
+      {
+        "host": "github.com",
+        "key_type": "ssh-ed25519",
+        "fingerprint": "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+        "pinned": true
+      },
+      {
+        "host": "codeberg.org",
+        "key_type": "ssh-ed25519",
+        "fingerprint": "SHA256:mIlC5/wL8n4g7vX0fK9pR2tY6uB3qS1dE8aZ4jM7cV0",
+        "pinned": false
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "bresilla",
+      "full_name": "Trim Bresilla",
+      "email": "trim@bresilla.com",
+      "bio": "Systems, NixOS, compilers, and self-hosted infrastructure.",
+      "location": "Europe",
+      "website": "https://bresilla.com",
+      "is_admin": true,
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "mirror_namespace": "git@github.com:bresilla",
+      "created_at": "2024-06-12T08:00:00Z",
+      "ssh_keys": [
+        {
+          "id": "sk-1",
+          "title": "yubikey-5c-primary",
+          "fingerprint": "SHA256:9xK2pL7vM4nQ8wR1tY5uB3cF6hJ0dS2aE4gV8zN1kP0",
+          "key_type": "sk-ssh-ed25519@openssh.com",
+          "created_at": "2026-04-01T10:15:00Z"
+        },
+        {
+          "id": "sk-2",
+          "title": "thinkpad-ed25519",
+          "fingerprint": "SHA256:4bT8mN2xP6qR0sW3yZ7cD1fG5hJ9kL2nM4pQ6rS8tU0",
+          "key_type": "ssh-ed25519",
+          "created_at": "2026-09-14T16:40:00Z"
+        }
+      ],
+      "gpg_keys": [
+        {
+          "id": "gpg-1",
+          "key_id": "4A91F82C0B3E7D12",
+          "email": "trim@bresilla.com",
+          "expires_at": "2028-06-01T00:00:00Z"
+        }
+      ],
+      "tokens": [
+        {
+          "id": "tok-1",
+          "name": "muros-ci-bot",
+          "sha1_last_eight": "a9f4c21e",
+          "scopes": ["write:repository", "read:organization"],
+          "created_at": "2026-10-20T12:00:00Z"
+        },
+        {
+          "id": "tok-2",
+          "name": "work-sync",
+          "sha1_last_eight": "7b2e108d",
+          "scopes": ["write:issue", "read:repository"],
+          "created_at": "2026-11-11T09:30:00Z"
+        }
+      ]
+    },
+    {
+      "username": "radicle",
+      "full_name": "Radicle Bridge Bot",
+      "email": "radicle@noreply.git.bresilla.com",
+      "bio": "Automated two-way bridge between Gitea and Radicle COBs.",
+      "is_admin": true,
+      "radicle_did": null,
+      "mirror_namespace": null,
+      "created_at": "2026-01-10T00:00:00Z",
+      "ssh_keys": [],
+      "gpg_keys": [],
+      "tokens": []
+    }
+  ],
+  "orgs": [
+    {
+      "name": "nixify",
+      "full_name": "Nixify Infrastructure",
+      "description": "Nix builders, CI runners, and deployment modules.",
+      "website": "https://build.bresilla.com",
+      "visibility": "public",
+      "mirror_namespace": "git@github.com:bresilla",
+      "members": ["bresilla"],
+      "teams": [
+        { "name": "Owners", "permission": "admin", "members": ["bresilla"] },
+        { "name": "Maintainers", "permission": "write", "members": ["bresilla"] }
+      ]
+    },
+    {
+      "name": "nix",
+      "full_name": "Nix Tooling & Caches",
+      "description": "Binary caches and reproducible build tooling.",
+      "website": "https://cache.bresilla.com",
+      "visibility": "public",
+      "mirror_namespace": "git@github.com:bresilla",
+      "members": ["bresilla"],
+      "teams": [
+        { "name": "Owners", "permission": "admin", "members": ["bresilla"] }
+      ]
+    },
+    {
+      "name": "fol-lang",
+      "full_name": "FOL Programming Language",
+      "description": "General-purpose systems language, compiler, and standard library.",
+      "website": "https://fol-lang.github.io/fol/",
+      "visibility": "public",
+      "mirror_namespace": "git@github.com:fol-lang",
+      "members": ["bresilla"],
+      "teams": [
+        { "name": "Core", "permission": "admin", "members": ["bresilla"] }
+      ]
+    }
+  ],
+  "folders": [
+    { "root": "bresilla", "path": "systems", "full_path": "bresilla/systems" },
+    { "root": "bresilla", "path": "systems/nixos", "full_path": "bresilla/systems/nixos" },
+    { "root": "bresilla", "path": "systems/mesh", "full_path": "bresilla/systems/mesh" },
+    { "root": "bresilla", "path": "systems/staging", "full_path": "bresilla/systems/staging" },
+    { "root": "bresilla", "path": "labs", "full_path": "bresilla/labs" },
+    { "root": "bresilla", "path": "labs/compilers", "full_path": "bresilla/labs/compilers" },
+    { "root": "nixify", "path": "runners", "full_path": "nixify/runners" }
+  ],
+  "repos": [
+    {
+      "id": 1,
+      "owner": "bresilla",
+      "name": "warp",
+      "description": "Single-binary Rust mesh networking, public HTTPS edges, relays, direct P2P, and PostgreSQL control plane.",
+      "website": "https://gate.bresilla.com",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["rust", "mesh", "quic", "iroh", "nixos"],
+      "stars": 18,
+      "watchers": 6,
+      "starred": true,
+      "watching": true,
+      "forks": 3,
+      "languages": { "Rust": 86.4, "Nix": 8.9, "Lua": 2.4, "Markdown": 2.3 },
+      "branches": ["main", "feat/ssh-recording", "rad/patch/8f3a19c"],
+      "tags": ["v0.9.0", "v0.8.2"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# Warp\n\nSingle-binary Rust mesh networking (`warp`) with central managed meshes, zero-server direct P2P meshes, public HTTPS/TCP edges, connectivity relays, zero-trust SSH, and a PostgreSQL control plane.\n\n## Quick Start\n\n```sh\nnix build .#warp\nnix develop -c oslo make verify\n\nwarp admin gen-key --json\nwarp admin db migrate --json\nwarp serve\n```\n\n## Highlights\n\n- **Central Managed Mesh** backed by PostgreSQL + Ed25519-signed snapshots.\n- **Direct P2P Mesh** with cryptographic invite codes and `warp upgrade-to-managed`.\n- **Built-in Book** under `book/book.toml` rendered live on the Book tab.\n",
+          "last_commit_sha": "c491da4",
+          "last_commit_msg": "chore: add .muros.lua release config",
+          "last_commit_at": "2026-12-07T23:20:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": ".env.lua",
+          "content": "-- warp's directory environment.\n\noslo.direnv.nix_develop()\noslo.direnv.path_add(\"./target/debug\")\noslo.direnv.path_add(\"./target/release\")\n\noslo.env.set(\"TOP_HEAD\", oslo.sys.pwd())\noslo.env.unset(\"GITHUB_TOKEN\")\n\noslo.env.set_alias(\"_b\", \"make build\")\noslo.env.set_alias(\"_c\", \"make check\")\noslo.env.set_alias(\"_r\", \"make run\")\noslo.env.set_alias(\"_t\", \"make test\")\noslo.env.set_alias(\"_v\", \"make verify\")\n",
+          "last_commit_sha": "b724cd1",
+          "last_commit_msg": "chore: add oslo directory .env.lua",
+          "last_commit_at": "2026-12-07T23:12:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": ".muros.lua",
+          "content": "-- build.bresilla.com builds each v* release and pins it in the bresilla cache.\nlocal muros = require(\"muros\")\n\nmuros.trigger = { mode = \"tag\", branches = { \"main\" }, tags = { \"v*\" }, manual = true }\nmuros.cache = {\n    default = \"bresilla\",\n    pin = true,\n    pin_name = \"{name}-{system}\",\n    no_pin = { \"default\" },\n}\n\nmuros.recipe { name = \"release\", attribute = \"packages\" }\n",
+          "last_commit_sha": "c491da4",
+          "last_commit_msg": "chore: add .muros.lua release config",
+          "last_commit_at": "2026-12-07T23:20:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "flake.nix",
+          "content": "{\n  description = \"warp: mesh networking, public edges, relays, and control plane\";\n  inputs = {\n    nixpkgs.url = \"github:NixOS/nixpkgs/nixpkgs-unstable\";\n    crane.url = \"github:ipetkov/crane\";\n  };\n  outputs = { self, nixpkgs, crane }: {\n    nixosModules.warp = import ./nixos/warp.nix self;\n  };\n}\n",
+          "last_commit_sha": "e64d634",
+          "last_commit_msg": "refactor: unify into single warp crate and binary",
+          "last_commit_at": "2026-12-07T20:45:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "src/main.rs",
+          "content": "use clap::{Parser, Subcommand};\n\n#[derive(Parser)]\n#[command(name = \"warp\", version)]\nstruct Cli {\n    #[command(subcommand)]\n    command: Command,\n}\n\n#[derive(Subcommand)]\nenum Command {\n    Serve,\n    Edge,\n    Relay,\n    Admin,\n    Agent,\n}\n\nfn main() {\n    let _cli = Cli::parse();\n}\n",
+          "last_commit_sha": "e64d634",
+          "last_commit_msg": "refactor: unify into single warp crate and binary",
+          "last_commit_at": "2026-12-07T20:45:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/book.toml",
+          "content": "[book]\nauthors = [\"Trim Bresilla\"]\nlanguage = \"en\"\ntitle = \"Warp Documentation\"\n\n[output.html]\ndefault-theme = \"navy\"\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/src/SUMMARY.md",
+          "content": "# Summary\n\n- [Introduction](./warp.md)\n- [Architecture](./000_overview/_index.md)\n  - [Central vs Direct P2P](./000_overview/200_modes.md)\n- [NixOS Deployment](./100_install/200_nixos.md)\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/src/warp.md",
+          "content": "# Warp\n\nWarp is a single-crate, single-binary Rust mesh networking system built on QUIC/iroh transport.\n\n## Components\n\n- `warp serve` — PostgreSQL control plane with signed snapshots\n- `warp edge` — Public HTTPS/TCP reverse-tunnel edge\n- `warp relay` — NAT traversal connectivity relay\n- `warp admin` — Native JSON admin CLI & embedded SQL migrations\n- `warp agent` — Local mesh daemon for managed and direct P2P meshes\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/src/000_overview/_index.md",
+          "content": "# Architecture\n\nWarp unifies the control plane, edge terminator, relay, admin CLI, and client agent into one executable (`bin/warp`).\n\n| Role | Subcommand | Transport |\n|---|---|---|\n| Control Plane | `warp serve` | HTTP/WebSocket + PostgreSQL |\n| Public Edge | `warp edge run` | TLS 443 + Reverse QUIC |\n| Relay | `warp relay run` | iroh-relay + QAD |\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/src/000_overview/200_modes.md",
+          "content": "# Central Managed vs Direct P2P\n\nA single Warp host can join centrally managed networks and zero-server direct P2P meshes at the same time.\n\n```sh\n# Start a direct P2P mesh\nsudo warp create lab --cidr 10.88.0.0/24\n\n# Later graduate to a managed control plane\nsudo warp upgrade-to-managed --control-url https://gate.bresilla.com --token <TOKEN>\n```\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "book/src/100_install/200_nixos.md",
+          "content": "# NixOS Deployment\n\nImport `warp.nixosModules.warp` and enable `services.warp`:\n\n```nix\nservices.warp = {\n  enable = true;\n  autoMigrate = true;\n  edge.enable = true;\n  relay.enable = true;\n};\n```\n",
+          "last_commit_sha": "581c37e",
+          "last_commit_msg": "docs: shorten README and add mdBook in book/",
+          "last_commit_at": "2026-12-07T23:05:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "c491da48f192a3b4c5d6e7f8a9b0c1d2e3f40001",
+          "branch": "main",
+          "message": "chore: add .muros.lua release config",
+          "author": "bresilla",
+          "date": "2026-12-07T23:20:00Z",
+          "files_changed": 1,
+          "additions": 12,
+          "deletions": 0,
+          "diff": "--- /dev/null\n+++ b/.muros.lua\n@@ -0,0 +1,12 @@\n+-- build.bresilla.com builds each v* release and pins it in the bresilla cache.\n+local muros = require(\"muros\")\n+\n+muros.trigger = { mode = \"tag\", branches = { \"main\" }, tags = { \"v*\" }, manual = true }\n+muros.recipe { name = \"release\", attribute = \"packages\" }"
+        },
+        {
+          "sha": "b724cd19a283b4c5d6e7f8a9b0c1d2e3f4000002",
+          "branch": "main",
+          "message": "chore: add oslo directory .env.lua",
+          "author": "bresilla",
+          "date": "2026-12-07T23:12:00Z",
+          "files_changed": 1,
+          "additions": 19,
+          "deletions": 0,
+          "diff": "--- /dev/null\n+++ b/.env.lua\n@@ -0,0 +1,5 @@\n+oslo.direnv.nix_develop()\n+oslo.env.set(\"TOP_HEAD\", oslo.sys.pwd())"
+        },
+        {
+          "sha": "581c37e4c5d6e7f8a9b0c1d2e3f4000003112233",
+          "branch": "main",
+          "message": "docs: shorten README and add mdBook in book/",
+          "author": "bresilla",
+          "date": "2026-12-07T23:05:00Z",
+          "files_changed": 26,
+          "additions": 839,
+          "deletions": 32,
+          "diff": "--- a/README.md\n+++ b/README.md\n@@ -1,4 +1,4 @@\n-# Warp\n+# Warp\n-Long legacy readme\n+Short quick-start pointing to book/"
+        }
+      ],
+      "issues": [
+        {
+          "number": 12,
+          "title": "Support ACME DNS-01 provider hooks directly in warp edge",
+          "body": "Today wildcard certs are passed via `--cert` and `--key`. Adding native DNS-01 renewal for Cloudflare/Hetzner would simplify self-hosted edge deployments.",
+          "state": "open",
+          "author": "bresilla",
+          "radicle_did": null,
+          "radicle_id": "9a7b4c2e1f0d8a6b5c4d3e2f1a0b9c8d7e6f5a4b",
+          "labels": ["enhancement", "edge"],
+          "milestone": "v0.10",
+          "assignees": ["bresilla"],
+          "comments": [
+            {
+              "id": "ic-1",
+              "author": "radicle",
+              "radicle_did": "did:key:z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo",
+              "body": "Tested `--cert`/`--key` reload on NixOS ACME timer — adding SIGHUP reload would already cover 90% of use cases.\n\n*Bridged from Radicle peer*",
+              "created_at": "2026-12-07T22:10:00Z"
+            }
+          ],
+          "created_at": "2026-12-07T21:00:00Z",
+          "updated_at": "2026-12-07T22:10:00Z"
+        },
+        {
+          "number": 11,
+          "title": "Embed all 19 SQL migrations into warp admin db migrate",
+          "body": "Drop Drizzle CLI dependency and embed SQL migrations via `include_str!`.",
+          "state": "closed",
+          "author": "bresilla",
+          "radicle_did": null,
+          "radicle_id": null,
+          "labels": ["server"],
+          "milestone": "v0.9",
+          "assignees": ["bresilla"],
+          "comments": [],
+          "created_at": "2026-12-07T18:00:00Z",
+          "updated_at": "2026-12-07T20:45:00Z"
+        }
+      ],
+      "patches": [
+        {
+          "number": 14,
+          "title": "feat(ssh): stream asciinema session recordings to control plane",
+          "body": "Adds buffered asciinema v2 frame upload for SSH sessions matched by `record_session = true` policies.\n\n- Zero allocations on the unrecorded fast path\n- Flushes cleanly on `warp ssh` disconnect or admin kill",
+          "state": "open",
+          "author": "bresilla",
+          "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+          "radicle_patch_id": "8f3a19c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0",
+          "head_branch": "feat/ssh-recording",
+          "base_branch": "main",
+          "mergeable": true,
+          "labels": ["ssh", "security"],
+          "checks": [
+            {
+              "context": "build.bresilla.com / clippy",
+              "state": "success",
+              "description": "0 warnings (14s)",
+              "target_url": "https://build.bresilla.com/-/repo/git/bresilla/warp"
+            },
+            {
+              "context": "build.bresilla.com / test",
+              "state": "success",
+              "description": "548 passed (9s)",
+              "target_url": "https://build.bresilla.com/-/repo/git/bresilla/warp"
+            },
+            {
+              "context": "build.bresilla.com / nix-build",
+              "state": "success",
+              "description": "packages.x86_64-linux.warp cached",
+              "target_url": "https://build.bresilla.com/-/repo/git/bresilla/warp"
+            }
+          ],
+          "reviews": [
+            {
+              "id": "rev-1",
+              "author": "bresilla",
+              "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+              "verdict": "approved",
+              "body": "Clean fast-path guard and bounded channel backpressure.",
+              "path": "src/client/agent/ssh/session.rs",
+              "line": 42,
+              "created_at": "2026-12-07T23:40:00Z"
+            }
+          ],
+          "comments": [
+            {
+              "id": "pc-1",
+              "author": "radicle",
+              "radicle_did": "did:key:z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo",
+              "body": "CI job COB verified on Radicle revision `8f3a19c`.",
+              "created_at": "2026-12-07T23:42:00Z"
+            }
+          ],
+          "files": [
+            {
+              "path": "src/client/agent/ssh/session.rs",
+              "status": "modified",
+              "additions": 14,
+              "deletions": 2,
+              "patch": "@@ -36,8 +36,20 @@ pub async fn handle_ssh_stream(stream: RecvStream, policy: &SshPolicy) -> Result\n-    let mut sink = NullSink;\n-    pump_pty(stream, &mut sink).await\n+    if policy.record_session {\n+        let mut rec = AsciinemaRecorder::new(policy.session_id);\n+        let res = pump_pty(stream, &mut rec).await;\n+        rec.flush_to_control().await?;\n+        res\n+    } else {\n+        let mut sink = NullSink;\n+        pump_pty(stream, &mut sink).await\n+    }\n }"
+            },
+            {
+              "path": "src/server/control/ssh.rs",
+              "status": "modified",
+              "additions": 9,
+              "deletions": 0,
+              "patch": "@@ -112,6 +112,15 @@ pub async fn upload_recording(State(st): State<Arc<AppState>>, body: Bytes) -> S\n+    if body.len() > MAX_RECORDING_BYTES {\n+        return StatusCode::PAYLOAD_TOO_LARGE;\n+    }\n+    st.audit.emit(\"ssh.recording.stored\", body.len());\n+    StatusCode::NO_CONTENT"
+            }
+          ],
+          "created_at": "2026-12-07T23:30:00Z",
+          "updated_at": "2026-12-07T23:42:00Z"
+        }
+      ],
+      "releases": [
+        {
+          "id": "rel-1",
+          "tag_name": "v0.9.0",
+          "title": "Warp v0.9.0 — Single Binary Unification",
+          "body": "Unified 21 workspace crates into a single `warp` crate and binary with embedded SQL migrations, native `warp admin --json`, Nix flake, and NixOS module.",
+          "draft": false,
+          "prerelease": false,
+          "author": "bresilla",
+          "published_at": "2026-12-07T21:00:00Z",
+          "assets": [
+            { "id": "as-1", "name": "warp-v0.9.0-x86_64-linux.tar.zst", "size_bytes": 14680064, "download_count": 12 },
+            { "id": "as-2", "name": "SHA256SUMS", "size_bytes": 248, "download_count": 19 }
+          ]
+        }
+      ],
+      "wiki_pages": [
+        {
+          "slug": "Home",
+          "title": "Home",
+          "content": "# Warp Wiki Notes\n\nThis repository ships a full book via `book/book.toml`. Legacy wiki notes remain accessible here.",
+          "updated_by": "bresilla",
+          "updated_at": "2026-12-07T22:00:00Z"
+        }
+      ],
+      "labels": [
+        { "name": "enhancement", "color": "#2f81f7", "description": "New feature or improvement" },
+        { "name": "edge", "color": "#8957e5", "description": "Public HTTPS/TCP edge" },
+        { "name": "ssh", "color": "#238636", "description": "Zero-trust mesh SSH" },
+        { "name": "security", "color": "#da3633", "description": "Security, ACLs, posture, audit" },
+        { "name": "server", "color": "#d29922", "description": "Control plane & PostgreSQL" }
+      ],
+      "milestones": [
+        { "title": "v0.9", "state": "closed", "due_on": "2026-12-07" },
+        { "title": "v0.10", "state": "open", "due_on": "2027-01-15" }
+      ],
+      "collaborators": [
+        { "username": "radicle", "permission": "admin" }
+      ],
+      "branch_protections": [
+        {
+          "id": "bp-1",
+          "branch_pattern": "main",
+          "block_force_push": true,
+          "require_approvals": 0,
+          "require_ci": true
+        }
+      ],
+      "webhooks": [
+        {
+          "id": "wh-1",
+          "url": "https://build.bresilla.com/hooks/gitea",
+          "events": ["push", "pull_request", "create"],
+          "active": true,
+          "last_status": 200
+        }
+      ],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:bresilla/warp.git",
+          "mode": "two-way",
+          "status": "ok",
+          "message": "In sync (main, tags v0.8.2..v0.9.0)",
+          "last_sync": "2026-12-08T00:25:00Z",
+          "diverged": [],
+          "ahead": [],
+          "extra": [],
+          "added_at": "2026-12-07T23:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "all",
+        "rid": "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network", "index.radicle.garden", "seed.pipapo.org"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" },
+          { "host": "index.radicle.garden", "status": "synced" },
+          { "host": "seed.pipapo.org", "status": "synced" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-08T00:24:30Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-08T00:25:00Z"
+    },
+    {
+      "id": 2,
+      "owner": "nixify",
+      "name": "muros",
+      "description": "Single-binary Rust remote Nix flake build server, CI runner, and Attic publisher.",
+      "website": "https://build.bresilla.com",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["nix", "ci", "rust", "flakes"],
+      "stars": 24,
+      "watchers": 8,
+      "starred": true,
+      "watching": true,
+      "forks": 2,
+      "languages": { "Rust": 81.2, "Nix": 13.5, "Lua": 5.3 },
+      "branches": ["main", "develop"],
+      "tags": ["v0.1.2", "v0.1.1"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# Muros\n\nSingle-binary Rust remote Nix flake build server, CI runner, admin utility, and CLI (`muros`) that builds on remote SSH builders and publishes outputs to Attic.\n",
+          "last_commit_sha": "0aa2c8f",
+          "last_commit_msg": "chore: align .env.lua, .muros.lua, and README",
+          "last_commit_at": "2026-12-07T23:25:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "src/main.rs",
+          "content": "fn main() {\n    println!(\"muros unified CLI\");\n}\n",
+          "last_commit_sha": "99f6053",
+          "last_commit_msg": "refactor: unify into single crate and binary",
+          "last_commit_at": "2026-12-07T15:10:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "0aa2c8f1234567890abcdef1234567890abcdef1",
+          "branch": "main",
+          "message": "chore: align .env.lua, .muros.lua, and README",
+          "author": "bresilla",
+          "date": "2026-12-07T23:25:00Z",
+          "files_changed": 3,
+          "additions": 20,
+          "deletions": 416,
+          "diff": "--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n-# muros\n+# Muros"
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [
+        {
+          "id": "rel-m1",
+          "tag_name": "v0.1.2",
+          "title": "Muros v0.1.2",
+          "body": "Static x86_64/aarch64 builds and unified CLI.",
+          "draft": false,
+          "prerelease": false,
+          "author": "bresilla",
+          "published_at": "2026-12-07T16:00:00Z",
+          "assets": []
+        }
+      ],
+      "wiki_pages": [],
+      "labels": [
+        { "name": "ci", "color": "#2f81f7", "description": "Build pipeline" }
+      ],
+      "milestones": [],
+      "collaborators": [],
+      "branch_protections": [],
+      "webhooks": [
+        {
+          "id": "wh-m1",
+          "url": "https://build.bresilla.com/hooks/gitea",
+          "events": ["push", "create"],
+          "active": true,
+          "last_status": 200
+        }
+      ],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:bresilla/muros.git",
+          "mode": "two-way",
+          "status": "diverged",
+          "message": "Branch main diverged on both sides; paused without force-push",
+          "last_sync": "2026-12-07T23:10:00Z",
+          "diverged": ["main"],
+          "ahead": ["develop"],
+          "extra": [],
+          "added_at": "2026-11-20T09:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "all",
+        "rid": "rad:z2ixR8v7n1Q2bK4mLp9Ws3Xe8Yd6Z",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network", "index.radicle.garden"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" },
+          { "host": "index.radicle.garden", "status": "behind" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-08T00:24:10Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-07T23:25:00Z"
+    },
+    {
+      "id": 3,
+      "owner": "nix",
+      "name": "attic",
+      "description": "Single-binary multi-tenant Nix binary cache server, admin CLI, and client.",
+      "website": "https://cache.bresilla.com",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["nix", "cache", "rust", "s3"],
+      "stars": 11,
+      "watchers": 4,
+      "starred": false,
+      "watching": true,
+      "forks": 1,
+      "languages": { "Rust": 92.1, "Nix": 6.4, "Lua": 1.5 },
+      "branches": ["main"],
+      "tags": ["v0.2.0"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# Attic\n\nSingle-binary Rust multi-tenant Nix binary cache server, admin CLI, and client (`attic`) with global chunk deduplication and LRU GC.\n",
+          "last_commit_sha": "b9f95da",
+          "last_commit_msg": "chore: add .env.lua, .muros.lua, and short README",
+          "last_commit_at": "2026-12-07T23:24:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "b9f95da0987654321fedcba0987654321fedcba0",
+          "branch": "main",
+          "message": "chore: add .env.lua, .muros.lua, and short README",
+          "author": "bresilla",
+          "date": "2026-12-07T23:24:00Z",
+          "files_changed": 5,
+          "additions": 51,
+          "deletions": 34,
+          "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# Attic\n+# Attic"
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [
+        {
+          "slug": "Home",
+          "title": "Attic Operations Wiki",
+          "content": "# Attic Operations\n\nUse `attic admin -f server.toml cache list --json` to inspect tenant caches and `attic admin -f server.toml run-gc` for manual garbage collection.",
+          "updated_by": "bresilla",
+          "updated_at": "2026-12-07T15:30:00Z"
+        },
+        {
+          "slug": "S3-Backends",
+          "title": "S3 Backends",
+          "content": "# S3 Backends\n\nAttic stores content-addressed chunks in RustFS (`s3.bresilla.com`) with path-style buckets.",
+          "updated_by": "bresilla",
+          "updated_at": "2026-12-07T15:32:00Z"
+        }
+      ],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:bresilla/attic.git",
+          "mode": "push",
+          "status": "ok",
+          "message": "Pushed main cleanly",
+          "last_sync": "2026-12-08T00:25:00Z",
+          "diverged": [],
+          "ahead": [],
+          "extra": [],
+          "added_at": "2026-12-07T15:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "all",
+        "rid": "rad:z1Att1c9x8y7z6w5v4u3t2s1r0q9p",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-08T00:24:00Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-07T23:24:00Z"
+    },
+    {
+      "id": 4,
+      "owner": "fol-lang",
+      "name": "fol",
+      "description": "General-purpose systems programming language, compiler, build graph, and LSP.",
+      "website": "https://fol-lang.github.io/fol/",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["compiler", "language", "fol", "rust"],
+      "stars": 47,
+      "watchers": 14,
+      "starred": true,
+      "watching": true,
+      "forks": 5,
+      "languages": { "Rust": 78.0, "FOL": 16.5, "Nix": 5.5 },
+      "branches": ["main", "develop"],
+      "tags": ["v0.3.2"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# FOL\n\nGeneral-purpose and systems programming language with explicit structure, C ABI interop, and reproducible toolchains.\n",
+          "last_commit_sha": "7d1a2b3",
+          "last_commit_msg": "feat(interop): certify musl C callback ABI lane",
+          "last_commit_at": "2026-12-07T12:00:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "docs/docs.toml",
+          "content": "[book]\ntitle = \"FOL Language Guide\"\nsummary = \"SUMMARY.md\"\n",
+          "last_commit_sha": "7d1a2b3",
+          "last_commit_msg": "feat(interop): certify musl C callback ABI lane",
+          "last_commit_at": "2026-12-07T12:00:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "docs/SUMMARY.md",
+          "content": "# Summary\n\n- [Overview](./intro.md)\n- [Runtime Models](./models.md)\n",
+          "last_commit_sha": "7d1a2b3",
+          "last_commit_msg": "feat(interop): certify musl C callback ABI lane",
+          "last_commit_at": "2026-12-07T12:00:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "docs/intro.md",
+          "content": "# FOL Overview\n\n`docs/docs.toml` renders natively without rebuilding Gitea.\n",
+          "last_commit_sha": "7d1a2b3",
+          "last_commit_msg": "feat(interop): certify musl C callback ABI lane",
+          "last_commit_at": "2026-12-07T12:00:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "docs/models.md",
+          "content": "# Runtime Models\n\n- `core` — no heap, freestanding core APIs\n- `memo` — allocator-backed containers (`str`, `vec`, `map`)\n",
+          "last_commit_sha": "7d1a2b3",
+          "last_commit_msg": "feat(interop): certify musl C callback ABI lane",
+          "last_commit_at": "2026-12-07T12:00:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "7d1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a",
+          "branch": "main",
+          "message": "feat(interop): certify musl C callback ABI lane",
+          "author": "bresilla",
+          "date": "2026-12-07T12:00:00Z",
+          "files_changed": 4,
+          "additions": 92,
+          "deletions": 11,
+          "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# FOL\n+# FOL"
+        }
+      ],
+      "issues": [
+        {
+          "number": 88,
+          "title": "Add LSP inlay hints for inferred routine return types",
+          "body": "Display inferred types in Neovim via `textDocument/inlayHint`.",
+          "state": "open",
+          "author": "bresilla",
+          "radicle_did": null,
+          "radicle_id": null,
+          "labels": ["lsp"],
+          "milestone": null,
+          "assignees": ["bresilla"],
+          "comments": [],
+          "created_at": "2026-12-06T14:00:00Z",
+          "updated_at": "2026-12-06T14:00:00Z"
+        }
+      ],
+      "patches": [],
+      "releases": [
+        {
+          "id": "rel-f1",
+          "tag_name": "v0.3.2",
+          "title": "FOL v0.3.2",
+          "body": "Certified x86_64 GNU & musl C interop.",
+          "draft": false,
+          "prerelease": false,
+          "author": "bresilla",
+          "published_at": "2026-12-07T12:15:00Z",
+          "assets": [
+            { "id": "as-f1", "name": "fol-v0.3.2-x86_64-linux", "size_bytes": 9437184, "download_count": 31 }
+          ]
+        }
+      ],
+      "wiki_pages": [],
+      "labels": [{ "name": "lsp", "color": "#2f81f7", "description": "Language server" }],
+      "milestones": [],
+      "collaborators": [],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:fol-lang/fol.git",
+          "mode": "two-way",
+          "status": "ok",
+          "message": "In sync (main, develop, v0.3.2)",
+          "last_sync": "2026-12-08T00:25:00Z",
+          "diverged": [],
+          "ahead": [],
+          "extra": [],
+          "added_at": "2026-08-10T10:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "followed",
+        "rid": "rad:z4F0L9mN2pQ7rS5tU8vW1xY3zA6bC",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network", "index.radicle.garden", "seed.pipapo.org", "radicle.jarg.io"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" },
+          { "host": "index.radicle.garden", "status": "synced" },
+          { "host": "seed.pipapo.org", "status": "synced" },
+          { "host": "radicle.jarg.io", "status": "behind" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-08T00:24:45Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-07T12:15:00Z"
+    },
+    {
+      "id": 5,
+      "owner": "bresilla",
+      "name": "private-infra",
+      "description": "Internal encrypted secrets and host runbooks (never mirrored or published to Radicle).",
+      "website": "",
+      "default_branch": "main",
+      "private": true,
+      "archived": false,
+      "topics": ["nixos", "no-radicle"],
+      "stars": 0,
+      "watchers": 1,
+      "starred": false,
+      "watching": true,
+      "forks": 0,
+      "languages": { "Nix": 94.0, "Shell": 6.0 },
+      "branches": ["main"],
+      "tags": [],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# private-infra\n\nPrivate operational notes. Both external SSH mirrors and Radicle publishing are blocked automatically while this repository is private.\n",
+          "last_commit_sha": "1a2b3c4",
+          "last_commit_msg": "docs: add backup verification checklist",
+          "last_commit_at": "2026-12-05T09:00:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [],
+      "radicle": {
+        "publish": false,
+        "scope": "all",
+        "rid": null,
+        "published": false,
+        "seeds": [],
+        "seed_states": [],
+        "delegates": [],
+        "updated": null,
+        "blocked": ["the repository is private"]
+      },
+      "updated_at": "2026-12-05T09:00:00Z"
+    },
+    {
+      "id": 6,
+      "owner": "bresilla",
+      "name": "oslo",
+      "description": "Programmable Lua/Rust interactive shell with built-in direnv, make recipes, secret injection, and structured history.",
+      "website": "https://bresilla.com/oslo",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["rust", "lua", "shell", "direnv", "nixos"],
+      "stars": 32,
+      "watchers": 9,
+      "starred": true,
+      "watching": true,
+      "forks": 4,
+      "languages": { "Rust": 68.4, "Lua": 24.1, "Nix": 5.2, "Markdown": 2.3 },
+      "branches": ["main", "feat/watch-restart"],
+      "tags": ["v0.5.0", "v0.4.3"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# Oslo\n\nProgrammable Rust + embedded Lua interactive shell (`oslo`) with native directory environments (`.env.lua`), declarative build recipes (`.make.lua`), encrypted secret injection, file watching, and structured SQLite history.\n\n## Quick Start\n\n```sh\nnix build .#oslo\noslo make verify\noslo history search \"nix build\" --cwd . --status 0 --json\n```\n",
+          "last_commit_sha": "a31e7c9",
+          "last_commit_msg": "feat(watch): add --restart flag for long-running dev servers",
+          "last_commit_at": "2026-12-07T23:50:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": ".env.lua",
+          "content": "-- oslo directory environment.\n\noslo.direnv.nix_develop()\noslo.direnv.path_add(\"./target/debug\")\noslo.direnv.path_add(\"./target/release\")\n\noslo.env.set(\"OSLO_LOG\", \"info\")\noslo.env.set_alias(\"_b\", \"make build\")\noslo.env.set_alias(\"_t\", \"make test\")\noslo.env.set_alias(\"_v\", \"make verify\")\n",
+          "last_commit_sha": "8d4c210",
+          "last_commit_msg": "chore: configure .env.lua and .muros.lua",
+          "last_commit_at": "2026-12-07T22:40:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": ".muros.lua",
+          "content": "-- build.bresilla.com builds tagged releases and pushes them to Attic.\nlocal muros = require(\"muros\")\n\nmuros.trigger = { mode = \"tag\", branches = { \"main\" }, tags = { \"v*\" }, manual = true }\nmuros.cache = {\n    default = \"bresilla\",\n    pin = true,\n    pin_name = \"{name}-{system}\",\n}\n\nmuros.recipe { name = \"release\", attribute = \"packages\" }\n",
+          "last_commit_sha": "8d4c210",
+          "last_commit_msg": "chore: configure .env.lua and .muros.lua",
+          "last_commit_at": "2026-12-07T22:40:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "src/main.rs",
+          "content": "use clap::{Parser, Subcommand};\n\n#[derive(Parser)]\n#[command(name = \"oslo\", version)]\nstruct Cli {\n    #[arg(long)]\n    func: bool,\n    #[command(subcommand)]\n    command: Option<Command>,\n}\n\n#[derive(Subcommand)]\nenum Command {\n    Make,\n    Secret,\n    History,\n    Macros,\n    Watch,\n}\n\nfn main() {\n    let _cli = Cli::parse();\n}\n",
+          "last_commit_sha": "a31e7c9",
+          "last_commit_msg": "feat(watch): add --restart flag for long-running dev servers",
+          "last_commit_at": "2026-12-07T23:50:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "a31e7c94b28f01e3c4d5e6f7a8b9c0d1e2f30011",
+          "branch": "main",
+          "message": "feat(watch): add --restart flag for long-running dev servers",
+          "author": "bresilla",
+          "date": "2026-12-07T23:50:00Z",
+          "files_changed": 2,
+          "additions": 48,
+          "deletions": 6,
+          "diff": "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -12,6 +12,7 @@ enum Command {\n     History,\n     Macros,\n+    Watch,\n }"
+        },
+        {
+          "sha": "8d4c2107f391a4b5c6d7e8f9a0b1c2d3e4f50022",
+          "branch": "main",
+          "message": "chore: configure .env.lua and .muros.lua",
+          "author": "bresilla",
+          "date": "2026-12-07T22:40:00Z",
+          "files_changed": 2,
+          "additions": 24,
+          "deletions": 0,
+          "diff": "--- /dev/null\n+++ b/.muros.lua\n@@ -0,0 +1,11 @@\n+local muros = require(\"muros\")\n+muros.recipe { name = \"release\", attribute = \"packages\" }"
+        }
+      ],
+      "issues": [
+        {
+          "number": 21,
+          "title": "Expose structured JSON output from oslo make --list",
+          "body": "Allow scripts and editors to query `.make.lua` recipe names and descriptions in JSON format.",
+          "state": "open",
+          "author": "bresilla",
+          "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+          "radicle_id": "5c2d9e1f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+          "labels": ["lua", "enhancement"],
+          "milestone": "v0.6",
+          "assignees": ["bresilla"],
+          "comments": [],
+          "created_at": "2026-12-07T19:15:00Z",
+          "updated_at": "2026-12-07T19:15:00Z"
+        }
+      ],
+      "patches": [
+        {
+          "number": 22,
+          "title": "feat(watch): debounce rapid filesystem rename bursts",
+          "body": "Coalesce editor atomic-save rename bursts within a 120ms window before restarting the watched process.",
+          "state": "open",
+          "author": "bresilla",
+          "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+          "radicle_patch_id": "4e1b9a8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a",
+          "head_branch": "feat/watch-restart",
+          "base_branch": "main",
+          "mergeable": true,
+          "labels": ["shell"],
+          "checks": [
+            {
+              "context": "build.bresilla.com / cargo-test",
+              "state": "success",
+              "description": "184 passed (6s)",
+              "target_url": "https://build.bresilla.com/-/repo/git/bresilla/oslo"
+            }
+          ],
+          "reviews": [],
+          "comments": [],
+          "files": [
+            {
+              "path": "src/main.rs",
+              "status": "modified",
+              "additions": 11,
+              "deletions": 2,
+              "patch": "@@ -15,5 +15,14 @@ enum Command {\n     Macros,\n-    Watch,\n+    Watch {\n+        #[arg(long, default_value_t = 120)]\n+        debounce_ms: u64,\n+    },\n }"
+            }
+          ],
+          "created_at": "2026-12-07T23:55:00Z",
+          "updated_at": "2026-12-07T23:58:00Z"
+        }
+      ],
+      "releases": [
+        {
+          "id": "rel-o1",
+          "tag_name": "v0.5.0",
+          "title": "Oslo v0.5.0 — Secret Run & Watch Mode",
+          "body": "Added `oslo secret run VAR=NAME -- cmd` environment injection, `.make.lua` dry-run support, and `oslo watch --restart`.",
+          "draft": false,
+          "prerelease": false,
+          "author": "bresilla",
+          "published_at": "2026-12-07T20:10:00Z",
+          "assets": [
+            { "id": "as-o1", "name": "oslo-v0.5.0-x86_64-linux.tar.zst", "size_bytes": 6291456, "download_count": 27 }
+          ]
+        }
+      ],
+      "wiki_pages": [],
+      "labels": [
+        { "name": "shell", "color": "#238636", "description": "Interactive shell & PTY" },
+        { "name": "lua", "color": "#8957e5", "description": "Embedded Lua API" },
+        { "name": "enhancement", "color": "#2f81f7", "description": "New feature or improvement" }
+      ],
+      "milestones": [
+        { "title": "v0.6", "state": "open", "due_on": "2027-02-01" }
+      ],
+      "collaborators": [
+        { "username": "radicle", "permission": "admin" }
+      ],
+      "branch_protections": [
+        {
+          "id": "bp-o1",
+          "branch_pattern": "main",
+          "block_force_push": true,
+          "require_approvals": 0,
+          "require_ci": true
+        }
+      ],
+      "webhooks": [
+        {
+          "id": "wh-o1",
+          "url": "https://build.bresilla.com/hooks/gitea",
+          "events": ["push", "pull_request", "create"],
+          "active": true,
+          "last_status": 200
+        }
+      ],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:bresilla/oslo.git",
+          "mode": "two-way",
+          "status": "ok",
+          "message": "In sync (main, tags v0.4.3..v0.5.0)",
+          "last_sync": "2026-12-08T00:25:00Z",
+          "diverged": [],
+          "ahead": [],
+          "extra": [],
+          "added_at": "2026-10-01T10:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "all",
+        "rid": "rad:z5OsLo8kP3mQ9rS2tU4vW6xY1zB7n",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network", "index.radicle.garden", "seed.pipapo.org"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" },
+          { "host": "index.radicle.garden", "status": "synced" },
+          { "host": "seed.pipapo.org", "status": "synced" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-08T00:24:50Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-08T00:25:00Z"
+    },
+    {
+      "id": 7,
+      "owner": "bresilla/systems/nixos",
+      "name": "dotfiles",
+      "description": "Declarative NixOS workstations, servers, and Home Manager flakes.",
+      "website": "",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["nixos", "flakes", "dotfiles"],
+      "stars": 11,
+      "watchers": 4,
+      "starred": true,
+      "watching": true,
+      "forks": 2,
+      "languages": { "Nix": 92.5, "Lua": 7.5 },
+      "branches": ["main"],
+      "tags": ["v2026.12"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# dotfiles\n\nDeclarative NixOS hosts and Home Manager profiles.\n",
+          "last_commit_sha": "7a11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f801",
+          "last_commit_msg": "feat(hosts): enable attic binary cache on workstations",
+          "last_commit_at": "2026-12-07T18:10:00Z",
+          "last_author": "bresilla"
+        },
+        {
+          "path": "flake.nix",
+          "content": "{\n  description = \"NixOS & Home Manager fleet\";\n  inputs.nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";\n  outputs = { self, nixpkgs }: { };\n}\n",
+          "last_commit_sha": "7a11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f801",
+          "last_commit_msg": "feat(hosts): enable attic binary cache on workstations",
+          "last_commit_at": "2026-12-07T18:10:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "7a11b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f801",
+          "branch": "main",
+          "message": "feat(hosts): enable attic binary cache on workstations",
+          "author": "bresilla",
+          "date": "2026-12-07T18:10:00Z",
+          "files_changed": 2,
+          "additions": 14,
+          "deletions": 2,
+          "diff": "--- a/flake.nix\n+++ b/flake.nix\n@@ -1,3 +1,5 @@\n {\n   description = \"NixOS & Home Manager fleet\";\n+  inputs.nixpkgs.url = \"github:NixOS/nixpkgs/nixos-unstable\";\n }\n"
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [{ "username": "bresilla", "permission": "admin" }],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [
+        {
+          "url": "git@github.com:bresilla/systems-nixos-dotfiles.git",
+          "mode": "two-way",
+          "status": "ok",
+          "message": "In sync (main)",
+          "last_sync": "2026-12-07T18:12:00Z",
+          "diverged": [],
+          "ahead": [],
+          "extra": [],
+          "added_at": "2026-11-01T10:00:00Z"
+        }
+      ],
+      "radicle": {
+        "publish": true,
+        "scope": "all",
+        "rid": "rad:z4DotFl8kP2mQ7rS1tU9vW3xY5zC2m",
+        "published": true,
+        "seeds": ["iris.radicle.network", "rosa.radicle.network"],
+        "seed_states": [
+          { "host": "iris.radicle.network", "status": "synced" },
+          { "host": "rosa.radicle.network", "status": "synced" }
+        ],
+        "delegates": [
+          { "alias": "bresilla", "did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7" }
+        ],
+        "updated": "2026-12-07T18:11:00Z",
+        "blocked": []
+      },
+      "updated_at": "2026-12-07T18:10:00Z"
+    },
+    {
+      "id": 8,
+      "owner": "bresilla/systems/mesh",
+      "name": "skynet",
+      "description": "WireGuard + Innernet overlay topology generator and node bootstrapper.",
+      "website": "",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["wireguard", "mesh", "rust"],
+      "stars": 7,
+      "watchers": 2,
+      "starred": false,
+      "watching": true,
+      "forks": 1,
+      "languages": { "Rust": 84.0, "Nix": 16.0 },
+      "branches": ["main"],
+      "tags": [],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# skynet\n\nOverlay topology generator for self-hosted WireGuard meshes.\n",
+          "last_commit_sha": "8b22c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f80202",
+          "last_commit_msg": "feat: emit peer CIDR tables",
+          "last_commit_at": "2026-12-06T14:20:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "8b22c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f80202",
+          "branch": "main",
+          "message": "feat: emit peer CIDR tables",
+          "author": "bresilla",
+          "date": "2026-12-06T14:20:00Z",
+          "files_changed": 1,
+          "additions": 22,
+          "deletions": 4,
+          "diff": ""
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [{ "username": "bresilla", "permission": "admin" }],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [],
+      "radicle": {
+        "publish": false,
+        "scope": "all",
+        "rid": null,
+        "published": false,
+        "seeds": [],
+        "updated": null,
+        "blocked": []
+      },
+      "updated_at": "2026-12-06T14:20:00Z"
+    },
+    {
+      "id": 9,
+      "owner": "bresilla/labs/compilers",
+      "name": "tiny-ir",
+      "description": "Experimental SSA intermediate representation and register allocator playground.",
+      "website": "",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["compilers", "ssa", "zig"],
+      "stars": 9,
+      "watchers": 3,
+      "starred": true,
+      "watching": false,
+      "forks": 0,
+      "languages": { "Zig": 94.1, "Markdown": 5.9 },
+      "branches": ["main"],
+      "tags": ["v0.2.0"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# tiny-ir\n\nMinimal SSA IR with linear-scan register allocation.\n",
+          "last_commit_sha": "9c33d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8030303",
+          "last_commit_msg": "feat(regalloc): add spill slot coalescing",
+          "last_commit_at": "2026-12-05T20:05:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "9c33d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8030303",
+          "branch": "main",
+          "message": "feat(regalloc): add spill slot coalescing",
+          "author": "bresilla",
+          "date": "2026-12-05T20:05:00Z",
+          "files_changed": 3,
+          "additions": 67,
+          "deletions": 11,
+          "diff": ""
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [{ "username": "bresilla", "permission": "admin" }],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [],
+      "radicle": {
+        "publish": false,
+        "scope": "all",
+        "rid": null,
+        "published": false,
+        "seeds": [],
+        "updated": null,
+        "blocked": []
+      },
+      "updated_at": "2026-12-05T20:05:00Z"
+    },
+    {
+      "id": 10,
+      "owner": "nixify/runners",
+      "name": "arm64-builder",
+      "description": "Ephemeral aarch64-linux remote builder image for Muros CI pipelines.",
+      "website": "https://build.bresilla.com",
+      "default_branch": "main",
+      "private": false,
+      "archived": false,
+      "topics": ["nix", "aarch64", "ci"],
+      "stars": 5,
+      "watchers": 2,
+      "starred": false,
+      "watching": true,
+      "forks": 1,
+      "languages": { "Nix": 88.2, "Shell": 11.8 },
+      "branches": ["main"],
+      "tags": ["v1.1.0"],
+      "files": [
+        {
+          "path": "README.md",
+          "content": "# arm64-builder\n\nStateless aarch64 Nix remote builder with Attic upload hooks.\n",
+          "last_commit_sha": "ac44e5f6a7b8c9d0e1f2a3b4c5d6e7f804040404",
+          "last_commit_msg": "chore: bump nixos-25.11 builder kernel",
+          "last_commit_at": "2026-12-07T11:45:00Z",
+          "last_author": "bresilla"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "ac44e5f6a7b8c9d0e1f2a3b4c5d6e7f804040404",
+          "branch": "main",
+          "message": "chore: bump nixos-25.11 builder kernel",
+          "author": "bresilla",
+          "date": "2026-12-07T11:45:00Z",
+          "files_changed": 1,
+          "additions": 6,
+          "deletions": 3,
+          "diff": ""
+        }
+      ],
+      "issues": [],
+      "patches": [],
+      "releases": [],
+      "wiki_pages": [],
+      "labels": [],
+      "milestones": [],
+      "collaborators": [{ "username": "bresilla", "permission": "admin" }],
+      "branch_protections": [],
+      "webhooks": [],
+      "deploy_keys": [],
+      "mirror_links": [],
+      "radicle": {
+        "publish": false,
+        "scope": "all",
+        "rid": null,
+        "published": false,
+        "seeds": [],
+        "updated": null,
+        "blocked": []
+      },
+      "updated_at": "2026-12-07T11:45:00Z"
+    }
+  ],
+  "probes": [],
+  "activity": [
+    {
+      "id": "act-10",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "mirror",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Two-way mirror synced with github.com:bresilla/warp.git",
+      "detail": "In sync (main, tags v0.8.2..v0.9.0)",
+      "href": "/bresilla/warp/settings/mirrors",
+      "created_at": "2026-12-08T00:25:00Z"
+    },
+    {
+      "id": "act-9",
+      "actor": "radicle",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "radicle",
+      "repo_owner": "bresilla",
+      "repo_name": "oslo",
+      "summary": "Announced rad:z5OsLo8kP3mQ9rS2tU4vW6xY1zB7n to 4 seeds",
+      "detail": "iris.radicle.network, rosa.radicle.network, index.radicle.garden, seed.pipapo.org",
+      "href": "/bresilla/oslo/settings/radicle",
+      "created_at": "2026-12-08T00:24:50Z"
+    },
+    {
+      "id": "act-8",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "patch",
+      "repo_owner": "bresilla",
+      "repo_name": "oslo",
+      "summary": "Proposed patch #22: feat(watch): debounce rapid filesystem rename bursts",
+      "detail": "feat/watch-restart -> main · 1/1 CI passed",
+      "href": "/bresilla/oslo/patches/22",
+      "created_at": "2026-12-07T23:55:00Z"
+    },
+    {
+      "id": "act-7",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "push",
+      "repo_owner": "bresilla",
+      "repo_name": "oslo",
+      "summary": "Pushed a31e7c9 to main",
+      "detail": "feat(watch): add --restart flag for long-running dev servers",
+      "href": "/bresilla/oslo/commit/a31e7c94b28f01e3c4d5e6f7a8b9c0d1e2f30011",
+      "created_at": "2026-12-07T23:50:00Z"
+    },
+    {
+      "id": "act-6",
+      "actor": "radicle",
+      "radicle_did": "did:key:z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo",
+      "kind": "radicle",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Bridged Radicle CI verification on patch #14",
+      "detail": "CI job COB verified on Radicle revision 8f3a19c",
+      "href": "/bresilla/warp/patches/14",
+      "created_at": "2026-12-07T23:42:00Z"
+    },
+    {
+      "id": "act-5",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "patch",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Opened patch #14: feat(ssh): stream asciinema session recordings to control plane",
+      "detail": "feat/ssh-recording -> main · 3/3 CI passed",
+      "href": "/bresilla/warp/patches/14",
+      "created_at": "2026-12-07T23:30:00Z"
+    },
+    {
+      "id": "act-4",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "push",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Pushed c491da4 to main",
+      "detail": "chore: add .muros.lua release config",
+      "href": "/bresilla/warp/commit/c491da48f192a3b4c5d6e7f8a9b0c1d2e3f40001",
+      "created_at": "2026-12-07T23:20:00Z"
+    },
+    {
+      "id": "act-3",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "mirror",
+      "repo_owner": "nixify",
+      "repo_name": "muros",
+      "summary": "Mirror paused on diverged branch main",
+      "detail": "git@github.com:bresilla/muros.git diverged on main; skipped force-push",
+      "href": "/nixify/muros/settings/mirrors",
+      "created_at": "2026-12-07T23:10:00Z"
+    },
+    {
+      "id": "act-2",
+      "actor": "radicle",
+      "radicle_did": "did:key:z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo",
+      "kind": "issue",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Commented on issue #12: Support ACME DNS-01 provider hooks directly in warp edge",
+      "detail": "Bridged from Radicle peer regarding SIGHUP reload",
+      "href": "/bresilla/warp/issues/12",
+      "created_at": "2026-12-07T22:10:00Z"
+    },
+    {
+      "id": "act-1",
+      "actor": "bresilla",
+      "radicle_did": "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7",
+      "kind": "release",
+      "repo_owner": "bresilla",
+      "repo_name": "warp",
+      "summary": "Published release v0.9.0",
+      "detail": "Warp v0.9.0 — Single Binary Unification",
+      "href": "/bresilla/warp/releases",
+      "created_at": "2026-12-07T21:00:00Z"
+    }
+  ]
+}

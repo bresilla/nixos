@@ -1,0 +1,18 @@
+[
+  {
+    "key": "hive/2026-12-06/manifest.json",
+    "size": 1248,
+    "lastModified": "2026-12-06T03:40:00Z",
+    "etag": "a1b2c3d4",
+    "contentType": "application/json",
+    "sample": "{\"host\":\"hive\",\"date\":\"2026-12-06\",\"status\":\"ok\"}\n"
+  },
+  {
+    "key": "README.txt",
+    "size": 42,
+    "lastModified": "2026-12-01T10:00:00Z",
+    "etag": "deadbeef",
+    "contentType": "text/plain",
+    "sample": "Encrypted nightly backups from nest.\n"
+  }
+]

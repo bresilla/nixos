@@ -17,6 +17,7 @@ in
         alacritty
         android-tools
         brightnessctl
+        chafa
         ddcutil
         ffmpeg
         bresilla.freerdp
@@ -35,9 +36,11 @@ in
         mpv
         nordzy-cursor-theme
         breezex-cursor
+        p7zip
         pamixer
         pavucontrol
         playerctl
+        poppler-utils
         quickshell
         satty
         slurp

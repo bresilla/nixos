@@ -816,12 +816,12 @@ export class McCliBackend implements StorageBackend {
     return flags;
   }
 
-  private async callJson(args: string[], label: string, signal?: AbortSignal): Promise<unknown[]> {
+  private async callJson(args: string[], label: string, signal?: AbortSignal, timeoutMs = 25_000): Promise<unknown[]> {
     const res = await runCommand({
       bin: this.opts.bin,
       args: [...this.baseFlags(), "--json", ...args],
       env: this.env(),
-      timeoutMs: 25_000,
+      timeoutMs,
       maxBytes: 8 * 1024 * 1024,
       signal,
     });
@@ -839,7 +839,7 @@ export class McCliBackend implements StorageBackend {
     await Promise.all(
       buckets.map(async (b) => {
         try {
-          const duRows = await this.callJson(["du", `${this.opts.alias}/${b.name}`], "du", signal);
+          const duRows = await this.callJson(["du", `${this.opts.alias}/${b.name}`], "du", signal, 3_500);
           const du = duRows[0] as Record<string, unknown> | undefined;
           if (du) {
             if (typeof du.objects === "number") b.objects = du.objects;

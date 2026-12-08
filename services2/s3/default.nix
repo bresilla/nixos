@@ -7,7 +7,7 @@ let
     libDir = ../lib;
   };
   rootEnv = "/var/lib/s3/root.env";
-  mcDir = "/var/lib/s3/mc";
+  mcDir = "/var/lib/rustfs/mc";
 in {
   options.bresilla.services2.s3 = {
     domain = lib.mkOption { type = lib.types.str; };
@@ -85,6 +85,7 @@ in {
     systemd.services.storage-ui-mc-alias = {
       description = "Provision loopback mc alias config for storage-web";
       after = [ "s3-root.service" ];
+      requires = [ "s3-root.service" ];
       before = [ "storage-ui.service" ];
       requiredBy = [ "storage-ui.service" ];
       path = [ pkgs.jq pkgs.coreutils ];
@@ -95,6 +96,7 @@ in {
         UMask = "0077";
       };
       script = ''
+        install -d -m 0755 -o rustfs -g rustfs /var/lib/rustfs
         install -d -m 0700 -o rustfs -g rustfs ${mcDir}
         jq -n \
           --arg ak "$RUSTFS_ACCESS_KEY" \
@@ -132,6 +134,7 @@ in {
         Restart = "on-failure";
         User = "rustfs";
         Group = "rustfs";
+        StateDirectory = "rustfs";
         ReadWritePaths = [ mcDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
@@ -199,11 +202,14 @@ in {
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
+        handle /healthz {
+          reverse_proxy 127.0.0.1:8094
+        }
         handle /rustfs/console* {
           redir * / 302
         }
         @ui {
-          path / /-* /healthz /favicon.svg
+          path / /-* /favicon.svg
           not header Authorization *
           not query X-Amz-Signature=*
           not query Signature=*

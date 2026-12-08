@@ -158,7 +158,7 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [ "/var/lib/innernet-server" "/etc/innernet-server" ];
-        ReadOnlyPaths = [ "/var/lib/net-backup" ];
+        ReadOnlyPaths = [ "-/var/lib/net-backup" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
         RestrictAddressFamilies = [ "AF_UNIX" "AF_NETLINK" "AF_INET" "AF_INET6" ];
         LockPersonality = true;

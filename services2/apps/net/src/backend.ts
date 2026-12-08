@@ -821,7 +821,7 @@ export class InnernetServerBackend implements NetBackend {
 
       const peerRows = db
         .query(
-          "SELECT name, ip, cidr_id, public_key, is_disabled, is_redeemed, invite_expires, is_admin, endpoint, candidates, persistent_keepalive_interval FROM peers",
+          "SELECT name, ip, cidr_id, public_key, is_disabled, is_redeemed, invite_expires, is_admin, endpoint, candidates FROM peers",
         )
         .all() as Array<{
           name: string;
@@ -834,7 +834,6 @@ export class InnernetServerBackend implements NetBackend {
           is_admin: number;
           endpoint: string | null;
           candidates: string | null;
-          persistent_keepalive_interval: number | null;
         }>;
 
       const assocRows = db
@@ -872,7 +871,7 @@ export class InnernetServerBackend implements NetBackend {
             admin: Boolean(p.is_admin),
             endpoint: live?.endpoint || String(p.endpoint || ""),
             candidates,
-            keepalive: live?.keepalive ?? (p.persistent_keepalive_interval ? Number(p.persistent_keepalive_interval) : null),
+            keepalive: live?.keepalive ?? null,
             handshake: live?.handshake ?? 0,
             rx: live?.rx ?? 0,
             tx: live?.tx ?? 0,

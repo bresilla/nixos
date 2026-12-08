@@ -551,6 +551,57 @@ oslo.on.pre_cmd(function(c)
   end
 end)
 
+-- Per-connection waypipe forward for interactive ssh to overlay hosts.
+local way_ssh_seq = 0
+oslo.on.pre_cmd(function(c)
+  if not c.commands or #c.commands ~= 1 then return end
+  local argv = c.commands[1].argv
+  if not (argv and argv[1] == "ssh" and #argv >= 2) then return end
+  local runtime = oslo.env.get("XDG_RUNTIME_DIR")
+  if not runtime or runtime == "" then return end
+  local local_sock = runtime .. "/waypipe-client.sock"
+  if not oslo.fs.stat(local_sock) then return end
+
+  local takes_arg = {
+    ["-B"] = true, ["-b"] = true, ["-c"] = true, ["-D"] = true, ["-E"] = true,
+    ["-e"] = true, ["-F"] = true, ["-I"] = true, ["-i"] = true, ["-J"] = true,
+    ["-L"] = true, ["-l"] = true, ["-m"] = true, ["-O"] = true, ["-o"] = true,
+    ["-P"] = true, ["-p"] = true, ["-Q"] = true, ["-R"] = true, ["-S"] = true,
+    ["-W"] = true, ["-w"] = true,
+  }
+  local dest = nil
+  local i = 2
+  while i <= #argv do
+    local a = argv[i]
+    if a == "-O" or a == "-G" or a == "-V" or a == "-W" or a:find("WAYPIPE_SOCK=", 1, true) then
+      return
+    elseif a == "--" then
+      dest = argv[i + 1]
+      break
+    elseif a:sub(1, 1) == "-" and #a == 2 and takes_arg[a] then
+      i = i + 2
+    elseif a:sub(1, 1) == "-" then
+      i = i + 1
+    else
+      dest = a
+      break
+    end
+  end
+  if not dest then return end
+  local host = (dest:match("@(.+)$") or dest):lower()
+  if not (host:match("%.netbird$") or host:match("%.zerotier$")) then return end
+
+  local lead, rest = (c.text or ""):match("^(%s*ssh)(%s+.*)$")
+  if not lead then return end
+  way_ssh_seq = way_ssh_seq + 1
+  local id = string.format("%x-%d-%d", os.time(), way_ssh_seq, math.random(1000, 9999))
+  local remote_sock = "/tmp/waypipe-%r-%L-" .. id .. ".sock"
+  return lead
+    .. " -o " .. oslo.quote("SetEnv=WAYPIPE_SOCK=" .. remote_sock)
+    .. " -R " .. oslo.quote(remote_sock .. ":" .. local_sock)
+    .. rest
+end)
+
 -- ---------------------------------------------------------------------------------------------
 -- hexe decides whether this shell may leave
 -- ---------------------------------------------------------------------------------------------

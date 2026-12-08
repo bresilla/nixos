@@ -144,17 +144,39 @@ in
   {
     programs.ssh.extraConfig = ''
       Host *.netbird *.zerotier
-        RemoteForward /tmp/waypipe-%r.sock ''${XDG_RUNTIME_DIR}/waypipe-client.sock
+        SendEnv WAYPIPE_SOCK
+        RemoteForward /tmp/waypipe-%r-%L.sock ''${XDG_RUNTIME_DIR}/waypipe-client.sock
+        SetEnv WAYPIPE_SOCK=/tmp/waypipe-%r-%L.sock
     '';
     # A second session to the same machine takes the socket over instead of failing to bind.
     services.openssh.settings.StreamLocalBindUnlink = "yes";
+    services.openssh.extraConfig = "AcceptEnv WAYPIPE_SOCK\n";
     environment.systemPackages = [
       (pkgs.writeShellApplication {
         name = "way";
-        runtimeInputs = [ waypipe ];
+        runtimeInputs = [ waypipe pkgs.coreutils ];
         text = ''
-          sock="/tmp/waypipe-$USER.sock"
-          if [ ! -S "$sock" ]; then
+          sock=""
+          in_hexe_env=""
+          hexe_ssh=""
+          if [ -n "''${HEXE_CLIENT_ENV:-}" ] && [ -r "$HEXE_CLIENT_ENV" ]; then
+            in_hexe_env=yes
+            while IFS= read -r line; do
+              case "$line" in
+                WAYPIPE_SOCK=*) sock="''${line#WAYPIPE_SOCK=}" ;;
+                '!WAYPIPE_SOCK') sock="" ;;
+                SSH_CONNECTION=*) hexe_ssh="''${line#SSH_CONNECTION=}" ;;
+                '!SSH_CONNECTION') hexe_ssh="" ;;
+              esac
+            done < "$HEXE_CLIENT_ENV"
+          fi
+          if [ -z "$sock" ] && [ -z "$in_hexe_env" ] && [ -n "''${WAYPIPE_SOCK:-}" ]; then
+            sock="$WAYPIPE_SOCK"
+          fi
+          if [ -z "$sock" ] && { [ -n "$hexe_ssh" ] || { [ -z "$in_hexe_env" ] && [ -n "''${SSH_CONNECTION:-}" ]; }; }; then
+            [ -S "/tmp/waypipe-$USER.sock" ] && sock="/tmp/waypipe-$USER.sock"
+          fi
+          if [ -z "$sock" ] || [ ! -S "$sock" ]; then
             echo "way: this session has no desktop to show on; ssh in from a machine with one" >&2
             exit 1
           fi
@@ -180,8 +202,11 @@ in
           if [ -z "$gpu" ] && [ "$(basename "$1")" = mpv ]; then
             set -- "$1" --vo=wlshm "''${@:2}"
           fi
-          [ -z "$x11" ] || set -- ${wayX11}/bin/way-x11 "$@"
-          exec waypipe "''${opts[@]}" --socket "$sock" server -- "$@"
+          if [ -n "$x11" ]; then
+            set -- ${wayX11}/bin/way-x11 "$@"
+            exec waypipe "''${opts[@]}" --socket "$sock" server -- "$@"
+          fi
+          exec env -u DISPLAY waypipe "''${opts[@]}" --socket "$sock" server -- "$@"
         '';
       })
     ];

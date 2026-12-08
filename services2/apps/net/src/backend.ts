@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -720,5 +721,287 @@ export class NetCliBackend implements NetBackend {
     const assoc = parseInnernetAssociations(assocOut, cidrs).find((row) => row.id === id);
     if (!assoc) throw new CliError("association not found", 404, "not_found");
     await this.runInnernet(["delete-association", net, assoc.name1, assoc.name2, "--yes"], "delete-association", signal);
+  }
+}
+
+export interface InnernetServerOptions {
+  serverBin: string;
+  wgBin?: string;
+  nets: string[];
+  configDir?: string;
+  dataDir?: string;
+  backupDir?: string;
+}
+
+/* Coordinator-side backend reading innernet-server SQLite + wg dump and mutating via innernet-server CLI. */
+export class InnernetServerBackend implements NetBackend {
+  private readonly serverBin: string;
+  private readonly wgBin: string;
+  private readonly dataDir: string;
+
+  constructor(private readonly opts: InnernetServerOptions) {
+    this.serverBin = opts.serverBin;
+    this.wgBin = opts.wgBin || Bun.which("wg") || "/run/current-system/sw/bin/wg";
+    this.dataDir = opts.dataDir || "/var/lib/innernet-server";
+  }
+
+  networks(): string[] {
+    return [...this.opts.nets];
+  }
+
+  private assertNet(net: string): void {
+    if (!isValidName(net)) throw new CliError(`invalid network name: ${net}`, 400, "invalid_input");
+  }
+
+  private dbPath(net: string): string {
+    return join(this.dataDir, `${net}.db`);
+  }
+
+  private openDb(net: string, readonly = true): Database {
+    const file = this.dbPath(net);
+    if (!existsSync(file)) throw new CliError(`database not found: ${file}`, 503, "unavailable");
+    const db = new Database(file, { readonly, create: false });
+    db.exec("PRAGMA busy_timeout = 5000");
+    if (!readonly) db.exec("PRAGMA foreign_keys = ON");
+    return db;
+  }
+
+  private globalArgs(): string[] {
+    const args: string[] = [];
+    if (this.opts.configDir) args.push("--config-dir", this.opts.configDir);
+    if (this.opts.dataDir) args.push("--data-dir", this.opts.dataDir);
+    return args;
+  }
+
+  private async runServer(subcmd: string, net: string, rest: string[], signal?: AbortSignal): Promise<string> {
+    const res = await runCommand({
+      bin: this.serverBin,
+      args: [...this.globalArgs(), subcmd, net, ...rest, "--yes"],
+      timeoutMs: 30_000,
+      signal,
+    });
+    if (res.timedOut) throw new CliError(`innernet-server ${subcmd} timed out`, 504, "unavailable");
+    if (res.exitCode !== 0) {
+      const detail = (res.stderr || res.stdout).trim().split(/\r?\n/).filter(Boolean).pop() || `innernet-server ${subcmd} failed`;
+      throw classifyCliError(detail, `innernet-server ${subcmd} failed`);
+    }
+    return res.stdout;
+  }
+
+  private async readWg(net: string, signal?: AbortSignal): Promise<WgDump> {
+    try {
+      const res = await runCommand({
+        bin: this.wgBin,
+        args: ["show", net, "dump"],
+        timeoutMs: 5_000,
+        signal,
+      });
+      if (res.exitCode !== 0) return { serverPublicKey: "", listenPort: null, byKey: new Map(), byIp: new Map() };
+      return parseWgDump(res.stdout);
+    } catch {
+      return { serverPublicKey: "", listenPort: null, byKey: new Map(), byIp: new Map() };
+    }
+  }
+
+  async snapshot(net: string, signal?: AbortSignal): Promise<NetSnapshot> {
+    this.assertNet(net);
+    const wg = await this.readWg(net, signal);
+    const db = this.openDb(net, true);
+    try {
+      const cidrRows = db
+        .query("SELECT id, name, ip, prefix, parent FROM cidrs ORDER BY ip, prefix")
+        .all() as Array<{ id: number; name: string; ip: string; prefix: number; parent: number | null }>;
+      const cidrs: NetCidr[] = cidrRows.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        ip: String(r.ip),
+        prefix: Number(r.prefix),
+        parent: r.parent === null || r.parent === undefined ? null : Number(r.parent),
+      }));
+
+      const peerRows = db
+        .query(
+          "SELECT name, ip, cidr_id, public_key, is_disabled, is_redeemed, invite_expires, is_admin, endpoint, candidates, persistent_keepalive_interval FROM peers",
+        )
+        .all() as Array<{
+          name: string;
+          ip: string;
+          cidr_id: number;
+          public_key: string;
+          is_disabled: number;
+          is_redeemed: number;
+          invite_expires: number | null;
+          is_admin: number;
+          endpoint: string | null;
+          candidates: string | null;
+          persistent_keepalive_interval: number | null;
+        }>;
+
+      const assocRows = db
+        .query("SELECT id, cidr_id_1, cidr_id_2 FROM associations ORDER BY id")
+        .all() as Array<{ id: number; cidr_id_1: number; cidr_id_2: number }>;
+      const associations: NetAssociation[] = assocRows.map((a) => ({
+        id: Number(a.id),
+        cidrId1: Number(a.cidr_id_1),
+        cidrId2: Number(a.cidr_id_2),
+      }));
+
+      const root = cidrs.find((c) => c.parent === null);
+      const serverRow = peerRows.find((p) => p.name === "innernet-server");
+      const peers: NetPeer[] = peerRows
+        .filter((p) => p.name !== "innernet-server")
+        .map((p) => {
+          const live = wg.byKey.get(p.public_key) ?? wg.byIp.get(p.ip);
+          let candidates: string[] = [];
+          if (p.candidates) {
+            try {
+              const parsed = JSON.parse(p.candidates);
+              if (Array.isArray(parsed)) candidates = parsed.map(String);
+            } catch {
+              // Ignore malformed candidate JSON.
+            }
+          }
+          return {
+            name: String(p.name),
+            ip: String(p.ip),
+            cidrId: Number(p.cidr_id),
+            publicKey: String(p.public_key || live?.publicKey || ""),
+            disabled: Boolean(p.is_disabled),
+            redeemed: Boolean(p.is_redeemed),
+            inviteExpires: p.invite_expires !== null && p.invite_expires !== undefined ? Number(p.invite_expires) : null,
+            admin: Boolean(p.is_admin),
+            endpoint: live?.endpoint || String(p.endpoint || ""),
+            candidates,
+            keepalive: live?.keepalive ?? (p.persistent_keepalive_interval ? Number(p.persistent_keepalive_interval) : null),
+            handshake: live?.handshake ?? 0,
+            rx: live?.rx ?? 0,
+            tx: live?.tx ?? 0,
+          };
+        })
+        .sort((a, b) => compareIps(a.ip, b.ip));
+
+      return {
+        net,
+        range: root ? `${root.ip}/${root.prefix}` : "",
+        serverIp: serverRow?.ip ?? "",
+        endpoint: serverRow?.endpoint ?? "",
+        serverPublicKey: wg.serverPublicKey || serverRow?.public_key || "",
+        listenPort: wg.listenPort,
+        cidrs,
+        peers,
+        associations,
+        backups: readBackups(this.opts.backupDir, net),
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  async addPeer(net: string, input: AddPeerInput, signal?: AbortSignal): Promise<string> {
+    this.assertNet(net);
+    if (!isValidName(input.name) || !(input.expires in EXPIRY_LABELS) || !input.group.trim()) {
+      throw new CliError("names are a-z, 0-9 and -, in a group from the list", 400, "invalid_input");
+    }
+    const dir = mkdtempSync(join(tmpdir(), "net-invite-"));
+    const out = join(dir, "invite.toml");
+    try {
+      const ipArgs = input.ip?.trim() ? ["--ip", input.ip.trim()] : ["--auto-ip"];
+      await this.runServer(
+        "add-peer",
+        net,
+        [
+          "--name",
+          input.name,
+          "--cidr",
+          input.group,
+          ...ipArgs,
+          "--admin",
+          input.admin ? "true" : "false",
+          "--invite-expires",
+          input.expires,
+          "--save-config",
+          out,
+        ],
+        signal,
+      );
+      return readFileSync(out, "utf8");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async renamePeer(net: string, name: string, newName: string, signal?: AbortSignal): Promise<void> {
+    this.assertNet(net);
+    if (!isValidName(name) || name === "innernet-server") throw new CliError("no such peer", 400, "invalid_input");
+    if (!isValidName(newName)) throw new CliError("names are a-z, 0-9 and -", 400, "invalid_input");
+    await this.runServer("rename-peer", net, ["--name", name, "--new-name", newName], signal);
+  }
+
+  async setPeerEnabled(net: string, name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    this.assertNet(net);
+    if (!isValidName(name) || name === "innernet-server") throw new CliError("no such peer", 400, "invalid_input");
+    await this.runServer(enabled ? "enable-peer" : "disable-peer", net, ["--name", name], signal);
+  }
+
+  async addGroup(net: string, input: { name: string; cidr: string; parent: string }, signal?: AbortSignal): Promise<void> {
+    this.assertNet(net);
+    if (!isValidName(input.name)) throw new CliError("names are a-z, 0-9 and -", 400, "invalid_input");
+    if (!parseCidr(input.cidr)) throw new CliError(`invalid CIDR: ${input.cidr}`, 400, "invalid_input");
+    if (!input.parent.trim()) throw new CliError("parent group is required", 400, "invalid_input");
+    await this.runServer("add-cidr", net, ["--name", input.name, "--cidr", input.cidr, "--parent", input.parent], signal);
+  }
+
+  async renameGroup(net: string, name: string, newName: string, signal?: AbortSignal): Promise<void> {
+    this.assertNet(net);
+    if (!isValidName(name)) throw new CliError("no such group", 400, "invalid_input");
+    if (!isValidName(newName)) throw new CliError("names are a-z, 0-9 and -", 400, "invalid_input");
+    await this.runServer("rename-cidr", net, ["--name", name, "--new-name", newName], signal);
+  }
+
+  async deleteGroup(net: string, name: string, signal?: AbortSignal): Promise<void> {
+    this.assertNet(net);
+    if (!isValidName(name)) throw new CliError("no such group", 400, "invalid_input");
+    const db = this.openDb(net, true);
+    try {
+      const hasAssoc = db
+        .query("SELECT 1 FROM associations a JOIN cidrs c ON c.id IN (a.cidr_id_1, a.cidr_id_2) WHERE c.name = ? LIMIT 1")
+        .get(name);
+      if (hasAssoc) throw new CliError(`remove ${name}'s access first`, 409, "invalid_input");
+    } finally {
+      db.close();
+    }
+    await this.runServer("delete-cidr", net, ["--name", name], signal);
+  }
+
+  async allowAccess(net: string, a: number, b: number): Promise<void> {
+    this.assertNet(net);
+    const [low, high] = a < b ? [a, b] : [b, a];
+    if (low <= 0 || high <= 0 || low === high) throw new CliError("pick two different groups", 400, "invalid_input");
+    const db = this.openDb(net, false);
+    try {
+      const validIds = new Set(
+        (db.query("SELECT id FROM cidrs WHERE parent IS NOT NULL AND name <> 'innernet-server'").all() as Array<{ id: number }>).map((r) =>
+          Number(r.id),
+        ),
+      );
+      if (!validIds.has(low) || !validIds.has(high)) throw new CliError("pick two different groups", 400, "invalid_input");
+      const exists = db
+        .query("SELECT 1 FROM associations WHERE (cidr_id_1 = ? AND cidr_id_2 = ?) OR (cidr_id_1 = ? AND cidr_id_2 = ?) LIMIT 1")
+        .get(low, high, high, low);
+      if (exists) throw new CliError("those two already reach each other", 409, "invalid_input");
+      db.query("INSERT INTO associations (cidr_id_1, cidr_id_2) VALUES (?, ?)").run(low, high);
+    } finally {
+      db.close();
+    }
+  }
+
+  async deleteAccess(net: string, id: number): Promise<void> {
+    this.assertNet(net);
+    const db = this.openDb(net, false);
+    try {
+      db.query("DELETE FROM associations WHERE id = ?").run(id);
+    } finally {
+      db.close();
+    }
   }
 }

@@ -8,7 +8,7 @@ let
     gitea = { name = "git"; landing = "https://git.bresilla.com"; callback = "https://git.bresilla.com/user/oauth2/id/callback"; group = "git"; };
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };
-    s3 = { name = "storage"; landing = "https://storage.bresilla.com"; callback = "https://storage.bresilla.com/rustfs/admin/v3/oidc/callback/default"; group = "s3"; };
+    s3 = { name = "storage"; landing = "https://storage.bresilla.com"; callback = [ "https://storage.bresilla.com/oauth2/callback" "https://storage.bresilla.com/rustfs/admin/v3/oidc/callback/default" ]; group = "s3"; };
     vault = { name = "vault"; landing = "https://vault.bresilla.com"; callback = "https://vault.bresilla.com/identity/connect/oidc-signin"; group = "vault"; };
     net = { name = "net"; landing = "https://net.bresilla.com"; callback = "https://net.bresilla.com/oauth2/callback"; group = "net"; };
     status = { name = "status"; landing = "https://status.bresilla.com"; callback = "https://status.bresilla.com/oauth2/callback"; group = "status"; };
@@ -41,7 +41,7 @@ in {
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 "$d"
-        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} cache-cookie build-cookie net-cookie status-cookie search-cookie work-cookie; do
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie work-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
         for s in ${lib.concatStringsSep " " (builtins.attrNames sites)}; do install -D -m 0600 "$d/$s" "${root "id"}/$s"; done
@@ -50,7 +50,7 @@ in {
         (umask 077; printf 'RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=%s\n' "$(< "$d/s3")" > "${root "s3"}/s3.env")
         install -d -m 0700 "${root "vault"}"
         (umask 077; printf 'SSO_CLIENT_SECRET=%s\n' "$(< "$d/vault")" > "${root "vault"}/vault.env")
-        for pair in cache:cache ci:build status:status search:search work:work; do
+        for pair in cache:cache ci:build s3:s3 status:status search:search work:work; do
           c=''${pair%%:*} s=''${pair#*:}
           install -d -m 0700 "/var/lib/nixos-containers/$c/var/lib/oidc"
           (umask 077; printf 'OAUTH2_PROXY_CLIENT_SECRET=%s\nOAUTH2_PROXY_COOKIE_SECRET=%s\n' \

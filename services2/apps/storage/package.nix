@@ -11,7 +11,9 @@ mkBunWebApp {
   name = "storage";
   appDir = ./.;
   inherit libDir siteUi;
-  extraEnv = pkgs.lib.optionalAttrs (pkgsUnstable ? rustfs-cli) {
+  extraEnv = {
+    MC_BIN = "${pkgs.minio-client}/bin/mc";
+  } // pkgs.lib.optionalAttrs (pkgsUnstable ? rustfs-cli) {
     RC_BIN = "${pkgsUnstable.rustfs-cli}/bin/rc";
   };
 }

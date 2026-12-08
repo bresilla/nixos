@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import VAULT_CSS from "./vault.css" with { type: "text" };
 import { dot, escapeHtml, pill, renderPage, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
 import {
   encodePathSegments,
@@ -18,7 +17,6 @@ import {
   type VaultSnapshot,
 } from "./types";
 
-const VAULT_CSS = readFileSync(join(dirname(import.meta.path), "vault.css"), "utf8");
 
 export interface ViewContext {
   assets: SiteUiAssets;

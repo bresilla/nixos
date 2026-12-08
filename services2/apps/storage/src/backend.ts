@@ -43,7 +43,7 @@ export interface StorageBackend {
   listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]>;
 }
 
-/* Parses both JSON array/object responses and NDJSON lines emitted by rc --json. */
+/* Parses JSON arrays/objects, NDJSON, and multi-line concatenated JSON objects (mc --json / rc --json). */
 export function parseRcJson(stdout: string, label: string): unknown[] {
   const trimmed = stdout.trim();
   if (!trimmed) return [];
@@ -60,14 +60,39 @@ export function parseRcJson(stdout: string, label: string): unknown[] {
     return [];
   } catch {
     const out: unknown[] = [];
-    for (const line of trimmed.split("\n")) {
-      const s = line.trim();
-      if (!s) continue;
-      try {
-        out.push(JSON.parse(s));
-      } catch {
-        throw new CliError(`Invalid JSON from rc ${label}`, 502, "cli_error");
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    let start = -1;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
       }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === "{" || ch === "[") {
+        if (depth === 0) start = i;
+        depth++;
+      } else if (ch === "}" || ch === "]") {
+        depth--;
+        if (depth === 0 && start >= 0) {
+          try {
+            out.push(JSON.parse(trimmed.slice(start, i + 1)));
+          } catch {
+            throw new CliError(`Invalid JSON from ${label}`, 502, "cli_error");
+          }
+          start = -1;
+        }
+      }
+    }
+    if (depth !== 0 || out.length === 0) {
+      throw new CliError(`Invalid JSON from ${label}`, 502, "cli_error");
     }
     return out;
   }
@@ -736,5 +761,398 @@ export class RcCliBackend implements StorageBackend {
         status: String(k.status ?? "enabled"),
         expiration: k.expiration != null ? String(k.expiration) : null,
       }));
+  }
+}
+
+export interface McCliOptions {
+  bin: string;
+  alias: string;
+  publicAlias?: string | null;
+  configDir?: string | null;
+  maxUploadBytes?: number;
+}
+
+function formatUptimeSec(sec: unknown): string {
+  const n = Number(sec ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const d = Math.floor(n / 86400);
+  const h = Math.floor((n % 86400) / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+function parseMcError(stdout: string, stderr: string, fallback: string): CliError {
+  const raw = (stderr || stdout).trim();
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: { message?: string; cause?: { message?: string } } };
+      const msg = parsed.error?.cause?.message || parsed.error?.message;
+      if (msg) return classifyCliError(msg, fallback);
+    } catch {
+      // Fall through to raw text classification.
+    }
+  }
+  return classifyCliError(raw, fallback);
+}
+
+/* Executes pinned minio-client (mc) commands against RustFS S3 and Admin APIs. */
+export class McCliBackend implements StorageBackend {
+  constructor(private readonly opts: McCliOptions) {}
+
+  private env(): Record<string, string> {
+    const out: Record<string, string> = { ...(process.env as Record<string, string>) };
+    if (this.opts.configDir) {
+      out.MC_CONFIG_DIR = this.opts.configDir;
+      out.HOME = this.opts.configDir;
+    }
+    return out;
+  }
+
+  private baseFlags(): string[] {
+    const flags = ["--no-color"];
+    if (this.opts.configDir) flags.push("--config-dir", this.opts.configDir);
+    return flags;
+  }
+
+  private async callJson(args: string[], label: string, signal?: AbortSignal): Promise<unknown[]> {
+    const res = await runCommand({
+      bin: this.opts.bin,
+      args: [...this.baseFlags(), "--json", ...args],
+      env: this.env(),
+      timeoutMs: 25_000,
+      maxBytes: 8 * 1024 * 1024,
+      signal,
+    });
+    if (res.timedOut) throw new CliError(`mc ${label} timed out`, 504, "unavailable");
+    if (res.exitCode !== 0) throw parseMcError(res.stdout, res.stderr, `mc ${label} failed`);
+    return parseRcJson(res.stdout, `mc ${label}`);
+  }
+
+  async listBuckets(signal?: AbortSignal): Promise<BucketSummary[]> {
+    const rows = await this.callJson(["ls", `${this.opts.alias}/`], "ls", signal);
+    const buckets = rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).status === "success"))
+      .map(normalizeBucket)
+      .filter((b) => Boolean(b.name));
+    await Promise.all(
+      buckets.map(async (b) => {
+        try {
+          const duRows = await this.callJson(["du", `${this.opts.alias}/${b.name}`], "du", signal);
+          const du = duRows[0] as Record<string, unknown> | undefined;
+          if (du) {
+            if (typeof du.objects === "number") b.objects = du.objects;
+            if (typeof du.size === "number") b.sizeBytes = du.size;
+          }
+        } catch {
+          // Leave summary metrics null if du fails for a bucket.
+        }
+      }),
+    );
+    return buckets;
+  }
+
+  async getBucketConfig(bucket: string, signal?: AbortSignal): Promise<BucketConfig> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    const target = `${this.opts.alias}/${bucket}`;
+    const [verRows, anonRows, quotaRows, duRows] = await Promise.all([
+      this.callJson(["version", "info", target], "version info", signal).catch(() => []),
+      this.callJson(["anonymous", "get", target], "anonymous get", signal).catch(() => []),
+      this.callJson(["quota", "info", target], "quota info", signal).catch(() => []),
+      this.callJson(["du", target], "du", signal).catch(() => []),
+    ]);
+    const ver = (verRows[0] as Record<string, unknown> | undefined) ?? {};
+    const verObj = (ver.versioning && typeof ver.versioning === "object" ? ver.versioning : ver) as Record<string, unknown>;
+    const anon = (anonRows[0] as Record<string, unknown> | undefined) ?? {};
+    const quota = (quotaRows[0] as Record<string, unknown> | undefined) ?? {};
+    const du = (duRows[0] as Record<string, unknown> | undefined) ?? {};
+    return {
+      name: bucket,
+      versioning: normVersioning(verObj.status ?? ver.versioning),
+      anonymous: normAnonymous(anon.permission ?? anon.policy ?? anon.access),
+      quotaBytes: typeof quota.quota === "number" && quota.quota > 0 ? quota.quota : typeof quota.size === "number" && quota.size > 0 ? quota.size : null,
+      usedBytes: Number(du.size ?? du.usedBytes ?? 0),
+      objects: Number(du.objects ?? du.count ?? 0),
+    };
+  }
+
+  async createBucket(bucket: string, opts?: { versioning?: boolean }, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    const args = ["mb", `${this.opts.alias}/${bucket}`];
+    if (opts?.versioning) args.push("--with-versioning");
+    await this.callJson(args, "mb", signal);
+  }
+
+  async removeBucket(bucket: string, force = false, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    const args = ["rb", `${this.opts.alias}/${bucket}`];
+    if (force) args.push("--force");
+    await this.callJson(args, "rb", signal);
+  }
+
+  async setVersioning(bucket: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    await this.callJson(["version", enabled ? "enable" : "suspend", `${this.opts.alias}/${bucket}`], "version", signal);
+  }
+
+  async setAnonymous(bucket: string, policy: AnonymousPolicy, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    await this.callJson(["anonymous", "set", policy, `${this.opts.alias}/${bucket}`], "anonymous set", signal);
+  }
+
+  async setQuota(bucket: string, quota: string | null, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    const target = `${this.opts.alias}/${bucket}`;
+    if (!quota) {
+      await this.callJson(["quota", "clear", target], "quota clear", signal);
+      return;
+    }
+    if (!isValidQuota(quota)) throw new CliError("Invalid quota size", 400, "invalid_input");
+    await this.callJson(["quota", "set", target, "--size", quota], "quota set", signal);
+  }
+
+  async listObjects(bucket: string, prefix = "", opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    if (!isValidPrefix(prefix)) throw new CliError("Invalid prefix", 400, "invalid_input");
+    const normPrefix = prefix && !prefix.endsWith("/") ? `${prefix}/` : prefix;
+    const target = normPrefix ? `${this.opts.alias}/${bucket}/${normPrefix}` : `${this.opts.alias}/${bucket}/`;
+    const args = ["ls", target];
+    if (opts?.versions) args.push("--versions");
+    const rows = await this.callJson(args, "ls", signal);
+    return rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).status === "success"))
+      .map((r) => normalizeObject(r, normPrefix));
+  }
+
+  async statObject(bucket: string, key: string, signal?: AbortSignal): Promise<ObjectStat> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    const target = `${this.opts.alias}/${bucket}/${key}`;
+    const [rows, tagRows] = await Promise.all([
+      this.callJson(["stat", target], "stat", signal),
+      this.callJson(["tag", "list", target], "tag list", signal).catch(() => []),
+    ]);
+    const first = rows[0] as Record<string, unknown> | undefined;
+    if (!first) throw new CliError(`Object not found: ${bucket}/${key}`, 404, "not_found");
+    const tags: Record<string, string> = {};
+    const t0 = tagRows[0] as Record<string, unknown> | undefined;
+    const tagMap = (t0?.tagset && typeof t0.tagset === "object" ? t0.tagset : t0?.tags) as Record<string, unknown> | undefined;
+    if (tagMap && typeof tagMap === "object") {
+      for (const [k, v] of Object.entries(tagMap)) tags[k] = String(v);
+    }
+    const stat = normalizeStat(bucket, key, first, tags);
+    if (stat.contentType === "application/octet-stream" && stat.metadata["Content-Type"]) {
+      stat.contentType = stat.metadata["Content-Type"];
+    }
+    return stat;
+  }
+
+  downloadObject(bucket: string, key: string, signal?: AbortSignal): ReadableStream<Uint8Array> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    return streamCommand({
+      bin: this.opts.bin,
+      args: [...this.baseFlags(), "cat", `${this.opts.alias}/${bucket}/${key}`],
+      env: this.env(),
+      maxBytes: 100 * 1024 * 1024,
+      signal,
+    });
+  }
+
+  async uploadObject(bucket: string, key: string, body: ReadableStream<Uint8Array> | Uint8Array, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    const res = await pipeCommand({
+      bin: this.opts.bin,
+      args: [...this.baseFlags(), "--quiet", "pipe", `${this.opts.alias}/${bucket}/${key}`],
+      env: this.env(),
+      body,
+      maxInputBytes: this.opts.maxUploadBytes ?? 50 * 1024 * 1024,
+      signal,
+    });
+    if (res.timedOut) throw new CliError("mc pipe timed out", 504, "unavailable");
+    if (res.exitCode !== 0) throw parseMcError(res.stdout, res.stderr, "mc pipe upload failed");
+  }
+
+  async copyObject(srcBucket: string, srcKey: string, dstBucket: string, dstKey: string, move = false, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(srcBucket) || !isValidKey(srcKey) || !isValidBucket(dstBucket) || !isValidKey(dstKey)) {
+      throw new CliError("Invalid copy target", 400, "invalid_input");
+    }
+    await this.callJson(
+      [move ? "mv" : "cp", `${this.opts.alias}/${srcBucket}/${srcKey}`, `${this.opts.alias}/${dstBucket}/${dstKey}`],
+      move ? "mv" : "cp",
+      signal,
+    );
+  }
+
+  async removeObject(bucket: string, key: string, recursive = false, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    const args = ["rm", `${this.opts.alias}/${bucket}/${key}`];
+    if (recursive) args.push("--recursive", "--force");
+    await this.callJson(args, "rm", signal);
+  }
+
+  async setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    const target = `${this.opts.alias}/${bucket}/${key}`;
+    const pairs = Object.entries(tags).map(([k, v]) => `${k}=${v}`);
+    if (!pairs.length) {
+      await this.callJson(["tag", "remove", target], "tag remove", signal);
+      return;
+    }
+    await this.callJson(["tag", "set", target, pairs.join("&")], "tag set", signal);
+  }
+
+  async shareObject(bucket: string, key: string, expire: string, opts?: { upload?: boolean; contentType?: string }, signal?: AbortSignal): Promise<ShareLink> {
+    if (!isValidBucket(bucket) || !isValidKey(key) || !isValidExpire(expire)) {
+      throw new CliError("Invalid share parameters", 400, "invalid_input");
+    }
+    const sub = opts?.upload ? "upload" : "download";
+    const runShare = async (alias: string) => {
+      const args = ["share", sub, "--expire", expire];
+      if (opts?.upload && opts?.contentType) args.push("--content-type", opts.contentType);
+      args.push(`${alias}/${bucket}/${key}`);
+      return this.callJson(args, `share ${sub}`, signal);
+    };
+    let rows: unknown[];
+    if (this.opts.publicAlias && this.opts.publicAlias !== this.opts.alias) {
+      try {
+        rows = await runShare(this.opts.publicAlias);
+      } catch {
+        rows = await runShare(this.opts.alias);
+      }
+    } else {
+      rows = await runShare(this.opts.alias);
+    }
+    const first = (rows[0] as Record<string, unknown> | undefined) ?? {};
+    const url = String(first.share ?? first.url ?? first.presigned_url ?? "");
+    if (!url) throw new CliError("mc share returned no URL", 502, "cli_error");
+    return { url, expires: expire, method: opts?.upload ? "PUT" : "GET" };
+  }
+
+  async clusterInfo(signal?: AbortSignal): Promise<ClusterInfo> {
+    const [infoRows, pingRows] = await Promise.all([
+      this.callJson(["admin", "info", this.opts.alias], "admin info", signal),
+      this.callJson(["ping", "--count", "1", this.opts.alias], "ping", signal).catch(() => []),
+    ]);
+    const wrap = (infoRows[0] as Record<string, unknown> | undefined) ?? {};
+    const info = (wrap.info && typeof wrap.info === "object" ? wrap.info : wrap) as Record<string, unknown>;
+    const backend = (info.backend && typeof info.backend === "object" ? info.backend : {}) as Record<string, unknown>;
+    const rawServers = Array.isArray(info.servers) ? (info.servers as Record<string, unknown>[]) : [];
+    const servers = rawServers.map((s) => {
+      const drives = Array.isArray(s.drives) ? (s.drives as Record<string, unknown>[]) : [];
+      return {
+        endpoint: String(s.endpoint ?? ""),
+        state: String(s.state ?? "online"),
+        uptime: formatUptimeSec(s.uptime),
+        version: String(s.version ?? "—"),
+        drivesOnline: drives.filter((d) => String(d.state ?? "ok") === "ok").length,
+        drivesOffline: drives.filter((d) => String(d.state ?? "ok") !== "ok").length,
+      };
+    });
+    const disks = rawServers.flatMap((s) =>
+      (Array.isArray(s.drives) ? (s.drives as Record<string, unknown>[]) : []).map((d) => ({
+        endpoint: String(s.endpoint ?? d.endpoint ?? ""),
+        path: String(d.path ?? d.drivePath ?? ""),
+        state: String(d.state ?? "ok"),
+        usedBytes: Number(d.usedspace ?? d.usedSpace ?? 0),
+        totalBytes: Number(d.totalspace ?? d.totalSpace ?? 0),
+      })),
+    );
+    let latencyMs: number | null = null;
+    for (const pr of pingRows) {
+      if (!pr || typeof pr !== "object") continue;
+      const rec = pr as Record<string, unknown>;
+      if (rec.serverMap && typeof rec.serverMap === "object") {
+        const first = Object.values(rec.serverMap as Record<string, { avg?: number }>)[0];
+        if (first && typeof first.avg === "number" && first.avg > 0) latencyMs = Number((first.avg / 1e6).toFixed(2));
+      }
+    }
+    const bucketsObj = info.buckets as { count?: number } | undefined;
+    const objectsObj = info.objects as { count?: number } | undefined;
+    const usedBytes = disks.reduce((acc, d) => acc + d.usedBytes, 0);
+    const totalBytes = disks.reduce((acc, d) => acc + d.totalBytes, 0);
+    return {
+      mode: String(info.mode ?? "online"),
+      status: servers.every((s) => s.state === "online") ? "healthy" : "degraded",
+      latencyMs,
+      serversOnline: servers.filter((s) => s.state === "online").length,
+      serversOffline: servers.filter((s) => s.state !== "online").length,
+      drivesOnline: Number(backend.onlineDisks ?? disks.filter((d) => d.state === "ok").length),
+      drivesOffline: Number(backend.offlineDisks ?? disks.filter((d) => d.state !== "ok").length),
+      usedBytes,
+      totalBytes,
+      buckets: Number(bucketsObj?.count ?? 0),
+      objects: Number(objectsObj?.count ?? 0),
+      servers,
+      disks,
+    };
+  }
+
+  async listAccessUsers(signal?: AbortSignal): Promise<AccessUser[]> {
+    const rows = await this.callJson(["admin", "user", "list", this.opts.alias], "admin user list", signal);
+    return rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).accessKey))
+      .map((u) => ({
+        accessKey: String(u.accessKey ?? ""),
+        status: String(u.userStatus ?? u.status ?? "enabled").toLowerCase() === "disabled" ? "disabled" : "enabled",
+        policy: String(u.policyName ?? u.policy ?? ""),
+        groups: Array.isArray(u.memberOf) ? u.memberOf.map((g) => (typeof g === "string" ? g : String((g as { name?: string }).name ?? ""))).filter(Boolean) : [],
+      }));
+  }
+
+  async addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void> {
+    if (!accessKey.trim() || secretKey.length < 8) {
+      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    }
+    await this.callJson(["admin", "user", "add", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
+  }
+
+  async setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "user", enabled ? "enable" : "disable", this.opts.alias, accessKey], "admin user status", signal);
+  }
+
+  async removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void> {
+    await this.callJson(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
+  }
+
+  async listPolicies(signal?: AbortSignal): Promise<AccessPolicy[]> {
+    const rows = await this.callJson(["admin", "policy", "list", this.opts.alias], "admin policy list", signal);
+    return rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).policy))
+      .map((p) => ({ name: String(p.policy ?? p.name ?? ""), summary: "" }));
+  }
+
+  async listGroups(signal?: AbortSignal): Promise<AccessGroup[]> {
+    const rows = await this.callJson(["admin", "group", "list", this.opts.alias], "admin group list", signal);
+    const names = rows.flatMap((r) => {
+      if (!r || typeof r !== "object") return [];
+      const rec = r as Record<string, unknown>;
+      if (Array.isArray(rec.groups)) return rec.groups.map(String);
+      if (typeof rec.group === "string" && rec.group) return [rec.group];
+      return [];
+    });
+    return names.map((name) => ({ name, status: "enabled", members: [], policy: "" }));
+  }
+
+  async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {
+    const rows = await this.callJson(["admin", "accesskey", "list", this.opts.alias], "admin accesskey list", signal);
+    const out: AccessKeyEntry[] = [];
+    for (const r of rows) {
+      if (!r || typeof r !== "object") continue;
+      const rec = r as Record<string, unknown>;
+      const parentUser = String(rec.user ?? "");
+      for (const list of [rec.svcaccs, rec.stsKeys]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list as Record<string, unknown>[]) {
+          if (!item || typeof item !== "object") continue;
+          out.push({
+            accessKey: String(item.accessKey ?? ""),
+            parentUser: String(item.parentUser ?? parentUser),
+            status: String(item.accountStatus ?? item.status ?? "enabled"),
+            expiration: item.expiration != null ? String(item.expiration) : null,
+          });
+        }
+      }
+    }
+    return out;
   }
 }

@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import ID_CSS from "./id.css" with { type: "text" };
 import { dot, escapeHtml, pill, renderPage, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
 import {
   groupCategory,
@@ -14,7 +13,6 @@ import {
   type OAuth2Client,
 } from "./types";
 
-const ID_CSS = readFileSync(join(dirname(import.meta.path), "id.css"), "utf8");
 
 export interface ViewContext {
   assets: SiteUiAssets;

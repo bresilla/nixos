@@ -13,7 +13,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import type { StorageBackend } from "./backend";
-import { FixtureStorageBackend, RcCliBackend } from "./backend";
+import { FixtureStorageBackend, McCliBackend, RcCliBackend } from "./backend";
 import type { AnonymousPolicy } from "./types";
 import { isValidBucket, isValidExpire, isValidKey, isValidPrefix } from "./types";
 import {
@@ -128,6 +128,8 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
 
       /* GET HTML & stream routes */
       if (req.method === "GET") {
+        if (path === "/healthz") return new Response("ok", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+        if (path === "/favicon.svg") return new Response(deps.assets.logo, { status: 200, headers: { "content-type": "image/svg+xml" } });
         if (parts.length === 0) {
           const buckets = await deps.backend.listBuckets(req.signal);
           const q = url.searchParams.get("q") || "";
@@ -380,11 +382,18 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: StorageBackend =
     config.mode === "live"
-      ? new RcCliBackend({
-          bin: process.env.RC_BIN || "",
-          alias: process.env.RC_ALIAS || "storage",
-          configDir: process.env.RC_CONFIG_DIR || null,
-        })
+      ? process.env.MC_BIN
+        ? new McCliBackend({
+            bin: process.env.MC_BIN,
+            alias: process.env.MC_ALIAS || "storage",
+            publicAlias: process.env.MC_PUBLIC_ALIAS || null,
+            configDir: process.env.MC_CONFIG_DIR || null,
+          })
+        : new RcCliBackend({
+            bin: process.env.RC_BIN || "",
+            alias: process.env.RC_ALIAS || "storage",
+            configDir: process.env.RC_CONFIG_DIR || null,
+          })
       : new FixtureStorageBackend(config.fixturesDir);
   serveWebApp(config, createStorageApp({ config, assets, backend, origin: process.env.STORAGE_ORIGIN || undefined }));
 }

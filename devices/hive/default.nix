@@ -29,14 +29,14 @@ in
     cache.enable = true;
     ci.enable = true;
     id.enable = true;
-    s3.enable = true;
     vault.enable = true;
     ca.enable = true;
     net.enable = true;
-    # Tier 1 migrated to services2 (uncomment here & disable in server2 to roll back):
+    # Tier 1 & 2 migrated to services2 (uncomment here & disable in server2 to roll back):
     # status.enable = true;
     # search.enable = true;
     # work.enable = true;
+    # s3.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";
@@ -49,6 +49,7 @@ in
     status.enable = true;
     search.enable = true;
     work.enable = true;
+    s3.enable = true;
   };
 
   # dump's hub, on the cable to nest; the status page edits its target list.

@@ -1,0 +1,239 @@
+{ config, lib, pkgs, pkgsUnstable ? pkgs, ... }:
+let
+  cfg = config.bresilla.services2.s3;
+  siteUi = import ../ui { inherit pkgs; };
+  storageWeb = import ../apps/storage/package.nix {
+    inherit pkgs pkgsUnstable siteUi;
+    libDir = ../lib;
+  };
+  rootEnv = "/var/lib/s3/root.env";
+  mcDir = "/var/lib/s3/mc";
+in {
+  options.bresilla.services2.s3 = {
+    domain = lib.mkOption { type = lib.types.str; };
+    consoleAlias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    proxy = lib.mkOption { type = lib.types.str; };
+    uid = lib.mkOption { type = lib.types.int; };
+    package = lib.mkOption { type = lib.types.package; };
+    login = {
+      issuer = lib.mkOption { type = lib.types.str; };
+      client = lib.mkOption { type = lib.types.str; };
+      envFile = lib.mkOption { type = lib.types.str; description = "oauth2-proxy client and cookie secrets."; };
+      policyClaim = lib.mkOption { type = lib.types.str; default = "s3_policy"; };
+    };
+  };
+
+  config = {
+    users.users.rustfs = { isSystemUser = true; uid = cfg.uid; group = "rustfs"; };
+    users.groups.rustfs.gid = cfg.uid;
+
+    systemd.services.s3-root = {
+      description = "RustFS's root key";
+      before = [ "rustfs.service" "storage-ui-mc-alias.service" ];
+      requiredBy = [ "rustfs.service" "storage-ui-mc-alias.service" ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+      path = [ pkgs.openssl pkgs.coreutils ];
+      script = ''
+        install -d -m 0700 /var/lib/s3
+        [ -s ${rootEnv} ] && exit 0
+        (umask 077; printf 'RUSTFS_ACCESS_KEY=root\nRUSTFS_SECRET_KEY=%s\n' "$(openssl rand -hex 24)" > ${rootEnv})
+      '';
+    };
+
+    systemd.services.rustfs = {
+      description = "RustFS object storage";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.RequiresMountsFor = [ "/srv/s3" ];
+      environment = {
+        RUSTFS_VOLUMES = "/srv/s3";
+        RUSTFS_ADDRESS = "127.0.0.1:9000";
+        RUSTFS_CONSOLE_ENABLE = "false";
+        RUSTFS_BROWSER_REDIRECT_URL = "https://${cfg.domain}";
+        RUSTFS_OBS_LOG_DIRECTORY = "/var/lib/rustfs/logs";
+      };
+      serviceConfig = {
+        Type = "notify";
+        NotifyAccess = "main";
+        User = "rustfs";
+        Group = "rustfs";
+        StateDirectory = "rustfs";
+        EnvironmentFile = [ rootEnv ];
+        ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /srv/s3";
+        ExecStart = lib.getExe cfg.package;
+        LimitNOFILE = 1048576;
+        Restart = "always";
+        RestartSec = "10s";
+        TimeoutStartSec = "60s";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "/srv/s3" ];
+        ProtectHome = true;
+        ProtectClock = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictSUIDSGID = true;
+        RestrictRealtime = true;
+        UMask = "0077";
+      };
+    };
+
+    systemd.services.storage-ui-mc-alias = {
+      description = "Provision loopback mc alias config for storage-web";
+      after = [ "s3-root.service" ];
+      before = [ "storage-ui.service" ];
+      requiredBy = [ "storage-ui.service" ];
+      path = [ pkgs.jq pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        EnvironmentFile = [ rootEnv ];
+        UMask = "0077";
+      };
+      script = ''
+        install -d -m 0700 -o rustfs -g rustfs ${mcDir}
+        jq -n \
+          --arg ak "$RUSTFS_ACCESS_KEY" \
+          --arg sk "$RUSTFS_SECRET_KEY" \
+          --arg pub "https://${cfg.domain}" \
+          '{
+            version: "10",
+            aliases: {
+              storage: { url: "http://127.0.0.1:9000", accessKey: $ak, secretKey: $sk, api: "S3v4", path: "on" },
+              public:  { url: $pub,                    accessKey: $ak, secretKey: $sk, api: "S3v4", path: "on" }
+            }
+          }' > ${mcDir}/config.json.tmp
+        chown rustfs:rustfs ${mcDir}/config.json.tmp
+        chmod 0600 ${mcDir}/config.json.tmp
+        mv -f ${mcDir}/config.json.tmp ${mcDir}/config.json
+      '';
+    };
+
+    systemd.services.storage-ui = {
+      description = "${cfg.domain} web UI";
+      after = [ "rustfs.service" "storage-ui-mc-alias.service" ];
+      wants = [ "rustfs.service" ];
+      wantedBy = [ "multi-user.target" ];
+      environment = {
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8094";
+        STORAGE_ORIGIN = "https://${cfg.domain}";
+        MC_ALIAS = "storage";
+        MC_PUBLIC_ALIAS = "public";
+        MC_CONFIG_DIR = mcDir;
+        HOME = "/tmp";
+      };
+      serviceConfig = {
+        ExecStart = "${storageWeb}/bin/bresilla-storage-web";
+        Restart = "on-failure";
+        User = "rustfs";
+        Group = "rustfs";
+        ReadWritePaths = [ mcDir ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        LockPersonality = true;
+      };
+    };
+
+    systemd.services.oauth2-proxy = {
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig.RestartSec = 10;
+    };
+    services.oauth2-proxy = {
+      enable = true;
+      provider = "oidc";
+      clientID = cfg.login.client;
+      keyFile = cfg.login.envFile;
+      oidcIssuerUrl = cfg.login.issuer;
+      redirectURL = "https://${cfg.domain}/oauth2/callback";
+      httpAddress = "http://127.0.0.1:4180";
+      upstream = [ "http://127.0.0.1:8094" ];
+      email.domains = [ "*" ];
+      reverseProxy = true;
+      trustedProxyIP = [ "127.0.0.1" ];
+      scope = "openid email profile";
+      cookie = { name = "_s3_login"; secure = true; expire = "24h0m0s"; };
+      approvalPrompt = "auto";
+      passBasicAuth = false;
+      extraConfig = {
+        skip-provider-button = true;
+        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
+        code-challenge-method = "S256";
+        oidc-groups-claim = cfg.login.policyClaim;
+        set-xauthrequest = true;
+        insecure-oidc-allow-unverified-email = true;
+      };
+    };
+
+    services.caddy = {
+      enable = true;
+      globalConfig = ''
+        servers {
+          trusted_proxies static ${cfg.proxy}/32
+        }
+      '';
+      virtualHosts."http://:80".extraConfig = ''
+        ${import ../../services/headers.nix}
+        ${lib.optionalString (cfg.consoleAlias != null) ''
+        @oldConsole {
+          host ${cfg.consoleAlias}
+          method GET HEAD
+          path / /-* /rustfs/console /rustfs/console/*
+          not header Authorization *
+          not query X-Amz-Signature=*
+          not query Signature=*
+        }
+        redir @oldConsole https://${cfg.domain}{uri} 302
+        ''}
+        handle /oauth2/* {
+          reverse_proxy 127.0.0.1:4180
+        }
+        handle /rustfs/console* {
+          redir * / 302
+        }
+        @ui {
+          path / /-* /healthz /favicon.svg
+          not header Authorization *
+          not query X-Amz-Signature=*
+          not query Signature=*
+        }
+        handle @ui {
+          route {
+            request_header -X-Forwarded-User
+            request_header -X-Forwarded-Preferred-Username
+            request_header -X-Forwarded-Groups
+            request_header -X-Forwarded-Email
+            forward_auth 127.0.0.1:4180 {
+              uri /oauth2/auth
+              copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+              @out status 401
+              handle_response @out {
+                redir * /oauth2/start?rd={uri}
+              }
+            }
+            reverse_proxy 127.0.0.1:8094
+          }
+        }
+        handle {
+          reverse_proxy 127.0.0.1:9000
+        }
+      '';
+    };
+
+    system.stateVersion = "26.05";
+    networking.firewall.enable = false;
+    networking.useHostResolvConf = false;
+    networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+  };
+}

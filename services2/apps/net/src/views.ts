@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import NET_CSS from "./net.css" with { type: "text" };
 import {
   band,
   btn,
@@ -27,7 +26,6 @@ import {
   type PeerStatusKind,
 } from "./types";
 
-const NET_CSS = readFileSync(join(dirname(import.meta.path), "net.css"), "utf8");
 
 export interface ViewContext {
   assets: SiteUiAssets;

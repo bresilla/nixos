@@ -11,7 +11,7 @@ import {
   loadSiteUi,
   serveWebApp,
 } from "../../../lib";
-import { FixtureNetBackend, NetCliBackend, type NetBackend } from "./backend";
+import { FixtureNetBackend, InnernetServerBackend, NetCliBackend, type NetBackend } from "./backend";
 import { ADMINS_ONLY, type PeerFilter } from "./types";
 import {
   buildHostsExport,
@@ -273,14 +273,23 @@ if (import.meta.main) {
   const nets = (process.env.NET_NAMES || "skynet0").split(/\s+/).filter(Boolean);
   const backend: NetBackend =
     config.mode === "live"
-      ? new NetCliBackend({
-          innernetBin: process.env.NET_BIN || undefined,
-          wgBin: process.env.NET_WG || undefined,
-          nets,
-          configDir: process.env.NET_CONFIG_DIR || undefined,
-          dataDir: process.env.NET_DATA || undefined,
-          backupDir: process.env.NET_BACKUP_DIR || "/var/lib/net-backup",
-        })
+      ? process.env.NET_SERVER
+        ? new InnernetServerBackend({
+            serverBin: process.env.NET_SERVER,
+            wgBin: process.env.NET_WG || undefined,
+            nets,
+            configDir: process.env.NET_CONFIG_DIR || undefined,
+            dataDir: process.env.NET_DATA || "/var/lib/innernet-server",
+            backupDir: process.env.NET_BACKUP_DIR || "/var/lib/net-backup",
+          })
+        : new NetCliBackend({
+            innernetBin: process.env.NET_BIN || undefined,
+            wgBin: process.env.NET_WG || undefined,
+            nets,
+            configDir: process.env.NET_CONFIG_DIR || undefined,
+            dataDir: process.env.NET_DATA || undefined,
+            backupDir: process.env.NET_BACKUP_DIR || "/var/lib/net-backup",
+          })
       : new FixtureNetBackend(config.fixturesDir);
 
   serveWebApp(

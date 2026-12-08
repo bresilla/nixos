@@ -3,5 +3,6 @@
     ./status/host.nix
     ./search/host.nix
     ./work/host.nix
+    ./s3/host.nix
   ];
 }

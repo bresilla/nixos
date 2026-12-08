@@ -20,6 +20,8 @@ in
   # nest pushes dump copies here over SSH (the disk itself is picked on status.bresilla.com).
   bresilla.dump.target = { enable = true; managerKey = nestDump.key; managerFrom = [ (lib.importJSON ../nest/device.json).netbird nestLink.nest ]; };
   bresilla.nix.serveBuilds = true;
+  # The RTX 4080 machine runs Isaac Sim; `way --gpu --x11 isaacsim` shows it on the desktop.
+  bresilla.programs.isaacsim.enable = true;
   bresilla.nix.ciBuilder = { enable = true; cores = 12; maxJobs = 2; jobFeatures = [ "userns" "kvm" ]; };
   fileSystems."/home/bresilla/data/code" = doc "code";
   fileSystems."/home/bresilla/data/data" = doc "data";

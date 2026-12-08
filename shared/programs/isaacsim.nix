@@ -1,7 +1,8 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, bresilla, ... }:
 
 let
   cfg = config.bresilla.programs.isaacsim;
+  root = if cfg.package != null then "${cfg.package}" else cfg.path;
   # NVIDIA's standalone build stays outside the store; this gives it an Ubuntu-like root.
   isaacsim = pkgs.buildFHSEnv {
     name = "isaacsim";
@@ -55,8 +56,9 @@ let
     profile = ''
       export VK_DRIVER_FILES=/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json
       export __EGL_VENDOR_LIBRARY_DIRS=/run/opengl-driver/share/glvnd/egl_vendor.d
+      export OMNICLIENT_HUB_MODE=''${OMNICLIENT_HUB_MODE:-disabled}
     '';
-    runScript = "${cfg.path}/isaac-sim.sh";
+    runScript = "${root}/isaac-sim.sh";
   };
   # NVIDIA's post_install.sh would add a launcher for the bare isaac-sim.sh, outside the wrapper.
   desktopItem = pkgs.makeDesktopItem {
@@ -64,17 +66,22 @@ let
     desktopName = "Isaac Sim";
     comment = "NVIDIA robotics simulator";
     exec = "isaacsim";
-    icon = "${cfg.path}/data/icon/omni.isaac.sim.png";
+    icon = "${root}/data/icon/omni.isaac.sim.png";
     categories = [ "Development" "Science" ];
   };
 in
 {
   options.bresilla.programs.isaacsim = {
     enable = lib.mkEnableOption "NVIDIA Isaac Sim from its standalone build";
+    package = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = bresilla.isaacsim or null;
+      description = "The standalone build from the bresilla cache; null runs the one at path.";
+    };
     path = lib.mkOption {
       type = lib.types.str;
       default = "/pkg/isaacsim/6.2.0";
-      description = "Where the standalone Isaac Sim build is unpacked.";
+      description = "A standalone build unpacked by hand, used while package is null.";
     };
   };
 

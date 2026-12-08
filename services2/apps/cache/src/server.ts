@@ -13,7 +13,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import type { CacheBackend } from "./backend";
-import { CacheCliBackend, FixtureCacheBackend } from "./backend";
+import { AtticServerBackend, FixtureCacheBackend } from "./backend";
 import type { PathRetentionState } from "./types";
 import { CACHE_NAME_RE, PIN_NAME_RE, STORE_PATH_RE } from "./types";
 import {
@@ -162,6 +162,10 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
           return replyPage(renderMaintenancePage(deps.assets, storage, caches, { user: identity.user, isAdmin: admin, here: path, flash }));
         }
 
+        if (path === "/-/new") {
+          return admin ? redirect("/") : needAdmin();
+        }
+
         if (parts[0] === "-" && parts[1] === "cache" && parts.length >= 3 && CACHE_NAME_RE.test(parts[2])) {
           const name = parts[2];
           const tab = parts[3] || "paths";
@@ -170,7 +174,9 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
 
           if (tab === "paths" || parts.length === 3) {
             const stateParam = (url.searchParams.get("state") || "all") as PathRetentionState | "all";
-            const filter = { q: url.searchParams.get("q") || "", state: stateParam, system: url.searchParams.get("system") || "" };
+            const rawPage = Number(url.searchParams.get("page") || "0");
+            const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 0;
+            const filter = { q: url.searchParams.get("q") || "", state: stateParam, system: url.searchParams.get("system") || "", page };
             const list = await deps.backend.listPaths(name, filter, req.signal);
             return replyPage(renderCachePathsPage(deps.assets, cache, list, filter, { user: identity.user, isAdmin: admin, here: path + url.search, flash }));
           }
@@ -204,108 +210,125 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
           return redirect("/", ADMINS_ONLY);
         }
 
-        if (path === "/-/caches") {
-          await deps.backend.createCache(form.name || "", form.visibility !== "private", req.signal);
-          audit({ action: "cache.create", cache: form.name, actor: identity.user, outcome: "ok" });
-          return redirect(`/-/cache/${encodeURIComponent(form.name || "")}`, `created ${form.name}`);
-        }
+        const errorBack =
+          parts[0] === "-" && parts[1] === "cache" && parts[2] && CACHE_NAME_RE.test(parts[2])
+            ? `/-/cache/${encodeURIComponent(parts[2])}${parts[3] === "pin" || parts[3] === "unpin" ? "/pins" : parts[3] === "delete-path" ? "" : "/settings"}`
+            : path === "/-/pins-unpin"
+              ? "/-/pins-view"
+              : path === "/-/token"
+                ? "/-/tokens"
+                : path === "/-/clean" || path === "/-/gc" || path === "/-/gc-all"
+                  ? "/-/maintenance"
+                  : "/";
 
-        if (path === "/-/pins-unpin") {
-          await deps.backend.unpin(form.pin || "", req.signal);
-          audit({ action: "pin.delete", pin: form.pin, actor: identity.user, outcome: "ok" });
-          return redirect("/-/pins-view", `unpinned ${form.pin}`);
-        }
-
-        if (path === "/-/token") {
-          const scope = form.cache || "*";
-          const access = form.access === "push" ? "push" : "pull";
-          const fresh = await deps.backend.mintToken(scope, form.sub || "", access, form.validity || "1y", identity.user!, req.signal);
-          audit({ action: "token.mint", cache: scope, sub: form.sub, access, actor: identity.user, outcome: "ok" });
-          const [{ caches }, tokens] = await Promise.all([
-            deps.backend.overview(true, req.signal),
-            deps.backend.listTokens(undefined, req.signal),
-          ]);
-          return replyPage(
-            renderGlobalTokensPage(
-              deps.assets,
-              { tokens, cacheNames: caches.map((c) => c.name), freshToken: fresh, pinToken: deps.backend.getPinToken() },
-              { user: identity.user, isAdmin: admin, here: "/-/tokens", flash: `minted token for ${form.sub}` },
-            ),
-          );
-        }
-
-        if (path === "/-/clean") {
-          const n = await deps.backend.pruneUnpinned(undefined, req.signal);
-          audit({ action: "cache.prune", deleted: n, actor: identity.user, outcome: "ok" });
-          return redirect("/-/maintenance", `pruned ${n} unpinned build(s)`);
-        }
-
-        if (path === "/-/gc") {
-          const msg = await deps.backend.runGc(req.signal);
-          audit({ action: "cache.gc", actor: identity.user, outcome: "ok" });
-          return redirect("/-/maintenance", msg);
-        }
-
-        if (path === "/-/gc-all") {
-          const n = await deps.backend.pruneUnpinned(undefined, req.signal);
-          const msg = await deps.backend.runGc(req.signal);
-          audit({ action: "cache.gc_all", deleted: n, actor: identity.user, outcome: "ok" });
-          return redirect("/-/maintenance", `pruned ${n} build(s) · ${msg}`);
-        }
-
-        if (parts[0] === "-" && parts[1] === "cache" && parts.length === 4 && CACHE_NAME_RE.test(parts[2])) {
-          const name = parts[2];
-          const action = parts[3];
-          const base = `/-/cache/${encodeURIComponent(name)}`;
-
-          if (action === "delete-path") {
-            await deps.backend.deletePath(name, form.path || "", req.signal);
-            audit({ action: "path.delete", cache: name, path: form.path, actor: identity.user, outcome: "ok" });
-            return redirect(base, "deleted store path");
+        try {
+          if (path === "/-/caches") {
+            await deps.backend.createCache(form.name || "", form.visibility !== "private", req.signal);
+            audit({ action: "cache.create", cache: form.name, actor: identity.user, outcome: "ok" });
+            return redirect(`/-/cache/${encodeURIComponent(form.name || "")}`, `created ${form.name}`);
           }
-          if (action === "pin") {
-            await deps.backend.setPin(form.pin || "", form.path || "", name, req.signal);
-            audit({ action: "pin.set", cache: name, pin: form.pin, actor: identity.user, outcome: "ok" });
-            return redirect(`${base}/pins`, `pinned ${form.pin}`);
-          }
-          if (action === "unpin") {
+
+          if (path === "/-/pins-unpin") {
             await deps.backend.unpin(form.pin || "", req.signal);
-            audit({ action: "pin.delete", cache: name, pin: form.pin, actor: identity.user, outcome: "ok" });
-            return redirect(`${base}/pins`, `unpinned ${form.pin}`);
+            audit({ action: "pin.delete", pin: form.pin, actor: identity.user, outcome: "ok" });
+            return redirect("/-/pins-view", `unpinned ${form.pin}`);
           }
-          if (action === "visibility") {
-            await deps.backend.setVisibility(name, form.public === "1", req.signal);
-            audit({ action: "cache.visibility", cache: name, isPublic: form.public === "1", actor: identity.user, outcome: "ok" });
-            return redirect(`${base}/settings`, "visibility updated");
-          }
-          if (action === "cleanup") {
-            const n = await deps.backend.pruneUnpinned(name, req.signal);
-            audit({ action: "cache.prune", cache: name, deleted: n, actor: identity.user, outcome: "ok" });
-            return redirect(`${base}/settings`, `pruned ${n} unpinned build(s)`);
-          }
-          if (action === "token") {
+
+          if (path === "/-/token") {
+            const scope = form.cache || "*";
             const access = form.access === "push" ? "push" : "pull";
-            const fresh = await deps.backend.mintToken(name, form.sub || "", access, form.validity || "1y", identity.user!, req.signal);
-            audit({ action: "token.mint", cache: name, sub: form.sub, access, actor: identity.user, outcome: "ok" });
-            const [cache, tokens] = await Promise.all([
-              deps.backend.getCache(name, true, req.signal),
-              deps.backend.listTokens(name, req.signal),
+            const fresh = await deps.backend.mintToken(scope, form.sub || "", access, form.validity || "1y", identity.user!, req.signal);
+            audit({ action: "token.mint", cache: scope, sub: form.sub, access, actor: identity.user, outcome: "ok" });
+            const [{ caches }, tokens] = await Promise.all([
+              deps.backend.overview(true, req.signal),
+              deps.backend.listTokens(undefined, req.signal),
             ]);
             return replyPage(
-              renderCacheSettingsPage(deps.assets, cache!, tokens, fresh, {
-                user: identity.user,
-                isAdmin: admin,
-                here: `${base}/settings`,
-                flash: `minted token for ${form.sub}`,
-              }),
+              renderGlobalTokensPage(
+                deps.assets,
+                { tokens, cacheNames: caches.map((c) => c.name), freshToken: fresh, pinToken: deps.backend.getPinToken() },
+                { user: identity.user, isAdmin: admin, here: "/-/tokens", flash: `minted token for ${form.sub}` },
+              ),
             );
           }
-          if (action === "destroy") {
-            if (form.confirm !== name) return redirect(`${base}/settings`, "type the cache name exactly to delete it");
-            await deps.backend.destroyCache(name, req.signal);
-            audit({ action: "cache.destroy", cache: name, actor: identity.user, outcome: "ok" });
-            return redirect("/", `deleted cache ${name}`);
+
+          if (path === "/-/clean") {
+            const n = await deps.backend.pruneUnpinned(undefined, req.signal);
+            audit({ action: "cache.prune", deleted: n, actor: identity.user, outcome: "ok" });
+            return redirect("/-/maintenance", `pruned ${n} unpinned build(s)`);
           }
+
+          if (path === "/-/gc") {
+            const msg = await deps.backend.runGc(req.signal);
+            audit({ action: "cache.gc", actor: identity.user, outcome: "ok" });
+            return redirect("/-/maintenance", msg);
+          }
+
+          if (path === "/-/gc-all") {
+            const n = await deps.backend.pruneUnpinned(undefined, req.signal);
+            const msg = await deps.backend.runGc(req.signal);
+            audit({ action: "cache.gc_all", deleted: n, actor: identity.user, outcome: "ok" });
+            return redirect("/-/maintenance", `pruned ${n} build(s) · ${msg}`);
+          }
+
+          if (parts[0] === "-" && parts[1] === "cache" && parts.length === 4 && CACHE_NAME_RE.test(parts[2])) {
+            const name = parts[2];
+            const action = parts[3];
+            const base = `/-/cache/${encodeURIComponent(name)}`;
+
+            if (action === "delete-path") {
+              await deps.backend.deletePath(name, form.path || "", req.signal);
+              audit({ action: "path.delete", cache: name, path: form.path, actor: identity.user, outcome: "ok" });
+              return redirect(base, "deleted store path");
+            }
+            if (action === "pin") {
+              await deps.backend.setPin(form.pin || "", form.path || "", name, req.signal);
+              audit({ action: "pin.set", cache: name, pin: form.pin, actor: identity.user, outcome: "ok" });
+              return redirect(`${base}/pins`, `pinned ${form.pin}`);
+            }
+            if (action === "unpin") {
+              await deps.backend.unpin(form.pin || "", req.signal);
+              audit({ action: "pin.delete", cache: name, pin: form.pin, actor: identity.user, outcome: "ok" });
+              return redirect(`${base}/pins`, `unpinned ${form.pin}`);
+            }
+            if (action === "visibility") {
+              await deps.backend.setVisibility(name, form.public === "1", req.signal);
+              audit({ action: "cache.visibility", cache: name, isPublic: form.public === "1", actor: identity.user, outcome: "ok" });
+              return redirect(`${base}/settings`, "visibility updated");
+            }
+            if (action === "cleanup") {
+              const n = await deps.backend.pruneUnpinned(name, req.signal);
+              audit({ action: "cache.prune", cache: name, deleted: n, actor: identity.user, outcome: "ok" });
+              return redirect(`${base}/settings`, `pruned ${n} unpinned build(s)`);
+            }
+            if (action === "token") {
+              const access = form.access === "push" ? "push" : "pull";
+              const fresh = await deps.backend.mintToken(name, form.sub || "", access, form.validity || "1y", identity.user!, req.signal);
+              audit({ action: "token.mint", cache: name, sub: form.sub, access, actor: identity.user, outcome: "ok" });
+              const [cache, tokens] = await Promise.all([
+                deps.backend.getCache(name, true, req.signal),
+                deps.backend.listTokens(name, req.signal),
+              ]);
+              return replyPage(
+                renderCacheSettingsPage(deps.assets, cache!, tokens, fresh, {
+                  user: identity.user,
+                  isAdmin: admin,
+                  here: `${base}/settings`,
+                  flash: `minted token for ${form.sub}`,
+                }),
+              );
+            }
+            if (action === "destroy") {
+              if (form.confirm !== name) return redirect(`${base}/settings`, "type the cache name exactly to delete it");
+              await deps.backend.destroyCache(name, req.signal);
+              audit({ action: "cache.destroy", cache: name, actor: identity.user, outcome: "ok" });
+              return redirect("/", `deleted cache ${name}`);
+            }
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          audit({ action: "post", path, actor: identity.user, outcome: "error", error: msg });
+          return redirect(errorBack, `Error: ${msg}`);
         }
       }
 
@@ -319,24 +342,31 @@ if (import.meta.main) {
   const defaultFixtures = resolve(dirname(import.meta.path), "..", "fixtures");
   const config = loadBaseConfig("cache", DEFAULT_PORT, defaultFixtures);
   const assets = loadSiteUi(config.siteUiDir);
-  const backend: CacheBackend =
-    config.mode === "live"
-      ? new CacheCliBackend({
-          pinBin: process.env.CACHE_PIN_BIN || "",
-          pinsFile: process.env.CACHE_PINS_FILE || "/var/lib/atticd/pins.json",
-          atticBin: process.env.ATTIC_BIN || null,
-          atticConfig: process.env.ATTIC_CONFIG || null,
-          pinToken: process.env.CACHE_PIN_TOKEN || "",
-        })
-      : new FixtureCacheBackend(config.fixturesDir);
+  let backend: CacheBackend;
+  if (config.mode === "live") {
+    const live = new AtticServerBackend({
+      dbPath: process.env.CACHE_DB || "/var/lib/atticd/server.db",
+      uiDbPath: process.env.CACHE_UI_DB || "/var/lib/atticd/ui.db",
+      pinsFile: process.env.CACHE_PINS_FILE || "/var/lib/atticd/pins.json",
+      apiUrl: process.env.CACHE_API || "http://127.0.0.1:8081",
+      atticadmCmd: process.env.CACHE_ATTICADM || "",
+      gcCmd: process.env.CACHE_GC || "",
+      pinToken: process.env.CACHE_PIN_TOKEN || "",
+    });
+    live.startPinMirror();
+    backend = live;
+  } else {
+    backend = new FixtureCacheBackend(config.fixturesDir);
+  }
+  const publicUrl = process.env.CACHE_URL || "https://cache.bresilla.com";
   serveWebApp(
     config,
     createCacheApp({
       config,
       assets,
       backend,
-      publicUrl: process.env.CACHE_URL || "https://cache.bresilla.com",
-      origin: process.env.CACHE_ORIGIN || undefined,
+      publicUrl,
+      origin: process.env.CACHE_ORIGIN || publicUrl,
     }),
   );
 }

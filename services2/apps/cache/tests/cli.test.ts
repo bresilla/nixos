@@ -1,127 +1,209 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { CliError } from "../../../lib";
-import { CacheCliBackend } from "../src/backend";
+import { AtticServerBackend, extractPublicKey } from "../src/backend";
 
-const cliEntry = resolve(dirname(import.meta.path), "../src/cli.ts");
+function seedAtticDb(dbPath: string): void {
+  const db = new Database(dbPath, { create: true });
+  db.exec(`
+    CREATE TABLE "cache" (
+      "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "name" varchar(50) NOT NULL UNIQUE,
+      "keypair" varchar NOT NULL,
+      "is_public" boolean NOT NULL,
+      "store_dir" varchar NOT NULL,
+      "priority" integer NOT NULL,
+      "upstream_cache_key_names" varchar NOT NULL,
+      "created_at" timestamp_with_timezone_text NOT NULL,
+      "deleted_at" timestamp_with_timezone_text NULL,
+      "retention_period" integer NULL
+    );
+    CREATE TABLE "nar" (
+      "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "state" char(1) NOT NULL,
+      "nar_hash" varchar NOT NULL,
+      "nar_size" bigint NOT NULL,
+      "compression" varchar NOT NULL,
+      "num_chunks" integer NOT NULL DEFAULT 1,
+      "holders_count" integer NOT NULL DEFAULT 0,
+      "created_at" timestamp_with_timezone_text NOT NULL,
+      "completeness_hint" boolean NOT NULL DEFAULT TRUE
+    );
+    CREATE TABLE "object" (
+      "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "cache_id" bigint NOT NULL,
+      "nar_id" bigint NOT NULL,
+      "store_path_hash" varchar(32) NOT NULL,
+      "store_path" varchar NOT NULL,
+      "references" varchar NOT NULL,
+      "system" varchar,
+      "deriver" varchar,
+      "sigs" varchar NOT NULL,
+      "ca" varchar,
+      "created_at" timestamp_with_timezone_text NOT NULL,
+      "last_accessed_at" timestamp_with_timezone_text NULL,
+      "created_by" varchar NULL
+    );
+    CREATE TABLE "chunk" (
+      "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "state" char(1) NOT NULL,
+      "chunk_hash" varchar NOT NULL,
+      "chunk_size" bigint NOT NULL,
+      "file_hash" varchar NULL,
+      "file_size" bigint NULL,
+      "compression" varchar NOT NULL,
+      "remote_file" varchar NOT NULL,
+      "remote_file_id" varchar NOT NULL UNIQUE,
+      "holders_count" integer NOT NULL DEFAULT 0,
+      "created_at" timestamp_with_timezone_text NOT NULL
+    );
+  `);
 
-function makePinWrapper(dir: string): string {
-  const bin = join(dir, "cache-pin");
-  writeFileSync(bin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliEntry)} "$@"\n`, "utf8");
-  chmodSync(bin, 0o755);
-  return bin;
+  const rawKey = Buffer.concat([Buffer.alloc(32, 0x11), Buffer.alloc(32, 0x22)]).toString("base64");
+  db.query(
+    `INSERT INTO cache (id, name, keypair, is_public, store_dir, priority, upstream_cache_key_names, created_at)
+     VALUES (1, 'bresilla', ?, 1, '/nix/store', 41, '["cache.nixos.org-1"]', '2026-12-01T00:00:00Z')`,
+  ).run(`bresilla:${rawKey}`);
+
+  db.exec(`
+    INSERT INTO nar (id, state, nar_hash, nar_size, compression, created_at) VALUES
+      (1, 'V', 'h1', 1024, 'zstd', '2026-12-07T10:00:00Z'),
+      (2, 'V', 'h2', 512, 'zstd', '2026-12-07T10:00:00Z'),
+      (3, 'V', 'h3', 2048, 'zstd', '2026-11-01T10:00:00Z');
+    INSERT INTO object (id, cache_id, nar_id, store_path_hash, store_path, "references", system, sigs, created_at) VALUES
+      (1, 1, 1, 'aaaa1111bbbb2222cccc3333dddd4444', '/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2', '["/nix/store/bbbb1111cccc2222dddd3333eeee4444-dep-1.0"]', NULL, '[]', '2026-12-07T10:00:00Z'),
+      (2, 1, 2, 'bbbb1111cccc2222dddd3333eeee4444', '/nix/store/bbbb1111cccc2222dddd3333eeee4444-dep-1.0', '[]', NULL, '[]', '2026-12-07T10:00:00Z'),
+      (3, 1, 3, '00001111222233334444555566667777', '/nix/store/00001111222233334444555566667777-old-pkg', '[]', 'x86_64-linux', '[]', '2026-11-01T10:00:00Z');
+    INSERT INTO chunk (id, state, chunk_hash, chunk_size, file_size, compression, remote_file, remote_file_id, created_at) VALUES
+      (1, 'V', 'c1', 1000, 800, 'zstd', '{}', 'rf1', '2026-12-07T10:00:00Z'),
+      (2, 'D', 'c2', 1000, 400, 'zstd', '{}', 'rf2', '2026-11-01T10:00:00Z');
+  `);
+  db.close();
 }
 
-function makeMockAttic(dir: string) {
-  const bin = join(dir, "attic");
-  const log = join(dir, "attic.log");
-  const script = `#!/bin/sh
-echo "$*" >> ${JSON.stringify(log)}
-if [ "$1" = "admin" ]; then shift; fi
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -f|--config) shift 2 ;;
-    *) break ;;
-  esac
-done
-case "$1 $2" in
-  "cache list")
-    printf '[{"name":"bresilla","public_key":"bresilla:PUBKEY","is_public":true,"path_count":2,"total_size_bytes":2048,"newest_push":"2026-12-07T10:00:00Z"}]'
-    ;;
-  "cache create")
-    printf '{"name":"%s","public_key":"%s:PUBKEY","is_public":true,"priority":41,"store_dir":"/nix/store","path_count":0,"total_size_bytes":0,"newest_push":null}' "$3" "$3"
-    ;;
-  "cache configure")
-    printf '{"name":"%s","public_key":"%s:PUBKEY","is_public":false,"priority":41,"store_dir":"/nix/store","path_count":0,"total_size_bytes":0,"newest_push":null}' "$3" "$3"
-    ;;
-  "cache destroy")
-    printf '{"name":"%s","deleted":true,"soft_deleted":true}' "$3"
-    ;;
-  "object list")
-    printf '[{"store_path":"/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2","store_path_hash":"aaaa1111bbbb2222cccc3333dddd4444","nar_size_bytes":1024,"system":"x86_64-linux","created_at":"2026-12-07T10:00:00Z","references":[]},{"store_path":"/nix/store/00001111222233334444555566667777-old-pkg","store_path_hash":"00001111222233334444555566667777","nar_size_bytes":1024,"system":"x86_64-linux","created_at":"2026-11-01T10:00:00Z","references":[]}]'
-    ;;
-  "object delete")
-    printf '{"cache":"bresilla","store_path":"%s","deleted":1}' "$4"
-    ;;
-  "object prune")
-    printf '{"cache":"%s","kept":1,"deleted":1,"dry_run":false,"deleted_paths":["/nix/store/00001111222233334444555566667777-old-pkg"]}' "$3"
-    ;;
-  stats*)
-    printf '{"stored_bytes":4096,"valid_chunks":10,"deleted_chunks":2,"nar_count":2,"nar_size_bytes":2048}'
-    ;;
-  gc*)
-    printf 'gc ok'
-    ;;
-  *)
-    echo "unexpected: $*" >&2
-    exit 2
-    ;;
-esac
-`;
-  writeFileSync(bin, script, "utf8");
-  chmodSync(bin, 0o755);
-  return { bin, log };
-}
+describe("apps/cache AtticServerBackend", () => {
+  test("reads atticd SQLite schema, enforces pin closures, calls loopback API + atticadm + GC, and persists tokens", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "attic-server-test-"));
+    const dbPath = join(dir, "server.db");
+    const uiDbPath = join(dir, "ui.db");
+    const pinsFile = join(dir, "pins.json");
+    const admLog = join(dir, "adm.log");
+    const apiCalls: { method: string; path: string; body: string }[] = [];
 
-describe("apps/cache cache-pin + attic CLI backend", () => {
-  test("manages pins via cache-pin and inspects/deletes/prunes/gc via single attic binary", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "cache-pin-test-"));
+    seedAtticDb(dbPath);
+
+    const atticadmBin = join(dir, "atticadm");
+    writeFileSync(atticadmBin, `#!/bin/sh\necho "$*" >> ${JSON.stringify(admLog)}\necho "jwt-test-token"\n`, "utf8");
+    chmodSync(atticadmBin, 0o755);
+
+    const gcBin = join(dir, "attic-gc");
+    writeFileSync(
+      gcBin,
+      `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(dbPath)}); db.exec("DELETE FROM chunk WHERE state = \\x27D\\x27"); db.close();'\n`,
+      "utf8",
+    );
+    chmodSync(gcBin, 0o755);
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const u = new URL(req.url);
+        const body = await req.text();
+        apiCalls.push({ method: req.method, path: u.pathname, body });
+        return new Response("{}", { status: 200 });
+      },
+    });
+
     try {
-      const pinBin = makePinWrapper(dir);
-      const attic = makeMockAttic(dir);
-      const pinsFile = join(dir, "pins.json");
-      const backend = new CacheCliBackend({ pinBin, pinsFile, atticBin: attic.bin, pinToken: "secret" });
+      const backend = new AtticServerBackend({
+        dbPath,
+        uiDbPath,
+        pinsFile,
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        atticadmCmd: `${atticadmBin} -f /etc/atticd.toml`,
+        gcCmd: `${gcBin} -f /etc/atticd.toml --mode garbage-collector-once`,
+        pinToken: "secret-pin",
+        checkUpstream: false,
+      });
 
       const pinnedPath = "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2";
+      const depPath = "/nix/store/bbbb1111cccc2222dddd3333eeee4444-dep-1.0";
       const oldPath = "/nix/store/00001111222233334444555566667777-old-pkg";
-      await backend.setPin("eva-x86_64-linux", pinnedPath);
+
+      await backend.setPin("eva-x86_64-linux", pinnedPath, "bresilla");
 
       const { caches, storage } = await backend.overview(true);
+      expect(caches.length).toBe(1);
       expect(caches[0].name).toBe("bresilla");
-      expect(storage.validChunks).toBe(10);
+      expect(caches[0].publicKey).toBe(extractPublicKey(`bresilla:${Buffer.concat([Buffer.alloc(32, 0x11), Buffer.alloc(32, 0x22)]).toString("base64")}`));
+      expect(caches[0].pinCount).toBe(1);
+      expect(caches[0].unpinnedCount).toBe(1);
+      expect(storage.storedBytes).toBe(800);
+      expect(storage.validChunks).toBe(1);
+      expect(storage.deletedChunks).toBe(1);
+
+      const exported = await backend.exportCachixPins();
+      expect(exported).toEqual([
+        {
+          name: "eva-x86_64-linux",
+          lastRevision: { storePath: pinnedPath },
+          caches: ["bresilla"],
+        },
+      ]);
 
       const paths = await backend.listPaths("bresilla", {});
       expect(paths.counts.pinned).toBe(1);
+      expect(paths.counts.needed).toBe(1);
       expect(paths.counts.unpinned).toBe(1);
+      expect(paths.items.find((i) => i.storePath === depPath)?.system).toBe("x86_64-linux");
+
+      for (const protectedPath of [pinnedPath, depPath]) {
+        try {
+          await backend.deletePath("bresilla", protectedPath);
+          throw new Error("expected CliError");
+        } catch (err) {
+          expect(err).toBeInstanceOf(CliError);
+          expect((err as CliError).statusCode).toBe(409);
+        }
+      }
 
       try {
-        await backend.deletePath("bresilla", pinnedPath);
-        throw new Error("expected CliError");
+        await backend.destroyCache("bresilla");
+        throw new Error("expected pinned destroy block");
       } catch (err) {
         expect(err).toBeInstanceOf(CliError);
         expect((err as CliError).statusCode).toBe(409);
       }
 
-      await backend.deletePath("bresilla", oldPath);
       const pruned = await backend.pruneUnpinned("bresilla");
       expect(pruned).toBe(1);
+      expect(await backend.hasStorePath(oldPath, "bresilla")).toBe(false);
+      expect(await backend.hasStorePath(depPath, "bresilla")).toBe(true);
 
-      const exported = await backend.exportCachixPins();
-      expect(exported[0].lastRevision.storePath).toBe(pinnedPath);
+      const gcMsg = await backend.runGc();
+      expect(gcMsg).toContain("0 deleted chunks left");
 
+      const tok = await backend.mintToken("bresilla", "ci-bot", "push", "1y", "bresilla");
+      expect(tok).toBe("jwt-test-token");
+      const listedTokens = await backend.listTokens("bresilla");
+      expect(listedTokens.length).toBe(1);
+      expect(listedTokens[0].sub).toBe("ci-bot");
+
+      await backend.createCache("staging", false);
+      await backend.setVisibility("staging", true);
       await backend.unpin("eva-x86_64-linux");
-      expect((await backend.listPins()).length).toBe(0);
+      await backend.destroyCache("bresilla");
 
-      await backend.createCache("staging", true);
-      await backend.setVisibility("staging", false);
-      await backend.destroyCache("staging");
-
-      await backend.runGc();
-
-      const calls = readFileSync(attic.log, "utf8");
-      expect(calls).toContain("admin cache list --json");
-      expect(calls).toContain(
-        "admin cache create staging --public=true --store-dir /nix/store --priority 41 --upstream-cache-key-name cache.nixos.org-1 --json",
-      );
-      expect(calls).toContain("admin cache configure staging --public=false --json");
-      expect(calls).toContain("admin cache destroy staging --json");
-      expect(calls).toContain("admin stats --json");
-      expect(calls).toContain(`admin object delete bresilla ${oldPath} --json`);
-      expect(calls).toContain(`admin object prune bresilla --pins-file ${pinsFile} --json`);
-      expect(calls).toContain("admin gc");
+      expect(apiCalls.some((c) => c.method === "POST" && c.path === "/_api/v1/cache-config/staging")).toBe(true);
+      expect(apiCalls.some((c) => c.method === "PATCH" && c.path === "/_api/v1/cache-config/staging")).toBe(true);
+      expect(apiCalls.some((c) => c.method === "DELETE" && c.path === "/_api/v1/cache-config/bresilla")).toBe(true);
+      expect(readFileSync(admLog, "utf8")).toContain("make-token --sub ci-bot --validity 1y --pull=bresilla --push=bresilla");
     } finally {
+      server.stop(true);
       rmSync(dir, { recursive: true, force: true });
     }
   });

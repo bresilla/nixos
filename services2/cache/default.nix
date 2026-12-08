@@ -1,0 +1,305 @@
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.bresilla.services2.cache;
+  siteUi = import ../ui { inherit pkgs; };
+  cacheWeb = import ../apps/cache/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
+  dir = "/var/lib/atticd";
+  storage = "/srv/attic/storage";
+  gcOnce = let
+    cmd = builtins.replaceStrings [ "--mode ${config.services.atticd.mode}" ]
+      [ "--mode garbage-collector-once" ] config.systemd.services.atticd.serviceConfig.ExecStart;
+  in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
+    "attic-gc: could not derive garbage-collection command from atticd ExecStart"; cmd;
+  atticadm = let
+    cmd = builtins.replaceStrings [ "/bin/atticd " "--mode ${config.services.atticd.mode}" ]
+      [ "/bin/atticadm " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
+  in assert lib.assertMsg (lib.hasInfix "/bin/atticadm -f " cmd)
+    "cache-ui: could not derive atticadm command from atticd ExecStart"; cmd;
+  sandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    ProtectProc = "invisible";
+    ProtectClock = true;
+    ProtectHostname = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    CapabilityBoundingSet = "";
+    AmbientCapabilities = "";
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" "~@privileged" ];
+    UMask = "0077";
+  };
+in {
+  options.bresilla.services2.cache = {
+    url = lib.mkOption { type = lib.types.str; };
+    proxy = lib.mkOption { type = lib.types.str; };
+    uid = lib.mkOption { type = lib.types.int; };
+    login = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options = {
+          issuer = lib.mkOption { type = lib.types.str; };
+          client = lib.mkOption { type = lib.types.str; };
+          envFile = lib.mkOption { type = lib.types.str; };
+          adminClaim = lib.mkOption { type = lib.types.str; };
+        };
+      });
+    };
+  };
+
+  config = {
+    services.atticd = {
+      enable = true;
+      environmentFile = "/var/lib/atticd.env";
+      settings = {
+        listen = "127.0.0.1:8081";
+        database.url = "sqlite://${dir}/server.db?mode=rwc";
+        storage = { type = "local"; path = storage; };
+      };
+    };
+
+    users.users.atticd = { isSystemUser = true; inherit (cfg) uid; group = "atticd"; home = dir; };
+    users.groups.atticd.gid = cfg.uid;
+    systemd.services.atticd = {
+      serviceConfig = {
+        DynamicUser = lib.mkForce false;
+        ReadWritePaths = [ dir storage ];
+        ExecStartPre = [
+          "+${pkgs.coreutils}/bin/install -d -o atticd -g atticd -m 0750 ${dir}"
+          "${pkgs.coreutils}/bin/mkdir -p ${storage}"
+        ];
+      };
+      unitConfig.RequiresMountsFor = [ storage ];
+    };
+
+    systemd.services.attic-backup = {
+      serviceConfig = sandbox // {
+        Type = "oneshot";
+        User = "atticd";
+        Group = "atticd";
+        ReadWritePaths = [ dir "/srv/attic/backups" ];
+      };
+      path = [ pkgs.sqlite pkgs.findutils pkgs.coreutils ];
+      script = ''
+        out=/srv/attic/backups/$(date +%F)
+        install -d -m 0700 "$out"
+        sqlite3 ${dir}/server.db ".backup '$out/server.db'"
+        sqlite3 ${dir}/ui.db ".backup '$out/ui.db'"
+        cp -f ${dir}/pins.json "$out/"
+        find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
+      '';
+    };
+    systemd.timers.attic-backup = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = { OnCalendar = "03:30"; Persistent = true; };
+    };
+
+    systemd.services.attic-gc = {
+      after = [ "atticd.service" "network-online.target" ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      startAt = "daily";
+      unitConfig.RequiresMountsFor = [ storage ];
+      environment.RUST_LOG = "info";
+      path = [ pkgs.sqlite pkgs.jq ];
+      serviceConfig = sandbox // {
+        Type = "oneshot";
+        User = "atticd";
+        Group = "atticd";
+        EnvironmentFile = "/var/lib/atticd.env";
+        ReadWritePaths = [ dir storage ];
+      };
+      script = ''
+        if jq -e 'type == "object" and length > 0' ${dir}/pins.json > /dev/null 2>&1; then
+          sqlite3 -cmd ".timeout 30000" ${dir}/server.db <<SQL
+        CREATE TEMP TABLE pinned AS
+          SELECT c.value AS cache, p.value ->> 'storePath' AS path
+          FROM json_each('["bresilla","packages"]') c, json_each(readfile('${dir}/pins.json')) p;
+        CREATE TEMP TABLE kept AS
+          WITH RECURSIVE k(cache_id, path) AS (
+            SELECT o.cache_id, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id
+              JOIN pinned q ON q.path = o.store_path AND q.cache = c.name
+            UNION
+            SELECT k.cache_id, d.store_path FROM k
+              JOIN object p ON p.cache_id = k.cache_id AND p.store_path = k.path
+              JOIN object d ON d.cache_id = k.cache_id
+                AND p."references" LIKE '%' || substr(d.store_path, 12) || '%')
+          SELECT * FROM k;
+        INSERT INTO kept
+          SELECT DISTINCT o.cache_id, o.store_path FROM kept k
+            JOIN object o ON o.cache_id = k.cache_id
+              AND substr(o.store_path, 45) LIKE substr(k.path, 45) || '-%';
+        CREATE TEMP TABLE doomed AS
+          SELECT o.id, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id
+          WHERE c.name IN ('bresilla', 'packages')
+            AND EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id)
+            AND NOT EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id AND path = o.store_path)
+            AND julianday(replace(substr(o.created_at, 1, 19), 'T', ' ')) < julianday('now', '-1 day');
+        SELECT 'unpinned, deleting: ' || substr(store_path, 12) FROM doomed;
+        DELETE FROM object WHERE id IN (SELECT id FROM doomed);
+        SQL
+        else
+          echo "no pins; skipping the unpinned cleanup"
+        fi
+
+        for pass in $(seq 1 200); do
+          ${gcOnce}
+          left=$(sqlite3 -cmd ".timeout 30000" ${dir}/server.db "SELECT COUNT(*) FROM chunk WHERE state = 'D'")
+          echo "pass $pass: $left deleted chunks left"
+          [ "$left" -eq 0 ] && break
+        done
+      '';
+    };
+
+    systemd.services.cache-ui = {
+      description = "${cfg.url} web UI";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "atticd.service" ];
+      unitConfig.RequiresMountsFor = [ storage ];
+      environment = {
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8082";
+        CACHE_DB = "${dir}/server.db";
+        CACHE_UI_DB = "${dir}/ui.db";
+        CACHE_PINS_FILE = "${dir}/pins.json";
+        CACHE_URL = cfg.url;
+        CACHE_ORIGIN = cfg.url;
+        CACHE_API = "http://127.0.0.1:8081";
+        CACHE_ATTICADM = atticadm;
+        CACHE_GC = gcOnce;
+        HOME = "/tmp";
+      };
+      serviceConfig = {
+        ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
+        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/atticd.env" ];
+        User = "atticd";
+        Group = "atticd";
+        Restart = "on-failure";
+        ReadWritePaths = [ dir storage ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        LockPersonality = true;
+        UMask = "0077";
+      };
+    };
+
+    systemd.services.caddy.serviceConfig = sandbox // { ProtectSystem = lib.mkForce "strict"; };
+
+    services.caddy = {
+      enable = true;
+      globalConfig = ''
+        servers {
+          trusted_proxies static ${cfg.proxy}/32
+        }
+      '';
+      virtualHosts."http://:8080".extraConfig = let
+        strip = ''
+          request_header -X-Forwarded-User
+          request_header -X-Forwarded-Preferred-Username
+          request_header -X-Forwarded-Groups
+          request_header -X-Forwarded-Email
+        '';
+        who = lib.optionalString (cfg.login != null) ''
+          forward_auth 127.0.0.1:4180 {
+            uri /oauth2/auth
+            copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+            handle_response {
+            }
+          }
+        '';
+      in ''
+        ${import ../../services/headers.nix}
+        @pinsApi path /-/pins /-/pins/*
+        handle @pinsApi {
+          route {
+            ${strip}
+            reverse_proxy 127.0.0.1:8082
+          }
+        }
+        handle /health {
+          reverse_proxy 127.0.0.1:8082
+        }
+        handle /oauth2/* {
+          reverse_proxy 127.0.0.1:4180
+        }
+        @page {
+          path / /-/*
+          not path /-/pins /-/pins/*
+        }
+        handle @page {
+          route {
+            ${strip}
+            ${who}
+            reverse_proxy 127.0.0.1:8082
+          }
+        }
+        @tunnel header Host ${lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url)}
+        handle @tunnel {
+          reverse_proxy 127.0.0.1:8081 {
+            header_up X-Forwarded-Proto https
+          }
+        }
+        handle {
+          reverse_proxy 127.0.0.1:8081
+        }
+      '';
+    };
+
+    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      after = [ "network-online.target" "resolvconf.service" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig.RestartSec = 10;
+    };
+
+    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      enable = true;
+      provider = "oidc";
+      clientID = cfg.login.client;
+      keyFile = cfg.login.envFile;
+      oidcIssuerUrl = cfg.login.issuer;
+      redirectURL = "${cfg.url}/oauth2/callback";
+      httpAddress = "http://127.0.0.1:4180";
+      upstream = [ "http://127.0.0.1:8082" ];
+      email.domains = [ "*" ];
+      reverseProxy = true;
+      trustedProxyIP = [ "127.0.0.1" ];
+      scope = "openid email profile";
+      cookie = { name = "_cache_login"; secure = true; expire = "336h0m0s"; };
+      approvalPrompt = "auto";
+      passBasicAuth = false;
+      extraConfig = {
+        skip-provider-button = true;
+        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
+        code-challenge-method = "S256";
+        oidc-groups-claim = cfg.login.adminClaim;
+        set-xauthrequest = true;
+        insecure-oidc-allow-unverified-email = true;
+      };
+    };
+
+    system.stateVersion = "26.05";
+    networking.firewall.enable = false;
+    networking.useHostResolvConf = false;
+    networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+  };
+}

@@ -4,5 +4,6 @@
     ./search/host.nix
     ./work/host.nix
     ./s3/host.nix
+    ./cache/host.nix
   ];
 }

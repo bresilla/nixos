@@ -215,14 +215,16 @@ export function renderCachePathsPage(
 ): string {
   const e = escapeHtml;
   const base = `/-/cache/${encodeURIComponent(cache.name)}`;
-  const buildHref = (next: Partial<typeof filter>) => {
+  const buildHref = (next: Partial<typeof filter> & { page?: number }) => {
     const p = new URLSearchParams();
     const q = next.q ?? filter.q;
     const st = next.state ?? filter.state;
     const sys = next.system ?? filter.system;
+    const pg = next.page ?? 0;
     if (q) p.set("q", q);
     if (st && st !== "all") p.set("state", st);
     if (sys) p.set("system", sys);
+    if (pg > 0) p.set("page", String(pg));
     const qs = p.toString();
     return qs ? `${base}?${qs}` : base;
   };
@@ -287,7 +289,14 @@ export function renderCachePathsPage(
 
   const head = ["Store path", "Retention", "System", "NAR size", "Pushed", ...(ctx.isAdmin ? [""] : [])];
   const listing = rows.length ? table(head, rows, [3]) : '<div class=empty>No store paths match this filter.</div>';
-  const body = cacheWorkspaceBand(assets, cache, "paths", ctx.isAdmin) + toolbar + pills + section("Store paths", listing, undefined, `${list.total} shown`);
+  const curPage = list.page ?? 0;
+  const totalPages = list.totalPages ?? 1;
+  const pager =
+    totalPages > 1
+      ? `<div class=pager>${curPage > 0 ? `<a href="${e(buildHref({ page: curPage - 1 }))}">← Newer</a>` : "<span></span>"}<span class=mute>page ${curPage + 1} of ${totalPages}</span>${curPage + 1 < totalPages ? `<a href="${e(buildHref({ page: curPage + 1 }))}">Older →</a>` : "<span></span>"}</div>`
+      : "";
+  const note = totalPages > 1 ? `${list.total} found · page ${curPage + 1} of ${totalPages}` : `${list.total} shown`;
+  const body = cacheWorkspaceBand(assets, cache, "paths", ctx.isAdmin) + toolbar + pills + section("Store paths", listing, undefined, note) + pager;
   return renderCacheShell(assets, { ...ctx, title: `${cache.name} · paths`, active: "caches", body });
 }
 

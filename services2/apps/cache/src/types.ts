@@ -76,6 +76,8 @@ export interface CacheStorageOverview {
 export interface PathListResult {
   items: StorePathItem[];
   total: number;
+  page?: number;
+  totalPages?: number;
   counts: Record<"all" | PathRetentionState, number>;
   systems: string[];
 }

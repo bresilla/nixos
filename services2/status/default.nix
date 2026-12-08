@@ -47,7 +47,7 @@ in
         STATUS_ORIGIN = "https://${cfg.domain}";
       };
       serviceConfig = {
-        ExecStart = "${statusWeb}/bin/status-web";
+        ExecStart = "${statusWeb}/bin/bresilla-status-web";
         Restart = "on-failure";
         User = "status";
         Group = "status";
@@ -57,7 +57,7 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
       };
     };

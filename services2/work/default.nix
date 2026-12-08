@@ -178,7 +178,7 @@ in
       };
       serviceConfig = {
         EnvironmentFile = "${state}/web-ui.env";
-        ExecStart = "${workWeb}/bin/work-web";
+        ExecStart = "${workWeb}/bin/bresilla-work-web";
         Restart = "on-failure";
         User = "work";
         Group = "work";

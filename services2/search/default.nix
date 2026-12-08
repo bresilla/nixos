@@ -117,9 +117,9 @@ in
         SEARCH_MODEL = cfg.model;
       };
       serviceConfig = sandbox // {
-        ExecStart = "${searchWeb}/bin/search-web";
+        ExecStart = "${searchWeb}/bin/bresilla-search-web";
         Restart = "on-failure";
-        RestrictAddressFamilies = [ "AF_INET" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
       };
     };
 

@@ -125,7 +125,7 @@ in
       after = [ "work.service" ];
       before = [ "work-ui.service" ];
       requiredBy = [ "work-ui.service" ];
-      path = [ pkgs.openssl pkgs.jq pkgs.coreutils ];
+      path = [ pkgs.openssl pkgs.jq pkgs.coreutils pkgs.gnused pkgs.gawk ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -144,7 +144,7 @@ in
         fi
         raw=$(sed -n 's/^WORK_TOKEN=//p' "$envf")
         digest=$(printf '%s' "$raw" | sha256sum | awk '{print $1}')
-        [ -s "$secf" ] || printf '{"next_token_id":1,"tokens":[]}\n' > "$secf"
+        [ -s "$secf" ] || printf '{"settings":{},"next_token_id":1,"tokens":[]}\n' > "$secf"
         if ! jq -e --arg h "$digest" '.tokens[]? | select(.hash == $h)' "$secf" > /dev/null; then
           now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           jq --arg h "$digest" --arg now "$now" '
@@ -169,12 +169,17 @@ in
       after = [ "work.service" "work-ui-token.service" ];
       wants = [ "work.service" ];
       wantedBy = [ "multi-user.target" ];
+      path = [ pkgs.curl pkgs.git ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8099";
         WORK_DOMAIN = cfg.domain;
         WORK_ORIGIN = "https://${cfg.domain}";
         WORK_SERVER = "http://127.0.0.1:8098";
+        WORK_SECRETS = "${state}/secrets.json";
+        HOME = "/tmp";
+        XDG_DATA_HOME = "/tmp";
+        XDG_CONFIG_HOME = "/tmp";
       };
       serviceConfig = {
         EnvironmentFile = "${state}/web-ui.env";
@@ -182,6 +187,8 @@ in
         Restart = "on-failure";
         User = "work";
         Group = "work";
+        StateDirectory = "work";
+        StateDirectoryMode = "0700";
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;

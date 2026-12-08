@@ -47,14 +47,14 @@ function writePins(file: string, pins: Record<string, RawPinRecord>): void {
   renameSync(tmp, file);
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const { positional, flags } = parseFlags(process.argv.slice(2));
   const pinsFile = strFlag(flags, "pins-file") || process.env.CACHE_PINS_FILE || "/var/lib/atticd/pins.json";
   const cmd = positional[0] || "";
 
   if (cmd === "list") {
     const pins = readPins(pinsFile);
-    process.stdout.write(`${JSON.stringify({ pins })}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify({ pins })}\n`);
     return 0;
   }
 
@@ -63,7 +63,7 @@ function main(): number {
     const out = Object.entries(pins)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, rec]) => ({ name, lastRevision: { storePath: rec.storePath }, caches: [] as string[] }));
-    process.stdout.write(`${JSON.stringify(out)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);
     return 0;
   }
 
@@ -72,36 +72,38 @@ function main(): number {
     const storePath = strFlag(flags, "path").trim();
     const source: PinSource = strFlag(flags, "source") === "github" ? "github" : "api";
     if (!PIN_NAME_RE.test(name)) {
-      process.stderr.write(`invalid pin name: ${name}\n`);
+      await Bun.write(Bun.stderr, `invalid pin name: ${name}\n`);
       return 1;
     }
     if (!STORE_PATH_RE.test(storePath)) {
-      process.stderr.write(`invalid store path: ${storePath}\n`);
+      await Bun.write(Bun.stderr, `invalid store path: ${storePath}\n`);
       return 1;
     }
     const pins = readPins(pinsFile);
     pins[name] = { storePath, source, updated: new Date().toISOString() };
     writePins(pinsFile, pins);
-    process.stdout.write(`${JSON.stringify({ ok: true, name, pin: pins[name] })}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify({ ok: true, name, pin: pins[name] })}\n`);
     return 0;
   }
 
   if (cmd === "delete") {
     const name = strFlag(flags, "name").trim();
     if (!PIN_NAME_RE.test(name)) {
-      process.stderr.write(`invalid pin name: ${name}\n`);
+      await Bun.write(Bun.stderr, `invalid pin name: ${name}\n`);
       return 1;
     }
     const pins = readPins(pinsFile);
     const existed = name in pins;
     delete pins[name];
     writePins(pinsFile, pins);
-    process.stdout.write(`${JSON.stringify({ ok: true, name, existed })}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify({ ok: true, name, existed })}\n`);
     return 0;
   }
 
-  process.stderr.write("usage: cache-pin <list|export|set|delete> [--pins-file PATH] [--json]\n");
+  await Bun.write(Bun.stderr, "usage: cache-pin <list|export|set|delete> [--pins-file PATH] [--json]\n");
   return 2;
 }
 
-process.exit(main());
+main().then((code) => {
+  process.exitCode = code;
+});

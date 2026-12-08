@@ -113,6 +113,7 @@ in
         SEARCH_GITEA_HOST = cfg.own.giteaHost;
         SEARCH_WORK = cfg.own.work;
         SEARCH_CA = "${../../shared/system/pki/bresilla-root.crt}";
+        NODE_EXTRA_CA_CERTS = "${../../shared/system/pki/bresilla-root.crt}";
         SEARCH_OLLAMA = cfg.ollama;
         SEARCH_MODEL = cfg.model;
       };

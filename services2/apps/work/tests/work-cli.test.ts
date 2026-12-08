@@ -14,36 +14,11 @@ function makeMockWork() {
 echo "$*" >> ${JSON.stringify(logFile)}
 echo "SERVER=$WORK_SERVER HAS_TOKEN=$([ -n "$WORK_TOKEN" ] && echo yes || echo no)" >> ${JSON.stringify(envFile)}
 case "$1 $2" in
-  "server projects")
-    printf '[{"name":"nixos","description":"NixOS fleet","tags":["nix"],"gitea":"bresilla/nixos","version":"26.05","build":"succeeded","todo":1,"doing":0}]'
-    ;;
   "server status")
     printf '◆ work.bresilla.com  logged in\n  server        https://work.bresilla.com\n  projects      1\n  tasks         1 open · 0 doing\n  templates     19\n  skills        6\n  this machine  tron\n'
     ;;
-  "todo list")
-    printf '[{"number":1,"project":"nixos","title":"Test","state":"todo","priority":1}]'
-    ;;
-  "todo add")
-    printf '{"number":2,"project":"nixos","title":"Added","state":"todo","priority":2}'
-    ;;
-  "todo done"|"todo edit"|"todo import"|"plan close"|"plan edit"|"skill install"|"skill update")
+  "skill install"|"skill update")
     echo "ok"
-    ;;
-  "plan list")
-    printf '[{"number":1,"project":"nixos","title":"Plan A","closed":false,"done":0,"total":1}]'
-    ;;
-  "doc list")
-    printf 'README.md\n'
-    ;;
-  "doc show")
-    if [ "$3" = "missing.md" ]; then
-      echo "404 not found" >&2
-      exit 1
-    fi
-    printf '# README\n'
-    ;;
-  "search --json")
-    printf '[{"kind":"project","project":"nixos","title":"nixos","href":"/p/nixos","snippet":"NixOS"}]'
     ;;
   *)
     echo "unexpected: $*" >&2
@@ -57,13 +32,60 @@ esac
 }
 
 describe("apps/work WorkCliBackend", () => {
-  test("passes explicit --project and keeps token in env rather than argv", async () => {
+  test("uses work server API and work CLI with env-scoped credentials and secrets file", async () => {
     const mock = makeMockWork();
+    const secretsFile = join(mock.dir, "secrets.json");
+    const apiLog: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const u = new URL(req.url);
+        if (req.headers.get("authorization") !== "Bearer secret-work-token-value") {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        apiLog.push(`${req.method} ${u.pathname}${u.search}`);
+        if (req.method === "GET" && u.pathname === "/api/projects") {
+          return Response.json([
+            { name: "nixos", description: "NixOS fleet", tags: ["nix"], gitea: "bresilla/nixos", version: "26.05", build: "succeeded", todo: 1, doing: 0 },
+          ]);
+        }
+        if (req.method === "GET" && u.pathname === "/api/projects/nixos/tasks") {
+          return Response.json([{ number: 1, project: "nixos", title: "Test", state: "todo", priority: 1 }]);
+        }
+        if (req.method === "POST" && u.pathname === "/api/projects/nixos/tasks") {
+          return Response.json({ number: 2, project: "nixos", title: "Added", state: "todo", priority: 2 }, { status: 201 });
+        }
+        if (req.method === "PATCH" && u.pathname === "/api/projects/nixos/tasks/1") {
+          return Response.json({ number: 1, project: "nixos", title: "Updated", state: "done", priority: 1 });
+        }
+        if (req.method === "PATCH" && u.pathname === "/api/projects/nixos/plans/1") {
+          return Response.json({ number: 1, project: "nixos", title: "Closed plan", state: "closed" });
+        }
+        if (req.method === "GET" && u.pathname === "/api/docs/nixos") {
+          return Response.json({
+            name: "nixos",
+            updated: "2026-12-08T00:00:00Z",
+            files: [{ path: "README.md", mode: 0o644, size: 9, data: Buffer.from("# README\n").toString("base64") }],
+          });
+        }
+        if (req.method === "GET" && u.pathname === "/api/search") {
+          return Response.json({
+            projects: [{ name: "nixos", namespace: "bresilla", description: "NixOS fleet" }],
+            tasks: [],
+            plans: [],
+            files: [{ kind: "template", name: "c", path: "template.lua", snippet: "C starter" }],
+          });
+        }
+        return Response.json({ error: "not found" }, { status: 404 });
+      },
+    });
     try {
       const backend = new WorkCliBackend({
         bin: mock.bin,
-        serverUrl: "https://work.bresilla.com",
+        serverUrl: `http://127.0.0.1:${server.port}`,
         token: "secret-work-token-value",
+        secretsFile,
       });
 
       const projects = await backend.listProjects();
@@ -82,30 +104,33 @@ describe("apps/work WorkCliBackend", () => {
 
       const doc = await backend.getBundleFile("doc", "nixos", "README.md");
       expect(new TextDecoder().decode(doc!.data)).toBe("# README\n");
+      expect(await backend.getBundleFile("doc", "nixos", "missing.md")).toBeNull();
+
+      const hits = await backend.search("nix");
+      expect(hits.length).toBe(2);
+      expect(hits[1].href).toBe("/templates/c/f/template.lua");
+
+      const minted = await backend.createToken("laptop", "full", 30);
+      expect(minted.startsWith("work_")).toBe(true);
+      const tokens = await backend.listTokens();
+      expect(tokens.length).toBe(1);
+      expect(tokens[0].name).toBe("laptop");
+      await backend.revokeToken(tokens[0].id);
+      expect((await backend.listTokens()).length).toBe(0);
 
       const status = await backend.serverStatus();
       expect(status.templates).toBe(19);
       expect(status.loggedIn).toBe(true);
 
-      try {
-        await backend.getBundleFile("doc", "nixos", "missing.md");
-        throw new Error("expected CliError");
-      } catch (err) {
-        expect(err).toBeInstanceOf(CliError);
-        expect((err as CliError).statusCode).toBe(404);
-      }
-
       const calls = readFileSync(mock.logFile, "utf8");
       expect(calls).not.toContain("secret-work-token-value");
-      expect(calls).toContain("todo list --json --project nixos");
-      expect(calls).toContain("todo done 1 --project nixos");
-      expect(calls).toContain("todo edit 1 --project nixos --title Updated");
-      expect(calls).toContain("plan close 1 --project nixos");
       expect(calls).toContain("skill install https://git.bresilla.com/bresilla/s --all --no-pull --ref main --path skills/a --name a");
-      expect(calls).toContain("doc show README.md --project nixos");
       const envLog = readFileSync(mock.envFile, "utf8");
-      expect(envLog).toContain("SERVER=https://work.bresilla.com HAS_TOKEN=yes");
+      expect(envLog).toContain(`SERVER=http://127.0.0.1:${server.port} HAS_TOKEN=yes`);
+      expect(apiLog).toContain("GET /api/projects?summary=1");
+      expect(apiLog).toContain("PATCH /api/projects/nixos/tasks/1");
     } finally {
+      server.stop(true);
       rmSync(mock.dir, { recursive: true, force: true });
     }
   });

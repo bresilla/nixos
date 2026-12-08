@@ -652,6 +652,7 @@ if (import.meta.main) {
           bin: process.env.WORK_BIN || "",
           serverUrl: process.env.WORK_SERVER || null,
           token: process.env.WORK_TOKEN || null,
+          secretsFile: process.env.WORK_SECRETS || null,
         })
       : new FixtureWorkBackend(config.fixturesDir);
   serveWebApp(config, createWorkApp({ config, assets, backend, domain: process.env.WORK_DOMAIN || "work.bresilla.com", origin: process.env.WORK_ORIGIN || undefined }));

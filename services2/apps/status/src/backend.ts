@@ -140,7 +140,7 @@ export class HiveStatusCliBackend implements StatusBackend {
 
   async snapshot(signal?: AbortSignal): Promise<StatusSnapshot> {
     return runJson<StatusSnapshot>(
-      { bin: this.opts.bin, args: ["snapshot", "--json", ...this.dirArgs()], signal },
+      { bin: this.opts.bin, args: ["snapshot", "--json", ...this.dirArgs()], timeoutMs: 30_000, maxBytes: 16 * 1024 * 1024, signal },
       "hive-status snapshot",
     );
   }
@@ -149,7 +149,10 @@ export class HiveStatusCliBackend implements StatusBackend {
     const args = ["problems", "--json", ...this.dirArgs()];
     if (opts?.host) args.push("--host", opts.host);
     if (opts?.topic) args.push("--topic", opts.topic);
-    return runJson<StatusProblem[]>({ bin: this.opts.bin, args, signal }, "hive-status problems");
+    return runJson<StatusProblem[]>(
+      { bin: this.opts.bin, args, timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024, signal },
+      "hive-status problems",
+    );
   }
 
   async dumpChange(action: "add" | "disk" | "remove" | "forget", form: Record<string, string>, signal?: AbortSignal): Promise<DumpActionReply> {

@@ -145,10 +145,13 @@ export async function runJson<T = unknown>(opts: CommandOptions, label: string):
   const res = await runCommand(opts);
   if (res.timedOut) throw new CliError(`${label} timed out`, 504, "unavailable");
   if (res.exitCode !== 0) throw classifyCliError(res.stderr, `${label} failed`);
+  if (res.truncated) {
+    throw new CliError(`${label} output exceeded ${opts.maxBytes ?? 1_048_576} byte limit`, 502, "cli_error");
+  }
   try {
     return JSON.parse(res.stdout || "null") as T;
   } catch {
-    throw new CliError(`Invalid JSON from ${label}`, 502, "cli_error");
+    throw new CliError(`Invalid JSON from ${label} (${res.stdout.length} bytes)`, 502, "cli_error");
   }
 }
 

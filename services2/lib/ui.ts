@@ -111,7 +111,7 @@ export function chips(labels: readonly string[]): string {
 }
 
 export function escapeHtml(value: string): string {
-  return value
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

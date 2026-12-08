@@ -37,4 +37,36 @@ describe("apps/search hive-search CLI", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("flushes large SearXNG query JSON (>200KB) without truncating stdout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hive-search-large-"));
+    const bigResults = Array.from({ length: 400 }, (_, i) => ({
+      title: `Result ${i} — NixOS documentation`,
+      url: `https://example${i}.org/path/${"a".repeat(200)}`,
+      content: `Detailed description ${i} ${"x".repeat(300)}`,
+      engine: "duckduckgo",
+      engines: ["duckduckgo", "bing"],
+    }));
+    const searx = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/config") {
+          return Response.json({ engines: [{ name: "duckduckgo", enabled: true, categories: ["general"] }] });
+        }
+        return Response.json({ results: bigResults, number_of_results: 400, answers: [], corrections: [], suggestions: [], infoboxes: [], unresponsive_engines: [] });
+      },
+    });
+    try {
+      const bin = makeWrapper(dir);
+      const backend = new HiveSearchCliBackend({ bin, stateDir: dir, engineHost: `127.0.0.1:${searx.port}` });
+      const res = await backend.query({ q: "nixos", category: "general", time: "", page: 1, user: "bresilla" });
+      expect(res.results.length).toBe(400);
+      expect(res.strips.images.length).toBeLessThanOrEqual(16);
+    } finally {
+      searx.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

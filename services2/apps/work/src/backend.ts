@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { classifyCliError, CliError, runCommand, runJson } from "../../../lib";
 import type {
   BundleFile,
@@ -648,9 +648,25 @@ export interface WorkCliOptions {
   bin: string;
   serverUrl?: string | null;
   token?: string | null;
+  secretsFile?: string | null;
 }
 
-/* Runs pinned work CLI commands with explicit --project and env-scoped credentials. */
+interface SecretsStore {
+  settings: Record<string, string>;
+  tokens: Array<{
+    id: number;
+    name: string;
+    hash: string;
+    created: string;
+    used: string;
+    scope: "full" | "read";
+    expires: string;
+    machine: string;
+  }>;
+  next_token_id: number;
+}
+
+/* Talks to the local work server API and pinned work CLI with env-scoped credentials. */
 export class WorkCliBackend implements WorkBackend {
   constructor(private readonly opts: WorkCliOptions) {}
 
@@ -664,57 +680,153 @@ export class WorkCliBackend implements WorkBackend {
   private async execText(args: string[], label: string, signal?: AbortSignal): Promise<string> {
     const res = await runCommand({ bin: this.opts.bin, args, env: this.env(), signal });
     if (res.timedOut) throw new CliError(`work ${label} timed out`, 504, "unavailable");
-    if (res.exitCode !== 0) throw classifyCliError(res.stderr, `work ${label} failed`);
+    if (res.exitCode !== 0) throw classifyCliError(res.stderr || res.stdout, `work ${label} failed`);
     return res.stdout;
   }
 
-  private async execJson<T = unknown>(args: string[], label: string, signal?: AbortSignal): Promise<T> {
-    return runJson<T>({ bin: this.opts.bin, args, env: this.env(), signal }, `work ${label}`);
+  private async api<T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const base = (this.opts.serverUrl || "").replace(/\/+$/, "");
+    if (!base) throw new CliError("WORK_SERVER is not configured", 503, "unavailable");
+    const headers: Record<string, string> = {
+      accept: "application/json",
+      "x-work-machine": "work-web",
+    };
+    if (this.opts.token) headers.authorization = `Bearer ${this.opts.token}`;
+    if (body !== undefined) headers["content-type"] = "application/json";
+
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal,
+      });
+    } catch (err) {
+      throw new CliError(
+        `Could not reach work server (${err instanceof Error ? err.message : "network error"})`,
+        503,
+        "unavailable",
+      );
+    }
+
+    const text = await res.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      const msg =
+        (parsed && typeof parsed === "object" && "error" in parsed && typeof (parsed as { error?: unknown }).error === "string"
+          ? (parsed as { error: string }).error
+          : text.trim()) || `work API ${method} ${path} failed (${res.status})`;
+      if (res.status === 401 || res.status === 403) throw new CliError(msg, res.status, "unauthorized");
+      if (res.status === 404) throw new CliError(msg, 404, "not_found");
+      if (res.status === 400) throw new CliError(msg, 400, "invalid_input");
+      throw new CliError(msg, 502, "cli_error");
+    }
+
+    return parsed as T;
+  }
+
+  private readSecrets(): SecretsStore {
+    const file = this.opts.secretsFile;
+    if (!file || !existsSync(file)) return { settings: {}, tokens: [], next_token_id: 1 };
+    try {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<SecretsStore>;
+      const tokens = Array.isArray(raw.tokens) ? raw.tokens : [];
+      const nextId = typeof raw.next_token_id === "number" ? raw.next_token_id : Math.max(0, ...tokens.map((t) => t.id || 0)) + 1;
+      return {
+        settings: raw.settings && typeof raw.settings === "object" ? raw.settings : {},
+        tokens,
+        next_token_id: nextId,
+      };
+    } catch {
+      return { settings: {}, tokens: [], next_token_id: 1 };
+    }
+  }
+
+  private writeSecrets(store: SecretsStore): void {
+    const file = this.opts.secretsFile;
+    if (!file) throw new CliError("WORK_SECRETS is not configured", 503, "unavailable");
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp.${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, file);
   }
 
   async listProjects(signal?: AbortSignal): Promise<ProjectSummary[]> {
-    const raw = await this.execJson<Record<string, unknown>[] | null>(["server", "projects", "--json"], "server projects", signal);
+    if (!this.opts.serverUrl) {
+      const raw = await runJson<Record<string, unknown>[] | null>(
+        { bin: this.opts.bin, args: ["server", "projects", "--json"], env: this.env(), signal },
+        "work server projects",
+      );
+      return Array.isArray(raw) ? raw.map(normalizeProject) : [];
+    }
+    const raw = await this.api<Record<string, unknown>[]>("GET", "/projects?summary=1", undefined, signal);
     return Array.isArray(raw) ? raw.map(normalizeProject) : [];
   }
 
   async getProject(name: string, signal?: AbortSignal): Promise<ProjectSummary | null> {
-    const all = await this.listProjects(signal);
-    return all.find((p) => p.name === name) ?? null;
+    if (!isValidName(name)) return null;
+    try {
+      const raw = await this.api<Record<string, unknown>>("GET", `/projects/${encodeURIComponent(name)}`, undefined, signal);
+      return normalizeProject(raw);
+    } catch (err) {
+      if (err instanceof CliError && err.statusCode === 404) return null;
+      throw err;
+    }
   }
 
   async saveProject(data: Partial<ProjectSummary> & { name: string }, signal?: AbortSignal): Promise<ProjectSummary> {
-    const args = ["project", "set", data.name];
-    if (data.description) args.push("--description", data.description);
-    if (data.language) args.push("--language", data.language);
-    await this.execText(args, "project set", signal);
-    return (await this.getProject(data.name, signal)) ?? normalizeProject({ name: data.name });
+    const payload: Record<string, unknown> = { name: data.name };
+    if (data.namespace !== undefined) payload.namespace = data.namespace;
+    if (data.language !== undefined) payload.language = data.language;
+    if (data.description !== undefined) payload.description = data.description;
+    if (data.tags !== undefined) payload.tags = data.tags;
+    if (data.remotes !== undefined) payload.remotes = data.remotes;
+    if (data.agents !== undefined) payload.agents = data.agents;
+    const raw = await this.api<Record<string, unknown>>("POST", "/projects", payload, signal);
+    return normalizeProject(raw);
   }
 
   async deleteProject(name: string, signal?: AbortSignal): Promise<void> {
-    await this.execText(["project", "remove", name], "project remove", signal);
+    await this.api("DELETE", `/projects/${encodeURIComponent(name)}`, undefined, signal);
   }
 
   async listImportableRepos(signal?: AbortSignal): Promise<ImportableRepo[]> {
-    const out = await this.execText(["server", "import"], "server import", signal);
-    return out
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.includes("/"))
-      .map((line) => {
-        const [fullName, ...rest] = line.split(/\s+/);
-        const [owner, name] = fullName.split("/");
-        return { fullName, owner, name, description: rest.join(" "), language: "", htmlUrl: `https://git.bresilla.com/${fullName}` };
-      });
+    const raw = await this.api<{ repo: string; description?: string }[]>("GET", "/import", undefined, signal);
+    return (Array.isArray(raw) ? raw : []).map((r) => {
+      const [owner, name] = String(r.repo || "").split("/");
+      return {
+        fullName: r.repo,
+        owner: owner || "",
+        name: name || r.repo,
+        description: r.description || "",
+        language: "",
+        htmlUrl: `https://git.bresilla.com/${r.repo}`,
+      };
+    });
   }
 
   async importRepos(fullNames: string[], signal?: AbortSignal): Promise<string[]> {
     if (!fullNames.length) return [];
-    await this.execText(["server", "import", ...fullNames], "server import", signal);
-    return fullNames;
+    const res = await this.api<{ imported?: string[] }>("POST", "/import", { repos: fullNames }, signal);
+    return Array.isArray(res?.imported) ? res.imported : fullNames;
   }
 
-  async createGiteaRepo(): Promise<void> {
-    throw new CliError("Creating a git.bresilla.com repository requires work server repo CLI support", 501, "cli_error");
+  async createGiteaRepo(project: string, owner: string, isPrivate: boolean, signal?: AbortSignal): Promise<void> {
+    await this.api("POST", `/projects/${encodeURIComponent(project)}/repo`, { owner, private: isPrivate }, signal);
   }
 
   async getProjectBuilds(): Promise<ProjectBuildRun[]> {
@@ -726,34 +838,35 @@ export class WorkCliBackend implements WorkBackend {
   }
 
   async importIssues(project: string, signal?: AbortSignal): Promise<number> {
-    await this.execText(["todo", "import", "--project", project], "todo import", signal);
-    return 1;
+    const res = await this.api<{ imported?: unknown[] }>("POST", `/projects/${encodeURIComponent(project)}/import-issues`, {}, signal);
+    return Array.isArray(res?.imported) ? res.imported.length : 0;
   }
 
   async listTasks(opts?: { project?: string; plan?: number; state?: TaskState | "all" }, signal?: AbortSignal): Promise<TaskItem[]> {
-    const args = ["todo", "list", "--json"];
+    const params = new URLSearchParams();
+    if (opts?.state && opts.state !== "all") params.set("state", opts.state);
+    if (opts?.plan !== undefined) params.set("plan", String(opts.plan));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    let path: string;
     if (opts?.project) {
       if (!isValidName(opts.project)) throw new CliError("Invalid project name", 400, "invalid_input");
-      args.push("--project", opts.project);
+      path = `/projects/${encodeURIComponent(opts.project)}/tasks${qs}`;
     } else {
-      args.push("--all");
+      path = `/tasks${qs}`;
     }
-    if (opts?.plan !== undefined) args.push("--plan", String(opts.plan));
-    if (opts?.state === "done") args.push("--done");
-    else if (opts?.state === "doing") args.push("--doing");
-    const raw = await this.execJson<Record<string, unknown>[] | null>(args, "todo list", signal);
+    const raw = await this.api<Record<string, unknown>[]>("GET", path, undefined, signal);
     return Array.isArray(raw) ? raw.map((t) => normalizeTask(t, opts?.project ?? "")) : [];
   }
 
   async getTask(project: string, num: number, signal?: AbortSignal): Promise<TaskItem> {
-    const raw = await this.execJson<Record<string, unknown>>(["todo", "show", String(num), "--project", project, "--json"], "todo show", signal);
+    const raw = await this.api<Record<string, unknown>>("GET", `/projects/${encodeURIComponent(project)}/tasks/${num}`, undefined, signal);
     return normalizeTask(raw, project);
   }
 
   async addTask(project: string, text: string, defaults?: { plan?: number }, signal?: AbortSignal): Promise<TaskItem> {
-    const tokens = text.trim().split(/\s+/).filter(Boolean);
-    if (defaults?.plan !== undefined && !tokens.some((t) => t.startsWith("+"))) tokens.push(`+${defaults.plan}`);
-    const raw = await this.execJson<Record<string, unknown>>(["todo", "add", "--project", project, "--json", ...tokens], "todo add", signal);
+    const payload: Record<string, unknown> = { quick: text };
+    if (defaults?.plan !== undefined) payload.plan = defaults.plan;
+    const raw = await this.api<Record<string, unknown>>("POST", `/projects/${encodeURIComponent(project)}/tasks`, payload, signal);
     return normalizeTask(raw, project);
   }
 
@@ -763,116 +876,181 @@ export class WorkCliBackend implements WorkBackend {
     fields: { title?: string; notes?: string; state?: TaskState; priority?: number; due?: string; plan?: string; issue?: string },
     signal?: AbortSignal,
   ): Promise<void> {
-    if (fields.state) {
-      const cmd = fields.state === "doing" ? "start" : fields.state === "done" ? "done" : "reopen";
-      await this.execText(["todo", cmd, String(num), "--project", project], `todo ${cmd}`, signal);
-    }
-    const args = ["todo", "edit", String(num), "--project", project];
-    if (fields.title !== undefined && fields.title.trim()) args.push("--title", fields.title.trim());
-    if (fields.notes !== undefined) args.push("--notes", fields.notes);
-    if (fields.priority !== undefined) args.push("--priority", fields.priority >= 2 ? "high" : fields.priority <= 0 ? "low" : "normal");
-    if (fields.due !== undefined) args.push("--due", fields.due || "none");
-    if (fields.plan !== undefined) args.push("--plan", fields.plan || "none");
-    if (fields.issue !== undefined) args.push("--issue", fields.issue || "none");
-    if (args.length > 5) await this.execText(args, "todo edit", signal);
+    const payload: Record<string, unknown> = {};
+    if (fields.title !== undefined && fields.title.trim()) payload.title = fields.title.trim();
+    if (fields.notes !== undefined) payload.notes = fields.notes;
+    if (fields.state !== undefined) payload.state = fields.state;
+    if (fields.priority !== undefined) payload.priority = fields.priority;
+    if (fields.due !== undefined) payload.due = fields.due;
+    if (fields.plan !== undefined) payload.plan = fields.plan;
+    if (fields.issue !== undefined) payload.issue = fields.issue;
+    await this.api("PATCH", `/projects/${encodeURIComponent(project)}/tasks/${num}`, payload, signal);
   }
 
   async deleteTask(project: string, num: number, signal?: AbortSignal): Promise<void> {
-    await this.execText(["todo", "rm", String(num), "--project", project], "todo rm", signal);
+    await this.api("DELETE", `/projects/${encodeURIComponent(project)}/tasks/${num}`, undefined, signal);
   }
 
   async listPlans(project: string, signal?: AbortSignal): Promise<PlanItem[]> {
-    const raw = await this.execJson<Record<string, unknown>[] | null>(["plan", "list", "--project", project, "--json"], "plan list", signal);
+    const raw = await this.api<Record<string, unknown>[]>("GET", `/projects/${encodeURIComponent(project)}/plans`, undefined, signal);
     return Array.isArray(raw) ? raw.map((p) => normalizePlan(p, project)) : [];
   }
 
   async getPlan(project: string, num: number, signal?: AbortSignal): Promise<{ plan: PlanItem; tasks: TaskItem[] }> {
-    const raw = await this.execJson<Record<string, unknown>>(["plan", "show", String(num), "--project", project, "--json"], "plan show", signal);
+    const raw = await this.api<Record<string, unknown>>("GET", `/projects/${encodeURIComponent(project)}/plans/${num}`, undefined, signal);
     const plan = normalizePlan((raw.plan as Record<string, unknown>) ?? raw, project);
     const tasks = Array.isArray(raw.tasks) ? (raw.tasks as Record<string, unknown>[]).map((t) => normalizeTask(t, project)) : [];
     return { plan, tasks };
   }
 
   async addPlan(project: string, title: string, notes = "", signal?: AbortSignal): Promise<PlanItem> {
-    const args = ["plan", "add", "--project", project, "--json", title.trim()];
-    if (notes) args.push("--notes", notes);
-    const raw = await this.execJson<Record<string, unknown>>(args, "plan add", signal);
+    const raw = await this.api<Record<string, unknown>>(
+      "POST",
+      `/projects/${encodeURIComponent(project)}/plans`,
+      { title: title.trim(), notes },
+      signal,
+    );
     return normalizePlan(raw, project);
   }
 
-  async savePlan(project: string, num: number, fields: { title?: string; state?: "open" | "closed"; notes?: string }, signal?: AbortSignal): Promise<void> {
-    if (fields.state) {
-      await this.execText(["plan", fields.state === "closed" ? "close" : "open", String(num), "--project", project], "plan state", signal);
-    }
-    const args = ["plan", "edit", String(num), "--project", project];
-    if (fields.title !== undefined && fields.title.trim()) args.push("--title", fields.title.trim());
-    if (fields.notes !== undefined) args.push("--notes", fields.notes);
-    if (args.length > 5) await this.execText(args, "plan edit", signal);
+  async savePlan(
+    project: string,
+    num: number,
+    fields: { title?: string; state?: "open" | "closed"; notes?: string },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const payload: Record<string, unknown> = {};
+    if (fields.title !== undefined && fields.title.trim()) payload.title = fields.title.trim();
+    if (fields.state !== undefined) payload.state = fields.state;
+    if (fields.notes !== undefined) payload.notes = fields.notes;
+    await this.api("PATCH", `/projects/${encodeURIComponent(project)}/plans/${num}`, payload, signal);
   }
 
   async deletePlan(project: string, num: number, signal?: AbortSignal): Promise<void> {
-    await this.execText(["plan", "rm", String(num), "--project", project], "plan rm", signal);
+    await this.api("DELETE", `/projects/${encodeURIComponent(project)}/plans/${num}`, undefined, signal);
   }
 
   async listBundles(kind: BundleKind, signal?: AbortSignal): Promise<BundleSummary[]> {
-    if (kind === "doc" || kind === "rule") return [];
-    const out = await this.execText([kind, "remote"], `${kind} remote`, signal);
-    return out
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name, ...rest] = line.split(/\s+/);
-        return { kind, name, description: rest.join(" "), filesCount: 0, size: 0, updated: "", hasOrigin: false };
-      });
+    const plural = KINDS[kind].plural;
+    const raw = await this.api<Record<string, unknown>[]>("GET", `/${plural}`, undefined, signal);
+    return (Array.isArray(raw) ? raw : []).map((b) => ({
+      kind,
+      name: String(b.name ?? ""),
+      description: String(b.description ?? ""),
+      filesCount: typeof b.files === "number" ? b.files : Array.isArray(b.files) ? b.files.length : 0,
+      size: Number(b.size ?? 0),
+      updated: String(b.updated ?? ""),
+      hasOrigin: Boolean(b.origin || b.hasOrigin),
+    }));
   }
 
-  async ensureProjectBundle(): Promise<void> {
-    // Handled server-side by work API.
+  async ensureProjectBundle(kind: "doc" | "rule", name: string, signal?: AbortSignal): Promise<void> {
+    const plural = KINDS[kind].plural;
+    await this.api("GET", `/${plural}/${encodeURIComponent(name)}?meta=1`, undefined, signal);
   }
 
   async createBundle(kind: BundleKind, name: string, description: string, signal?: AbortSignal): Promise<BundleSummary> {
     if (kind === "doc" || kind === "rule") throw new CliError("Docs and rules belong to projects", 400, "invalid_input");
-    const args = [kind, "new", name];
-    if (description) args.push(description);
-    await this.execText(args, `${kind} new`, signal);
-    return { kind, name, description, filesCount: 1, size: 0, updated: new Date().toISOString(), hasOrigin: false };
+    if (!isValidName(name)) throw new CliError("Invalid name", 400, "invalid_input");
+    const plural = KINDS[kind].plural;
+    const manifest = KINDS[kind].manifest;
+    const starter = STARTERS[kind](name, description);
+    await this.api(
+      "PUT",
+      `/${plural}/${encodeURIComponent(name)}`,
+      { files: [{ path: manifest, mode: 0o644, data: Buffer.from(starter, "utf8").toString("base64") }] },
+      signal,
+    );
+    return { kind, name, description, filesCount: 1, size: Buffer.byteLength(starter), updated: new Date().toISOString(), hasOrigin: false };
   }
 
-  async renameBundle(): Promise<void> {
-    throw new CliError("Bundle rename requires work CLI support", 501, "cli_error");
+  async renameBundle(kind: BundleKind, oldName: string, newName: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidName(newName)) throw new CliError("Invalid name", 400, "invalid_input");
+    const plural = KINDS[kind].plural;
+    const files = await this.listBundleFiles(kind, oldName, signal);
+    await this.api(
+      "PUT",
+      `/${plural}/${encodeURIComponent(newName)}`,
+      { files: files.map((f) => ({ path: f.path, mode: f.mode, data: Buffer.from(f.data).toString("base64") })) },
+      signal,
+    );
+    await this.api("DELETE", `/${plural}/${encodeURIComponent(oldName)}`, undefined, signal);
   }
 
   async deleteBundle(kind: BundleKind, name: string, signal?: AbortSignal): Promise<void> {
     if (kind === "doc" || kind === "rule") throw new CliError("Docs and rules belong to projects", 400, "invalid_input");
-    await this.execText([kind, "delete", name, "--yes"], `${kind} delete`, signal);
+    const plural = KINDS[kind].plural;
+    await this.api("DELETE", `/${plural}/${encodeURIComponent(name)}`, undefined, signal);
   }
 
   async listBundleFiles(kind: BundleKind, name: string, signal?: AbortSignal): Promise<BundleFile[]> {
-    const args = kind === "doc" ? ["doc", "list", "--project", name] : [kind, kind === "template" ? "files" : "show", name];
-    const out = await this.execText(args, `${kind} files`, signal);
-    return out
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((path) => ({ path, size: 0, mode: 0o644, updated: "", data: new Uint8Array(0) }));
+    const plural = KINDS[kind].plural;
+    const raw = await this.api<{ updated?: string; files?: { path: string; mode?: number; size?: number; data?: string }[] }>(
+      "GET",
+      `/${plural}/${encodeURIComponent(name)}`,
+      undefined,
+      signal,
+    );
+    const updated = String(raw?.updated ?? "");
+    return (Array.isArray(raw?.files) ? raw.files : []).map((f) => {
+      const data = f.data ? new Uint8Array(Buffer.from(f.data, "base64")) : new Uint8Array(0);
+      return {
+        path: String(f.path),
+        size: typeof f.size === "number" ? f.size : data.byteLength,
+        mode: typeof f.mode === "number" ? f.mode : 0o644,
+        updated,
+        data,
+      };
+    });
   }
 
   async getBundleFile(kind: BundleKind, name: string, path: string, signal?: AbortSignal): Promise<BundleFile | null> {
     if (!isValidBundlePath(path)) throw new CliError("Invalid file path", 400, "invalid_input");
-    if (kind !== "doc") return null;
-    const text = await this.execText(["doc", "show", path, "--project", name], "doc show", signal);
-    const data = new TextEncoder().encode(text);
-    return { path, size: data.byteLength, mode: 0o644, updated: "", data };
+    const files = await this.listBundleFiles(kind, name, signal);
+    return files.find((f) => f.path === path) ?? null;
   }
 
-  async saveBundleFile(): Promise<string> {
-    throw new CliError("Direct web file saving requires non-interactive work CLI write command", 501, "cli_error");
+  async saveBundleFile(
+    kind: BundleKind,
+    name: string,
+    path: string,
+    data: Uint8Array,
+    opts: { exec?: boolean; rename?: string } = {},
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const target = opts.rename && opts.rename.trim() ? opts.rename.trim() : path;
+    if (!isValidBundlePath(path) || !isValidBundlePath(target)) throw new CliError("Invalid file path", 400, "invalid_input");
+    const plural = KINDS[kind].plural;
+    let existing: BundleFile[] = [];
+    try {
+      existing = await this.listBundleFiles(kind, name, signal);
+    } catch (err) {
+      if (!(err instanceof CliError && err.statusCode === 404)) throw err;
+    }
+    const prev = existing.find((f) => f.path === path);
+    const mode = opts.exec === undefined ? (prev?.mode ?? 0o644) : opts.exec ? 0o755 : 0o644;
+    const next = existing.filter((f) => f.path !== path && f.path !== target);
+    next.push({ path: target, size: data.byteLength, mode, updated: new Date().toISOString(), data });
+    await this.api(
+      "PUT",
+      `/${plural}/${encodeURIComponent(name)}`,
+      { files: next.map((f) => ({ path: f.path, mode: f.mode, data: Buffer.from(f.data).toString("base64") })) },
+      signal,
+    );
+    return target;
   }
 
   async deleteBundleFile(kind: BundleKind, name: string, path: string, signal?: AbortSignal): Promise<void> {
-    if (kind !== "doc") throw new CliError("File delete via CLI is currently supported for docs", 501, "cli_error");
-    await this.execText(["doc", "rm", path, "--project", name], "doc rm", signal);
+    if (!isValidBundlePath(path)) throw new CliError("Invalid file path", 400, "invalid_input");
+    const plural = KINDS[kind].plural;
+    const existing = await this.listBundleFiles(kind, name, signal);
+    const remaining = existing.filter((f) => f.path !== path);
+    await this.api(
+      "PUT",
+      `/${plural}/${encodeURIComponent(name)}`,
+      { files: remaining.map((f) => ({ path: f.path, mode: f.mode, data: Buffer.from(f.data).toString("base64") })) },
+      signal,
+    );
   }
 
   async importSkillFromGit(url: string, ref: string, subpath: string, customName: string, signal?: AbortSignal): Promise<string[]> {
@@ -889,53 +1067,148 @@ export class WorkCliBackend implements WorkBackend {
   }
 
   async search(query: string, signal?: AbortSignal): Promise<SearchHit[]> {
-    const terms = query.trim().split(/\s+/).filter(Boolean);
-    if (!terms.length) return [];
-    const raw = await this.execJson<Record<string, unknown>[] | null>(["search", "--json", ...terms], "search", signal);
-    return Array.isArray(raw)
-      ? raw.map((h) => ({
-          kind: String(h.kind ?? "hit"),
-          project: h.project != null ? String(h.project) : null,
-          title: String(h.title ?? h.name ?? ""),
-          href: String(h.href ?? h.url ?? "/"),
-          snippet: String(h.snippet ?? h.description ?? ""),
-        }))
-      : [];
+    const q = query.trim();
+    if (q.length < 2) return [];
+    const raw = await this.api<{
+      projects?: { name: string; namespace?: string; description?: string }[];
+      tasks?: { project: string; number: number; title: string; state?: string }[];
+      plans?: { project: string; number: number; title: string; state?: string }[];
+      files?: { kind: BundleKind; name: string; path: string; snippet?: string }[];
+    }>("GET", `/search?q=${encodeURIComponent(q)}`, undefined, signal);
+    const hits: SearchHit[] = [];
+    for (const p of raw?.projects ?? []) {
+      hits.push({
+        kind: "project",
+        project: p.name,
+        title: p.name,
+        href: `/p/${encodeURIComponent(p.name)}`,
+        snippet: p.description || p.namespace || "",
+      });
+    }
+    for (const t of raw?.tasks ?? []) {
+      hits.push({
+        kind: "task",
+        project: t.project,
+        title: t.title,
+        href: `/p/${encodeURIComponent(t.project)}/t/${t.number}`,
+        snippet: `${t.project} #${t.number}${t.state ? ` · ${t.state}` : ""}`,
+      });
+    }
+    for (const l of raw?.plans ?? []) {
+      hits.push({
+        kind: "plan",
+        project: l.project,
+        title: l.title,
+        href: `/p/${encodeURIComponent(l.project)}/plans/${l.number}`,
+        snippet: `${l.project} plan #${l.number}`,
+      });
+    }
+    for (const f of raw?.files ?? []) {
+      const plural = KINDS[f.kind]?.plural ?? `${f.kind}s`;
+      const encPath = f.path.split("/").map(encodeURIComponent).join("/");
+      const href =
+        f.kind === "doc" || (f.kind === "rule" && f.name !== GLOBAL_RULES)
+          ? `/p/${encodeURIComponent(f.name)}/${plural}/f/${encPath}`
+          : `/${plural}/${encodeURIComponent(f.name)}/f/${encPath}`;
+      hits.push({
+        kind: f.kind,
+        project: f.kind === "doc" || f.kind === "rule" ? f.name : null,
+        title: `${f.name}/${f.path}`,
+        href,
+        snippet: f.snippet || "",
+      });
+    }
+    return hits;
   }
 
   async listTokens(): Promise<CliToken[]> {
-    return [];
+    const store = this.readSecrets();
+    return store.tokens.map((t) => ({
+      id: t.id,
+      name: t.name,
+      scope: t.scope === "read" ? "read" : "full",
+      created: t.created || "",
+      used: t.used || "",
+      expires: t.expires || "",
+      machine: t.machine || "",
+    }));
   }
 
-  async createToken(): Promise<string> {
-    throw new CliError("Token minting requires work server token CLI subcommand", 501, "cli_error");
+  async createToken(name: string, scope: "full" | "read", days: number): Promise<string> {
+    const raw = `work_${randomBytes(32).toString("base64url")}`;
+    const digest = createHash("sha256").update(raw, "utf8").digest("hex");
+    const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const expires =
+      days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z") : "";
+    const store = this.readSecrets();
+    const id = store.next_token_id;
+    store.next_token_id = id + 1;
+    store.tokens.push({
+      id,
+      name: name.trim() || "cli",
+      hash: digest,
+      created: now,
+      used: "",
+      scope,
+      expires,
+      machine: "",
+    });
+    this.writeSecrets(store);
+    return raw;
   }
 
-  async revokeToken(): Promise<void> {
-    throw new CliError("Token revocation requires work server token CLI subcommand", 501, "cli_error");
+  async revokeToken(id: number): Promise<void> {
+    const store = this.readSecrets();
+    store.tokens = store.tokens.filter((t) => t.id !== id);
+    this.writeSecrets(store);
   }
 
   async getGiteaTokenLast4(): Promise<string | null> {
-    return null;
+    const tok = this.readSecrets().settings.gitea_token || "";
+    return tok ? tok.slice(-4) : null;
   }
 
-  async setGiteaToken(): Promise<void> {
-    throw new CliError("Gitea token update requires work server config CLI subcommand", 501, "cli_error");
+  async setGiteaToken(token: string): Promise<void> {
+    const store = this.readSecrets();
+    store.settings.gitea_token = token.trim();
+    this.writeSecrets(store);
   }
 
   async serverStatus(signal?: AbortSignal): Promise<WorkServerStatus> {
-    const out = await this.execText(["server", "status"], "server status", signal);
-    const pick = (label: string) => out.match(new RegExp(`^\\s*${label}\\s+(.+)$`, "m"))?.[1]?.trim() || "";
-    const tasksLine = pick("tasks");
+    if (this.opts.bin) {
+      try {
+        const out = await this.execText(["server", "status"], "server status", signal);
+        const pick = (label: string) => out.match(new RegExp(`^\\s*${label}\\s+(.+)$`, "m"))?.[1]?.trim() || "";
+        const tasksLine = pick("tasks");
+        return {
+          server: pick("server") || this.opts.serverUrl || "https://work.bresilla.com",
+          loggedIn: out.includes("logged in"),
+          projects: Number(pick("projects") || 0),
+          openTasks: Number(tasksLine.match(/(\d+)\s+open/)?.[1] || 0),
+          doingTasks: Number(tasksLine.match(/(\d+)\s+doing/)?.[1] || 0),
+          templates: Number(pick("templates") || 0),
+          skills: Number(pick("skills") || 0),
+          machine: pick("this machine") || null,
+        };
+      } catch {
+        // Fall through to API-computed status if work CLI fails.
+      }
+    }
+    const [projects, tasks, templates, skills] = await Promise.all([
+      this.listProjects(signal),
+      this.listTasks({ state: "all" }, signal),
+      this.listBundles("template", signal),
+      this.listBundles("skill", signal),
+    ]);
     return {
-      server: pick("server") || this.opts.serverUrl || "https://work.bresilla.com",
-      loggedIn: out.includes("logged in"),
-      projects: Number(pick("projects") || 0),
-      openTasks: Number(tasksLine.match(/(\d+)\s+open/)?.[1] || 0),
-      doingTasks: Number(tasksLine.match(/(\d+)\s+doing/)?.[1] || 0),
-      templates: Number(pick("templates") || 0),
-      skills: Number(pick("skills") || 0),
-      machine: pick("this machine") || null,
+      server: this.opts.serverUrl || "https://work.bresilla.com",
+      loggedIn: Boolean(this.opts.token),
+      projects: projects.length,
+      openTasks: tasks.filter((t) => t.state === "todo").length,
+      doingTasks: tasks.filter((t) => t.state === "doing").length,
+      templates: templates.length,
+      skills: skills.length,
+      machine: "work-web",
     };
   }
 }

@@ -5,6 +5,8 @@ import { extractReadable, siteOf, verdictFor } from "./answers";
 import type { EngineInfo, ModelResult, OwnItem, PaperResult, QueryPayload, ReadResult, SiteVerdict, UserHistory, UserPrefs, WebResult } from "./types";
 import { defaultPrefs, FEATURES, SITE_TABS } from "./types";
 
+const BOOL_FLAGS = new Set(["json"]);
+
 function parseFlags(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -12,11 +14,15 @@ function parseFlags(argv: string[]): { positional: string[]; flags: Record<strin
     const arg = argv[i];
     if (arg.startsWith("--")) {
       const key = arg.slice(2);
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) flags[key] = true;
-      else {
-        flags[key] = next;
-        i++;
+      if (BOOL_FLAGS.has(key)) {
+        flags[key] = true;
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined) flags[key] = true;
+        else {
+          flags[key] = next;
+          i++;
+        }
       }
     } else {
       positional.push(arg);
@@ -92,12 +98,18 @@ async function validateOllama(raw: string): Promise<{ address: string | null; er
   }
 }
 
-async function askSearx(engineHost: string, path: string, params: Record<string, string | number>): Promise<{ status: number; data: unknown; redirect: string | null }> {
+async function askSearx(
+  engineHost: string,
+  path: string,
+  params: Record<string, string | number>,
+  timeoutMs = 15_000,
+): Promise<{ status: number; data: unknown; redirect: string | null }> {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) qs.set(k, String(v));
   const res = await fetch(`http://${engineHost}${path}?${qs.toString()}`, {
     headers: { accept: "application/json" },
     redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status >= 300 && res.status < 400) {
     return { status: res.status, data: null, redirect: res.headers.get("location") };
@@ -111,6 +123,7 @@ async function fetchOwnRepos(giteaUrl: string, giteaHost: string, q: string): Pr
   try {
     const res = await fetch(`${giteaUrl.replace(/\/+$/, "")}/api/v1/repos/search?q=${encodeURIComponent(q)}&limit=4&sort=updated`, {
       headers: { host: giteaHost, accept: "application/json" },
+      signal: AbortSignal.timeout(2_000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as { data?: { full_name?: string; description?: string }[] };
@@ -128,6 +141,7 @@ async function fetchOwnWork(workUrl: string, tokenFile: string, q: string): Prom
     const token = readFileSync(tokenFile, "utf8").trim();
     const res = await fetch(`${workUrl.replace(/\/+$/, "")}/api/search?q=${encodeURIComponent(q)}`, {
       headers: { authorization: `Bearer ${token}`, "x-work-machine": "search" },
+      signal: AbortSignal.timeout(2_000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as {
@@ -218,26 +232,26 @@ async function main(): Promise<number> {
   };
 
   if (cmd === "engines") {
-    const res = await askSearx(engineHost, "/config", {});
+    const res = await askSearx(engineHost, "/config", {}, 8_000);
     const raw = (res.data as { engines?: { name?: string; enabled?: boolean; categories?: string[] }[] } | null)?.engines ?? [];
     const engines: EngineInfo[] = raw
       .filter((e) => e.name)
       .map((e) => ({ name: e.name!, enabled: Boolean(e.enabled), categories: Array.isArray(e.categories) ? e.categories : [] }));
-    process.stdout.write(`${JSON.stringify(engines)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(engines)}\n`);
     return 0;
   }
 
   if (cmd === "ac") {
     const q = strFlag(flags, "q");
     if (q.length < 2) {
-      process.stdout.write(`${JSON.stringify([q, []])}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify([q, []])}\n`);
       return 0;
     }
-    const res = await askSearx(engineHost, "/autocompleter", { q });
+    const res = await askSearx(engineHost, "/autocompleter", { q }, 4_000);
     const raw = Array.isArray(res.data) ? res.data : [];
     const items = raw.length === 2 && Array.isArray(raw[1]) ? (raw[1] as unknown[]) : raw;
     const clean = items.filter((s): s is string => typeof s === "string" && s.trim().toLowerCase() !== q.trim().toLowerCase());
-    process.stdout.write(`${JSON.stringify([q, clean])}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify([q, clean])}\n`);
     return 0;
   }
 
@@ -245,7 +259,7 @@ async function main(): Promise<number> {
     const sub = positional[1] || "list";
     const user = safeUser(strFlag(flags, "user"));
     if (!user) {
-      process.stdout.write("{}\n");
+      await Bun.write(Bun.stdout, "{}\n");
       return 0;
     }
     const dir = join(stateDir, "sites");
@@ -256,10 +270,10 @@ async function main(): Promise<number> {
       if (act === "raise" || act === "lower" || act === "block") current[site] = act;
       else delete current[site];
       writeJsonAtomic(dir, `${user}.json`, current);
-      process.stdout.write(`${JSON.stringify({ site, act: current[site] ?? null })}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify({ site, act: current[site] ?? null })}\n`);
       return 0;
     }
-    process.stdout.write(`${JSON.stringify(current)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(current)}\n`);
     return 0;
   }
 
@@ -276,7 +290,7 @@ async function main(): Promise<number> {
       if (typeof patch.ollama === "string") {
         const checked = await validateOllama(patch.ollama);
         if (checked.address === null) {
-          process.stderr.write(`${checked.error}\n`);
+          await Bun.write(Bun.stderr, `${checked.error}\n`);
           return 1;
         }
         cur.ollama = checked.address;
@@ -284,7 +298,7 @@ async function main(): Promise<number> {
       if (typeof patch.model === "string") cur.model = patch.model.trim();
       writeJsonAtomic(join(stateDir, "settings"), `${user}.json`, cur);
     }
-    process.stdout.write(`${JSON.stringify(cur)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(cur)}\n`);
     return 0;
   }
 
@@ -303,23 +317,23 @@ async function main(): Promise<number> {
       else if (act === "add" && h.on && q) h.items = [q, ...h.items.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 30);
       writeJsonAtomic(dir, `${user}.json`, h);
     }
-    process.stdout.write(`${JSON.stringify(h)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(h)}\n`);
     return 0;
   }
 
   if (cmd === "models") {
     const checked = await validateOllama(strFlag(flags, "address"));
     if (!checked.address) {
-      process.stdout.write(`${JSON.stringify({ error: checked.error || "no address" })}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify({ error: checked.error || "no address" })}\n`);
       return 0;
     }
     try {
-      const res = await fetch(`${checked.address}/api/tags`);
+      const res = await fetch(`${checked.address}/api/tags`, { signal: AbortSignal.timeout(5_000) });
       const data = (await res.json()) as { models?: { name?: string }[] };
       const models = (data.models ?? []).map((m) => m.name ?? "").filter(Boolean).sort();
-      process.stdout.write(`${JSON.stringify({ models })}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify({ models })}\n`);
     } catch (err) {
-      process.stdout.write(`${JSON.stringify({ error: `no answer from ${checked.address} (${err instanceof Error ? err.name : "Error"})` })}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify({ error: `no answer from ${checked.address} (${err instanceof Error ? err.name : "Error"})` })}\n`);
     }
     return 0;
   }
@@ -331,7 +345,10 @@ async function main(): Promise<number> {
       if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("not a web address");
       const addrs = await lookup(u.hostname, { family: 4, all: true });
       if (!addrs.length || !addrs.every((a) => isPublicIpv4(a.address))) throw new Error("not a public address");
-      const res = await fetch(target, { headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) reader", accept: "text/html,text/plain" } });
+      const res = await fetch(target, {
+        headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) reader", accept: "text/html,text/plain" },
+        signal: AbortSignal.timeout(10_000),
+      });
       const ct = res.headers.get("content-type") || "";
       if (!res.ok || (!ct.startsWith("text/html") && !ct.startsWith("text/plain") && !ct.startsWith("application/xhtml"))) {
         throw new Error(`the page answered ${res.status}`);
@@ -340,9 +357,9 @@ async function main(): Promise<number> {
       const out: ReadResult = ct.startsWith("text/plain")
         ? { title: target, site: siteOf(target), url: target, blocks: [["pre", raw.slice(0, 20_000)]] }
         : extractReadable(target, raw);
-      process.stdout.write(`${JSON.stringify(out)}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);
     } catch (err) {
-      process.stdout.write(`${JSON.stringify({ error: err instanceof Error ? err.message : "failed", url: target })}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify({ error: err instanceof Error ? err.message : "failed", url: target })}\n`);
     }
     return 0;
   }
@@ -356,17 +373,27 @@ async function main(): Promise<number> {
     const prefs = loadPrefs(user);
 
     if (category === "science") {
-      process.stdout.write(`${JSON.stringify(await fetchPapers(q, page, when))}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify(await fetchPapers(q, page, when))}\n`);
       return 0;
     }
 
     const baseParams: Record<string, string | number> = { q, format: "json", categories: category, pageno: page };
     if (when) baseParams.time_range = when;
+    if (prefs.off.length) {
+      const cfg = await askSearx(engineHost, "/config", {}, 3_000).catch(() => null);
+      const rawEngs = ((cfg?.data as { engines?: { name?: string; enabled?: boolean; categories?: string[] }[] } | null)?.engines ?? []);
+      const offSet = new Set(prefs.off);
+      const targetCat = category in SITE_TABS ? "general" : category;
+      const keep = rawEngs
+        .filter((e) => e.name && e.enabled && Array.isArray(e.categories) && e.categories.includes(targetCat) && !offSet.has(e.name))
+        .map((e) => e.name!);
+      if (keep.length) baseParams.engines = keep.join(",");
+    }
 
     if (category in SITE_TABS) {
       const sites = SITE_TABS[category];
       const joined = `${q} (${sites.map((s) => `site:${s}`).join(" OR ")})`;
-      const res = await askSearx(engineHost, "/search", { ...baseParams, categories: "general", q: joined });
+      const res = await askSearx(engineHost, "/search", { ...baseParams, categories: "general", q: joined }, 18_000);
       const raw = ((res.data as Record<string, unknown> | null)?.results as WebResult[] | undefined) ?? [];
       const wanted = Object.fromEntries(sites.map((s) => [s, "raise" as SiteVerdict]));
       const filtered = raw.filter((r) => verdictFor(r.url || "", wanted) === "raise");
@@ -375,19 +402,27 @@ async function main(): Promise<number> {
           ? filtered.map((r): ModelResult => ({ title: r.title ?? "", url: r.url ?? "", thumb: r.thumbnail || r.img_src || "", by: "", likes: 0, note: "", site: siteOf(r.url || "") }))
           : filtered;
       const out: QueryPayload = { status: res.status, redirect: res.redirect, results, number_of_results: results.length, answers: [], corrections: [], suggestions: [], infoboxes: [], unresponsive_engines: [], strips: { images: [], videos: [], own: [] } };
-      process.stdout.write(`${JSON.stringify(out)}\n`);
+      await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);
       return 0;
     }
 
     const firstWeb = category === "general" && page === 1 && !q.startsWith("!");
+    const stripParams: Record<string, string | number> = { q, format: "json", pageno: 1 };
+    if (when) stripParams.time_range = when;
     const [main, imgRes, vidRes, repos, work] = await Promise.all([
-      askSearx(engineHost, "/search", baseParams),
-      firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...baseParams, categories: "images" }).catch(() => null) : Promise.resolve(null),
-      firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...baseParams, categories: "videos" }).catch(() => null) : Promise.resolve(null),
+      askSearx(engineHost, "/search", baseParams, 18_000),
+      firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...stripParams, categories: "images" }, 2_500).catch(() => null) : Promise.resolve(null),
+      firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...stripParams, categories: "videos" }, 2_500).catch(() => null) : Promise.resolve(null),
       firstWeb && user && prefs.yours ? fetchOwnRepos(giteaUrl, giteaHost, q) : Promise.resolve([]),
       firstWeb && user && prefs.yours ? fetchOwnWork(workUrl, join(stateDir, "work-token"), q) : Promise.resolve([]),
     ]);
     const body = (main.data as Record<string, unknown> | null) ?? {};
+    const rawImages = Array.isArray((imgRes?.data as Record<string, unknown> | null)?.results)
+      ? ((imgRes!.data as Record<string, unknown>).results as WebResult[]).slice(0, 16)
+      : [];
+    const rawVideos = Array.isArray((vidRes?.data as Record<string, unknown> | null)?.results)
+      ? ((vidRes!.data as Record<string, unknown>).results as WebResult[]).slice(0, 8)
+      : [];
     const out: QueryPayload = {
       status: main.status,
       redirect: main.redirect,
@@ -399,17 +434,19 @@ async function main(): Promise<number> {
       infoboxes: Array.isArray(body.infoboxes) ? (body.infoboxes as QueryPayload["infoboxes"]) : [],
       unresponsive_engines: Array.isArray(body.unresponsive_engines) ? (body.unresponsive_engines as QueryPayload["unresponsive_engines"]) : [],
       strips: {
-        images: Array.isArray((imgRes?.data as Record<string, unknown> | null)?.results) ? ((imgRes!.data as Record<string, unknown>).results as WebResult[]) : [],
-        videos: Array.isArray((vidRes?.data as Record<string, unknown> | null)?.results) ? ((vidRes!.data as Record<string, unknown>).results as WebResult[]) : [],
+        images: rawImages,
+        videos: rawVideos,
         own: [...work, ...repos],
       },
     };
-    process.stdout.write(`${JSON.stringify(out)}\n`);
+    await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);
     return 0;
   }
 
-  process.stderr.write("usage: hive-search <query|ac|engines|read|sites|prefs|history|models> [--json]\n");
+  await Bun.write(Bun.stderr, "usage: hive-search <query|ac|engines|read|sites|prefs|history|models> [--json]\n");
   return 2;
 }
 
-main().then((code) => process.exit(code));
+main().then((code) => {
+  process.exitCode = code;
+});

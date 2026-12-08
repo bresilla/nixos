@@ -204,15 +204,24 @@ export class HiveSearchCliBackend implements SearchBackend {
     const args = ["query", "--q", opts.q, "--category", opts.category, "--page", String(opts.page), "--json", ...this.baseArgs()];
     if (opts.time) args.push("--time", opts.time);
     if (opts.user) args.push("--user", opts.user);
-    return runJson<QueryPayload>({ bin: this.opts.bin, args, signal }, "hive-search query");
+    return runJson<QueryPayload>(
+      { bin: this.opts.bin, args, timeoutMs: 25_000, maxBytes: 8 * 1024 * 1024, signal },
+      "hive-search query",
+    );
   }
 
   async autocomplete(q: string, signal?: AbortSignal): Promise<[string, string[]]> {
-    return runJson<[string, string[]]>({ bin: this.opts.bin, args: ["ac", "--q", q, "--json", ...this.baseArgs()], signal }, "hive-search ac");
+    return runJson<[string, string[]]>(
+      { bin: this.opts.bin, args: ["ac", "--q", q, "--json", ...this.baseArgs()], timeoutMs: 8_000, signal },
+      "hive-search ac",
+    );
   }
 
   async listEngines(signal?: AbortSignal): Promise<EngineInfo[]> {
-    return runJson<EngineInfo[]>({ bin: this.opts.bin, args: ["engines", "--json", ...this.baseArgs()], signal }, "hive-search engines");
+    return runJson<EngineInfo[]>(
+      { bin: this.opts.bin, args: ["engines", "--json", ...this.baseArgs()], timeoutMs: 12_000, maxBytes: 4 * 1024 * 1024, signal },
+      "hive-search engines",
+    );
   }
 
   async getSites(user: string | null, signal?: AbortSignal): Promise<Record<string, SiteVerdict>> {

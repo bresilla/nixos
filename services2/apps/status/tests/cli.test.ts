@@ -44,6 +44,13 @@ describe("apps/status hive-status CLI", () => {
       expect(added.ok).toBe(true);
       const saved = JSON.parse(readFileSync(join(dumpDir, "targets.json"), "utf8")) as Record<string, { repository: string }>;
       expect(saved.box1.repository).toBe("rclone:b2:box1");
+
+      const bigHistory = Array.from({ length: 1500 }, (_, i) =>
+        JSON.stringify({ at: now - i * 3600, disks: { "hive:/": 1000 + i }, nix: { hive: 5000 + i, nest: 4000 + i }, containers: { status: 100 + i } }),
+      ).join("\n");
+      writeFileSync(join(dataDir, "history.jsonl"), `${bigHistory}\n`, "utf8");
+      const largeSnap = await backend.snapshot();
+      expect(largeSnap.history.length).toBe(1500);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

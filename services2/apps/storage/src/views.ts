@@ -54,7 +54,6 @@ export function formatBytes(bytes: number | null): string {
 export function storageNavLinks(isAdmin = false): NavLink[] {
   const links: NavLink[] = [["buckets", "/", "Buckets"]];
   if (isAdmin) {
-    links.push(["access", "/-/access", "Access"]);
     links.push(["cluster", "/-/cluster", "Cluster"]);
   }
   return links;
@@ -91,10 +90,7 @@ export function layout(
     flash,
     extraCss: EXTRA_CSS,
     accountMenuItems: opts.isAdmin
-      ? [
-          ["/-/access/keys", "Access Keys", "key"],
-          ["/-/cluster/ops", "Cluster Ops", "settings"],
-        ]
+      ? [["/-/access", "Access & IAM", "key"]]
       : undefined,
   });
 }

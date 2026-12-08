@@ -12,7 +12,9 @@ in {
     domain = lib.mkOption { type = lib.types.str; default = "gate.bresilla.com"; };
     edgeDomain = lib.mkOption { type = lib.types.str; default = "bresilla.app"; };
     warpPkg = lib.mkOption { type = lib.types.package; description = "Pinned warp CLI package."; };
-    databaseUrl = lib.mkOption { type = lib.types.str; default = "postgresql:///warp?host=/run/postgresql"; };
+    databaseUrl = lib.mkOption { type = lib.types.str; default = "sqlite:///var/lib/warp/warp.db?mode=rwc"; };
+    stateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/warp"; };
+    environmentFile = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     listen = lib.mkOption { type = lib.types.str; default = "127.0.0.1:8097"; };
     user = lib.mkOption { type = lib.types.str; default = "warp"; };
     group = lib.mkOption { type = lib.types.str; default = "warp"; };
@@ -21,8 +23,8 @@ in {
   config = lib.mkIf cfg.enable {
     systemd.services.gate-ui = {
       description = "${cfg.domain} web UI";
-      after = [ "postgresql.target" ];
-      wants = [ "postgresql.target" ];
+      after = [ "warp-migrate.service" ];
+      wants = [ "warp.service" ];
       wantedBy = [ "multi-user.target" ];
       environment = {
         WEB_MODE = "live";
@@ -35,9 +37,11 @@ in {
       };
       serviceConfig = {
         ExecStart = "${gateWeb}/bin/bresilla-gate-web";
+        EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
         User = cfg.user;
         Group = cfg.group;
+        ReadWritePaths = [ cfg.stateDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;

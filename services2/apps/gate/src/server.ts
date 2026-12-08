@@ -879,6 +879,11 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: GateBackend =
     config.mode === "live" ? new LiveGateBackend() : new FixtureGateBackend(config.fixturesDir);
-  const handler = createGateApp({ config, assets, backend });
+  const handler = createGateApp({
+    config,
+    assets,
+    backend,
+    origin: process.env.CONTROL_PLANE_URL || process.env.GATE_ORIGIN || undefined,
+  });
   serveWebApp(config, handler);
 }

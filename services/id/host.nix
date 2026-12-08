@@ -4,7 +4,7 @@ let
   cfg = config.bresilla.server.id;
   address = "10.231.3.2";
   sites = {
-    gate = { name = "gate"; landing = "https://gate.bresilla.com"; callback = "https://gate.bresilla.com/api/auth/sso/callback/kanidm"; group = "gate"; };
+    gate = { name = "gate"; landing = "https://gate.bresilla.com"; callback = [ "https://gate.bresilla.com/oauth2/callback" "https://gate.bresilla.com/api/auth/sso/callback/kanidm" ]; group = "gate"; };
     gitea = { name = "git"; landing = "https://git.bresilla.com"; callback = "https://git.bresilla.com/user/oauth2/id/callback"; group = "git"; };
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };

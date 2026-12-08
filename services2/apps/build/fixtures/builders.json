@@ -1,0 +1,30 @@
+[
+  {
+    "id": "370271e1-af4a-4cdb-ac90-7c4c0907eb2b",
+    "name": "lama",
+    "address": "10.20.3.9",
+    "user": "muros-worker",
+    "jobs": 8,
+    "speed": 1,
+    "features": ["benchmark", "big-parallel", "gccarch-armv8-a", "kvm", "nixos-test"],
+    "systems": ["aarch64-linux"],
+    "enabled": true,
+    "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGgmI4oQ23K+d0q97UROsVwjpFivsOR3EkswMASIGR1t",
+    "last_check": null,
+    "last_error": null
+  },
+  {
+    "id": "5679351b-b849-43f2-8e3a-5343ad0a377c",
+    "name": "tron",
+    "address": "10.20.3.8",
+    "user": "muros-worker",
+    "jobs": 8,
+    "speed": 1,
+    "features": ["benchmark", "big-parallel", "kvm", "nixos-test"],
+    "systems": ["riscv64-linux", "x86_64-linux"],
+    "enabled": true,
+    "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID4Nhv+W7uVPTu7It9ZGeMdJvMuAl/kwoSV5uXqYUBKD",
+    "last_check": null,
+    "last_error": null
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "id": "6a32b748-308c-45f9-bc9e-d3631b2e1498",
+    "system": "aarch64-linux",
+    "builder_name": "lama"
+  },
+  {
+    "id": "f4fdc697-ab57-4859-b496-3b05b86b2409",
+    "system": "riscv64-linux",
+    "builder_name": "tron"
+  },
+  {
+    "id": "c58235f3-f579-4d1f-9d5b-7f8cbf31208f",
+    "system": "x86_64-linux",
+    "builder_name": "tron"
+  }
+]

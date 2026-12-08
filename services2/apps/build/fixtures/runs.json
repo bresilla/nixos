@@ -1,0 +1,59 @@
+[
+  {
+    "id": "14aad5d7-1505-4b2e-9400-334aae62f27a",
+    "repo_id": "cebffa6b-6c0c-4e3d-b4e8-0bfcdc17a0c9",
+    "branch": "main",
+    "commit": "02acf2e4272c21a79f9c185ba3bb9aa959ca20f8",
+    "tree_hash": "e5cfb9c78fad22cf8bcb0057764498e12c37366e",
+    "status": "succeeded",
+    "created_at": 1796592145280,
+    "started_at": 1796592145381,
+    "finished_at": 1796592399700,
+    "eval_log_id": "5a2c9420-bc44-4294-a30c-8a03c841c143",
+    "error": null,
+    "trigger": {
+      "kind": "tag",
+      "manual": false,
+      "source": ".muros.lua",
+      "tag": "v0.12.1"
+    }
+  },
+  {
+    "id": "01J9RUN002",
+    "repo_id": "0da69c22-b6df-4d39-8985-993a458f86d1",
+    "branch": "main",
+    "commit": "74a1c8e2100b8921f9982c01f098ab34cd56ef78",
+    "tree_hash": "a9ab6ec6c82ec6a51d346822c7cfb2d283a0dd28",
+    "status": "running",
+    "created_at": 1796595672000,
+    "started_at": 1796595674000,
+    "finished_at": null,
+    "eval_log_id": "eval-01J9RUN002",
+    "error": null,
+    "trigger": {
+      "kind": "branch",
+      "manual": true,
+      "source": ".muros.lua",
+      "tag": null
+    }
+  },
+  {
+    "id": "01J9RUN003",
+    "repo_id": "9cf3f09d-09e0-4928-8a7c-e2adccb7ff6d",
+    "branch": "main",
+    "commit": "a0fc20017cdd2e517ba4a41dce9bc737ec2500f0",
+    "tree_hash": "1111111111111111111111111111111111111111",
+    "status": "failed",
+    "created_at": 1796590000000,
+    "started_at": 1796590002000,
+    "finished_at": 1796590122000,
+    "eval_log_id": "eval-01J9RUN003",
+    "error": "job packages.x86_64-linux.tunnet-dashboard exited with code 1",
+    "trigger": {
+      "kind": "branch",
+      "manual": false,
+      "source": ".muros.lua",
+      "tag": null
+    }
+  }
+]

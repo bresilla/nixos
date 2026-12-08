@@ -26,7 +26,6 @@ in
   bresilla.server = {
     tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
     gitea.enable = true;
-    ci.enable = true;
     id.enable = true;
     vault.enable = true;
     ca.enable = true;
@@ -37,6 +36,7 @@ in
     # work.enable = true;
     # s3.enable = true;
     # cache.enable = true;
+    # ci.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";
@@ -51,6 +51,7 @@ in
     work.enable = true;
     s3.enable = true;
     cache.enable = true;
+    ci.enable = true;
   };
 
   # dump's hub, on the cable to nest; the status page edits its target list.

@@ -1,0 +1,42 @@
+{
+  "run": {
+    "id": "01J9RUN002",
+    "repo_id": "0da69c22-b6df-4d39-8985-993a458f86d1",
+    "branch": "main",
+    "commit": "74a1c8e2100b8921f9982c01f098ab34cd56ef78",
+    "status": "running",
+    "created_at": 1796595672000,
+    "started_at": 1796595674000,
+    "finished_at": null,
+    "eval_log_id": "eval-01J9RUN002",
+    "error": null,
+    "trigger": {
+      "kind": "branch",
+      "manual": true,
+      "source": ".muros.lua",
+      "tag": null
+    }
+  },
+  "jobs": [
+    {
+      "id": "01J9JOB003",
+      "run_id": "01J9RUN002",
+      "attr": "packages.x86_64-linux.muros",
+      "source_attr": "x86_64-linux.muros",
+      "recipe": "packages",
+      "system": "x86_64-linux",
+      "builder": "tron",
+      "status": "running",
+      "cache_status": "notBuilt",
+      "drv_path": "/nix/store/00000000000000000000000000000000-muros.drv",
+      "outputs": [],
+      "publications": [],
+      "started_at": 1796595675000,
+      "finished_at": null,
+      "attempts": 1,
+      "log_id": "log-01J9JOB003",
+      "error": null,
+      "warnings": []
+    }
+  ]
+}

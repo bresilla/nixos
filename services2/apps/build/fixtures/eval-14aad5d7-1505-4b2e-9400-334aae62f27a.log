@@ -1,0 +1,3 @@
+[22:22:25] evaluating flake for termworks/work@02acf2e4 (tag v0.12.1)
+[22:22:26] loaded .muros.lua recipe: release
+[22:22:31] discovered 2 jobs across x86_64-linux, aarch64-linux

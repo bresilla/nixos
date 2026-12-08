@@ -1,0 +1,3 @@
+[{"drvPath":"/nix/store/crfzsvgwadjpmz0g0w1y2fvizm6ysfyw-work-0.12.1.drv","outputs":{"out":"/nix/store/n8b2b9zbx76h6a1azb913a0mnrwy97ir-work-0.12.1"}}]
+[22:22:31] built release::aarch64-linux.work on lama
+[22:26:39] pushed closure to bresilla cache and pinned work-aarch64-linux

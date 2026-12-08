@@ -1,0 +1,38 @@
+[
+  {
+    "id": "cebffa6b-6c0c-4e3d-b4e8-0bfcdc17a0c9",
+    "owner": "termworks",
+    "name": "work",
+    "url": "https://git.bresilla.com/termworks/work",
+    "default_branch": "main",
+    "enabled": true,
+    "poll_interval": 60,
+    "created_at": 1796200943973,
+    "added_by": "bresilla",
+    "credentials_ref": null
+  },
+  {
+    "id": "9cf3f09d-09e0-4928-8a7c-e2adccb7ff6d",
+    "owner": "bresilla",
+    "name": "nixos",
+    "url": "https://git.bresilla.com/bresilla/nixos",
+    "default_branch": "main",
+    "enabled": true,
+    "poll_interval": 60,
+    "created_at": 1794259423142,
+    "added_by": "murosadm:import-nixbot",
+    "credentials_ref": null
+  },
+  {
+    "id": "0da69c22-b6df-4d39-8985-993a458f86d1",
+    "owner": "nix",
+    "name": "muros",
+    "url": "https://git.bresilla.com/nix/muros",
+    "default_branch": "main",
+    "enabled": true,
+    "poll_interval": 60,
+    "created_at": 1794410436806,
+    "added_by": "bresilla",
+    "credentials_ref": null
+  }
+]

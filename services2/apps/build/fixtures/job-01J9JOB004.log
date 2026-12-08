@@ -1,0 +1,4 @@
+[21:46:45] evaluating packages.x86_64-linux.tunnet-dashboard
+[21:47:10] applying dashboard.patch
+[21:48:41] error: patch hunk #2 FAILED at 84
+[21:48:42] builder exited with status 1

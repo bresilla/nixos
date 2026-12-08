@@ -1,0 +1,3 @@
+[{"drvPath":"/nix/store/pwxwjy5zk69iksgl075vnfr78bj1b6ml-work-0.12.1.drv","outputs":{"out":"/nix/store/hk6vnkw5734pp72svs3cc6n4q9amyvld-work-0.12.1"}}]
+[22:22:45] built release::x86_64-linux.work on tron
+[22:26:29] pushed closure to bresilla cache and pinned work-x86_64-linux

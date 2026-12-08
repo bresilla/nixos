@@ -1,0 +1,87 @@
+{
+  "run": {
+    "id": "14aad5d7-1505-4b2e-9400-334aae62f27a",
+    "repo_id": "cebffa6b-6c0c-4e3d-b4e8-0bfcdc17a0c9",
+    "branch": "main",
+    "commit": "02acf2e4272c21a79f9c185ba3bb9aa959ca20f8",
+    "tree_hash": "e5cfb9c78fad22cf8bcb0057764498e12c37366e",
+    "status": "succeeded",
+    "created_at": 1796592145280,
+    "started_at": 1796592145381,
+    "finished_at": 1796592399700,
+    "eval_log_id": "5a2c9420-bc44-4294-a30c-8a03c841c143",
+    "error": null,
+    "trigger": {
+      "kind": "tag",
+      "manual": false,
+      "source": ".muros.lua",
+      "tag": "v0.12.1"
+    }
+  },
+  "jobs": [
+    {
+      "id": "9f8927e3-0ee3-4f8c-b1c8-b2ecd10372f4",
+      "run_id": "14aad5d7-1505-4b2e-9400-334aae62f27a",
+      "attr": "release::x86_64-linux.work",
+      "source_attr": "x86_64-linux.work",
+      "recipe": "release",
+      "system": "x86_64-linux",
+      "builder": "tron",
+      "status": "succeeded",
+      "cache_status": "notBuilt",
+      "drv_path": "/nix/store/pwxwjy5zk69iksgl075vnfr78bj1b6ml-work-0.12.1.drv",
+      "outputs": [
+        "/nix/store/hk6vnkw5734pp72svs3cc6n4q9amyvld-work-0.12.1"
+      ],
+      "publications": [
+        {
+          "id": "a165d29a-fb94-4c96-b4e1-f3cd1445985e",
+          "job_id": "9f8927e3-0ee3-4f8c-b1c8-b2ecd10372f4",
+          "target_cache": "bresilla",
+          "pin_name": "work-x86_64-linux",
+          "status": "succeeded",
+          "attempts": 1,
+          "last_error": null
+        }
+      ],
+      "started_at": 1796592165227,
+      "finished_at": 1796592389935,
+      "attempts": 1,
+      "log_id": "73c6f682-638e-4fc4-bfef-363d9562394f",
+      "error": null,
+      "warnings": []
+    },
+    {
+      "id": "438c472e-cad7-481f-8744-d3c49caa4f12",
+      "run_id": "14aad5d7-1505-4b2e-9400-334aae62f27a",
+      "attr": "release::aarch64-linux.work",
+      "source_attr": "aarch64-linux.work",
+      "recipe": "release",
+      "system": "aarch64-linux",
+      "builder": "lama",
+      "status": "succeeded",
+      "cache_status": "notBuilt",
+      "drv_path": "/nix/store/crfzsvgwadjpmz0g0w1y2fvizm6ysfyw-work-0.12.1.drv",
+      "outputs": [
+        "/nix/store/n8b2b9zbx76h6a1azb913a0mnrwy97ir-work-0.12.1"
+      ],
+      "publications": [
+        {
+          "id": "c5fb1316-df8c-43ef-8c6f-7f409c2f64db",
+          "job_id": "438c472e-cad7-481f-8744-d3c49caa4f12",
+          "target_cache": "bresilla",
+          "pin_name": "work-aarch64-linux",
+          "status": "succeeded",
+          "attempts": 1,
+          "last_error": null
+        }
+      ],
+      "started_at": 1796592151825,
+      "finished_at": 1796592399427,
+      "attempts": 1,
+      "log_id": "b6c7c94a-e504-4498-854f-91208585abd6",
+      "error": null,
+      "warnings": []
+    }
+  ]
+}

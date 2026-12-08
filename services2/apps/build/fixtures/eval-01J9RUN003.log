@@ -1,0 +1,3 @@
+[21:46:42] evaluating flake for bresilla/nixos@a0fc2001 (branch main)
+[21:46:44] loaded .muros.lua recipe: packages
+[21:46:45] discovered 2 jobs

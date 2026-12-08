@@ -5,5 +5,6 @@
     ./work/host.nix
     ./s3/host.nix
     ./cache/host.nix
+    ./ci/host.nix
   ];
 }

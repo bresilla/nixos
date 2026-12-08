@@ -1,0 +1,74 @@
+{
+  "run": {
+    "id": "01J9RUN003",
+    "repo_id": "9cf3f09d-09e0-4928-8a7c-e2adccb7ff6d",
+    "branch": "main",
+    "commit": "a0fc20017cdd2e517ba4a41dce9bc737ec2500f0",
+    "status": "failed",
+    "created_at": 1796590000000,
+    "started_at": 1796590002000,
+    "finished_at": 1796590122000,
+    "eval_log_id": "eval-01J9RUN003",
+    "error": "job packages.x86_64-linux.tunnet-dashboard exited with code 1",
+    "trigger": {
+      "kind": "branch",
+      "manual": false,
+      "source": ".muros.lua",
+      "tag": null
+    }
+  },
+  "jobs": [
+    {
+      "id": "01J9JOB004",
+      "run_id": "01J9RUN003",
+      "attr": "packages.x86_64-linux.tunnet-dashboard",
+      "source_attr": "x86_64-linux.tunnet-dashboard",
+      "recipe": "packages",
+      "system": "x86_64-linux",
+      "builder": "tron",
+      "status": "failed",
+      "cache_status": "notBuilt",
+      "drv_path": "/nix/store/22222222222222222222222222222222-tunnet-dashboard.drv",
+      "outputs": [],
+      "publications": [],
+      "started_at": 1796590005000,
+      "finished_at": 1796590122000,
+      "attempts": 1,
+      "log_id": "log-01J9JOB004",
+      "error": "builder exited with status 1",
+      "warnings": ["retrying build without cached intermediate"]
+    },
+    {
+      "id": "01J9JOB002",
+      "run_id": "01J9RUN003",
+      "attr": "packages.aarch64-linux.searx",
+      "source_attr": "aarch64-linux.searx",
+      "recipe": "packages",
+      "system": "aarch64-linux",
+      "builder": "lama",
+      "status": "cached",
+      "cache_status": "cached",
+      "drv_path": "/nix/store/11111111111111111111111111111111-searx.drv",
+      "outputs": [
+        "/nix/store/11111111111111111111111111111111-searx"
+      ],
+      "publications": [
+        {
+          "id": "pub-01J9JOB002",
+          "job_id": "01J9JOB002",
+          "target_cache": "packages",
+          "pin_name": "searx-aarch64-linux",
+          "status": "succeeded",
+          "attempts": 1,
+          "last_error": null
+        }
+      ],
+      "started_at": 1796590005000,
+      "finished_at": 1796590007000,
+      "attempts": 1,
+      "log_id": "log-01J9JOB002",
+      "error": null,
+      "warnings": []
+    }
+  ]
+}

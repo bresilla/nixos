@@ -41,6 +41,7 @@
     home-manager.url = "git+https://github.com/nix-community/home-manager?ref=release-26.05&shallow=1";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
     warp.url = "git+https://github.com/bresilla/warp?shallow=1";
+    attic.url = "git+https://git.bresilla.com/nix/attic?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -90,6 +91,7 @@
           };
           llmAgents = inputs.llm-agents;
           warp = inputs.warp;
+          attic = inputs.attic;
         };
       };
       profiles = lib.genAttrs roles (role: {

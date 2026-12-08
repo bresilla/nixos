@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ attic, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server2.cache;
@@ -59,7 +59,7 @@ in {
       privateNetwork = true;
       bindMounts."/srv/attic" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
-        imports = [ ./. ];
+        imports = [ attic.nixosModules.atticd ./. ];
         bresilla.services2.cache = {
           url = "https://cache.bresilla.com";
           proxy = hostAddress;

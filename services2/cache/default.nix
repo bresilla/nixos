@@ -14,10 +14,10 @@ let
   in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
     "attic-gc: could not derive garbage-collection command from atticd ExecStart"; cmd;
   atticadm = let
-    cmd = builtins.replaceStrings [ "/bin/atticd " "--mode ${config.services.atticd.mode}" ]
-      [ "/bin/atticadm " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
-  in assert lib.assertMsg (lib.hasInfix "/bin/atticadm -f " cmd)
-    "cache-ui: could not derive atticadm command from atticd ExecStart"; cmd;
+    cmd = builtins.replaceStrings [ "/bin/attic serve " "--mode ${config.services.atticd.mode}" ]
+      [ "/bin/attic admin " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
+  in assert lib.assertMsg (lib.hasInfix "/bin/attic admin -f " cmd)
+    "cache-ui: could not derive attic admin command from atticd ExecStart"; cmd;
   sandbox = {
     NoNewPrivileges = true;
     PrivateTmp = true;
@@ -69,6 +69,12 @@ in {
         listen = "127.0.0.1:8081";
         database.url = "sqlite://${dir}/server.db?mode=rwc";
         storage = { type = "local"; path = storage; };
+        chunking = {
+          nar-size-threshold = 65536;
+          min-size = 16384;
+          avg-size = 65536;
+          max-size = 262144;
+        };
       };
     };
 

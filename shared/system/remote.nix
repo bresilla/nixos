@@ -6,6 +6,25 @@ let
   user = config.bresilla.user.name;
   # Pinned in the bresilla cache; null until the updater has fetched the pin.
   inherit (bresilla) hypr-rdp;
+  waypipe = bresilla.waypipe or pkgs.waypipe;
+  # An X11 program inside a way session: its own rootless X server on the session's Wayland.
+  wayX11 = pkgs.writeShellApplication {
+    name = "way-x11";
+    runtimeInputs = [ pkgs.xwayland-satellite pkgs.coreutils ];
+    text = ''
+      n=70
+      while [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ]; do n=$((n + 1)); done
+      # Xwayland off the GPU: waypipe cannot import NVIDIA's explicit-sync objects.
+      XWAYLAND_NO_GLAMOR=1 xwayland-satellite ":$n" >/dev/null 2>&1 &
+      satellite=$!
+      trap 'kill "$satellite" 2>/dev/null' EXIT
+      for _ in $(seq 100); do
+        [ -S "/tmp/.X11-unix/X$n" ] && break
+        sleep 0.1
+      done
+      DISPLAY=":$n" env -u WAYLAND_DISPLAY "$@"
+    '';
+  };
   tty = "tty${toString cfg.vt}";
   # hypr-rdp on the remote session's Hyprland, whichever is running now. The user's
   # manager outlives a restarted session, so this ends with that Hyprland and systemd
@@ -132,7 +151,7 @@ in
     environment.systemPackages = [
       (pkgs.writeShellApplication {
         name = "way";
-        runtimeInputs = [ pkgs.waypipe ];
+        runtimeInputs = [ waypipe ];
         text = ''
           sock="/tmp/waypipe-$USER.sock"
           if [ ! -S "$sock" ]; then
@@ -141,20 +160,27 @@ in
           fi
           # Leading --options go to waypipe, the rest is the program. Buffers go without the GPU
           # unless --gpu: a GPU's buffers rarely import on another vendor's (NVIDIA to Intel).
-          opts=() gpu=""
+          # --x11 runs an X11-only program (Isaac Sim) through its own Xwayland.
+          opts=() gpu="" x11=""
           while [ $# -gt 0 ] && [ "''${1#--}" != "$1" ]; do
-            if [ "$1" = --gpu ]; then gpu=yes; else opts+=("$1"); fi
+            case "$1" in
+              --gpu) gpu=yes ;;
+              --x11) x11=yes ;;
+              *) opts+=("$1") ;;
+            esac
             shift
           done
-          [ -n "$gpu" ] || opts+=(--no-gpu)
+          # One worker thread: waypipe's threaded Vulkan copies crash in NVIDIA's driver.
+          if [ -n "$gpu" ]; then opts+=(--threads 1); else opts+=(--no-gpu); fi
           if [ $# -eq 0 ]; then
-            echo "usage: way [WAYPIPE-OPTIONS] PROGRAM [ARGS...]" >&2
+            echo "usage: way [--gpu] [--x11] [WAYPIPE-OPTIONS] PROGRAM [ARGS...]" >&2
             exit 2
           fi
           # mpv's GPU outputs crash without the GPU; its own shared-memory output does not.
           if [ -z "$gpu" ] && [ "$(basename "$1")" = mpv ]; then
             set -- "$1" --vo=wlshm "''${@:2}"
           fi
+          [ -z "$x11" ] || set -- ${wayX11}/bin/way-x11 "$@"
           exec waypipe "''${opts[@]}" --socket "$sock" server -- "$@"
         '';
       })
@@ -170,7 +196,7 @@ in
       wantedBy = [ "graphical-session.target" ];
       serviceConfig = {
         ExecStartPre = "${pkgs.coreutils}/bin/rm -f %t/waypipe-client.sock";
-        ExecStart = "${pkgs.waypipe}/bin/waypipe --socket %t/waypipe-client.sock client";
+        ExecStart = "${waypipe}/bin/waypipe --socket %t/waypipe-client.sock client";
         Restart = "on-failure";
       };
     };

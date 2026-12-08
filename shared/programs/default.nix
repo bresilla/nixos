@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  bresilla,
   ...
 }:
 let
@@ -48,7 +49,7 @@ in
         tmux
         unzip
         vim
-        waypipe
+        (bresilla.waypipe or waypipe)
         wget
         zip
         zsh

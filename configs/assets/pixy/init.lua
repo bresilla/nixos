@@ -1022,11 +1022,14 @@ if pixy.spark then
       ["case-flip"]       = true,
       ["search-accept"]   = true,
       ["vi-op"]           = true,
-      -- Screen-space multiplexer UI sparks (6)
+      -- Screen-space multiplexer UI sparks (9)
       ["tab-spark"]       = true,
       ["split-zip"]       = true,
       ["focus-hop"]       = true,
       ["float-pop"]       = true,
+      ["float-matrix"]    = true,
+      ["split-matrix"]    = true,
+      ["zoom-shockwave"]  = true,
       ["chip-spark"]      = true,
       ["bar-click"]       = true,
       ["focus-wake"]      = true,
@@ -1044,7 +1047,7 @@ if pixy.spark then
       ["rewrite-wink"]    = true,
       ["idle-drift"]      = true,
       ["user-spark"]      = true,
-      -- Trek file-explorer sparks (14)
+      -- Trek file-explorer sparks (20)
       ["trek-glide"]      = true,
       ["trek-warp"]       = true,
       ["trek-fold"]       = true,
@@ -1059,6 +1062,12 @@ if pixy.spark then
       ["trek-scan"]       = true,
       ["trek-bounce"]     = true,
       ["trek-mode"]       = true,
+      ["trek-boot"]       = true,
+      ["trek-dialog"]     = true,
+      ["trek-type"]       = true,
+      ["trek-click"]      = true,
+      ["trek-scroll"]     = true,
+      ["trek-graph"]      = true,
     },
   })
 end

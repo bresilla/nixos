@@ -26,24 +26,48 @@ let
   ownNixFlags = name: [
     "--overlay=/var/lib/nixos-containers/${name}.store/lower:/var/lib/nixos-containers/${name}.store/upper:/nix/store"
     "--bind-ro=/var/lib/nixos-containers/${name}.store/reg:/var/lib/container-store"
+    "--bind=/var/lib/nixos-containers/${name}.store/db:/var/lib/container-nix/db"
+    "--bind=/var/lib/nixos-containers/${name}.store/gcroots:/var/lib/container-nix/gcroots"
     "--tmpfs=/nix/var/nix/daemon-socket"
+    "--tmpfs=/nix/var/nix/gcroots"
   ];
-  # Inside such a container: keep the store database in sync with the lower layer,
+  # Inside such a container: bind persistent db/gcroots over the shadowed tmpfs,
   # prune stale entries after host upgrades, and send builds to builders.
   ownNixConfig = { config, pkgs, ... }: {
+    systemd.services.container-nix-mounts = {
+      description = "Bind persistent Nix db and gcroots";
+      unitConfig.DefaultDependencies = false;
+      after = [ "local-fs-pre.target" ];
+      before = [ "local-fs.target" "systemd-tmpfiles-setup.service" "store-register.service" ];
+      wantedBy = [ "local-fs.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        for pair in "db:/nix/var/nix/db" "gcroots:/nix/var/nix/gcroots"; do
+          src="/var/lib/container-nix/''${pair%%:*}"
+          dst="''${pair#*:}"
+          if [ "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$dst")" != "$(${pkgs.coreutils}/bin/stat -c '%d:%i' "$src")" ]; then
+            ${pkgs.util-linux}/bin/mount --bind "$src" "$dst"
+          fi
+        done
+      '';
+    };
     systemd.services.store-register = {
       description = "Register the container's own paths in its store";
       unitConfig.DefaultDependencies = false;
-      after = [ "local-fs.target" ];
-      before = [ "nix-daemon.socket" "sockets.target" ];
+      requires = [ "container-nix-mounts.service" ];
+      after = [ "local-fs.target" "container-nix-mounts.service" ];
+      before = [ "nix-daemon.socket" "nix-daemon.service" "sockets.target" ];
       wantedBy = [ "sockets.target" ];
       serviceConfig.Type = "oneshot";
       script = ''
         db=/nix/var/nix/db/db.sqlite
-        if [ -f "$db" ]; then
+        if [ -s "$db" ]; then
           missing=$(${pkgs.coreutils}/bin/mktemp /nix/var/nix/db/.missing.XXXXXX)
           ${pkgs.sqlite}/bin/sqlite3 "$db" "SELECT path FROM ValidPaths;" | while IFS= read -r p; do
-            [ -e "$p" ] || printf '%s\n' "$p"
+            [ -e "$p" ] || [ -L "$p" ] || printf '%s\n' "$p"
           done > "$missing"
           if [ -s "$missing" ]; then
             ${pkgs.sqlite}/bin/sqlite3 "$db" <<SQL
@@ -215,7 +239,6 @@ in {
       extraFlags = [
         "--drop-capability=CAP_NET_RAW,CAP_MKNOD,CAP_AUDIT_CONTROL"
         "--no-new-privileges=yes"
-      ] ++ lib.optionals (!lib.elem name ownNix) [
         # Hive's store database would still list every path hive has.
         "--tmpfs=/nix/var/nix/db"
       ] ++ callFilter ++ lib.optionals (lib.elem name ownNix) (ownNixFlags name) ++ lib.optionals (nets ? ${name}) [

@@ -47,7 +47,7 @@ for f in "${hostEtc[@]}"; do cp -a --link "$nix/store/$etcName/etc/$f" "$farm/$e
 if [ -n "${OWN_NIX-}" ]; then
   layer=/var/lib/nixos-containers/$INSTANCE.store
   while nsenter -t 1 -m -- mountpoint -q "$layer/lower"; do nsenter -t 1 -m -- umount "$layer/lower"; done
-  mkdir -p "$layer/upper" "$layer/lower" "$layer/reg"
+  mkdir -p "$layer/upper" "$layer/lower" "$layer/reg" "$layer/db" "$layer/gcroots"
   for n in "${!want[@]}"; do
     if [ -c "$layer/upper/$n" ]; then rm -f "$layer/upper/$n"; fi
   done
@@ -56,6 +56,8 @@ if [ -n "${OWN_NIX-}" ]; then
     "/nix/var/nix/container-stores/$INSTANCE" "$layer/lower"
   chown "$PRIVATE_USERS:$((PRIVATE_USERS + 30000))" "$layer/upper"
   chmod 1775 "$layer/upper"
+  chown "$PRIVATE_USERS:$PRIVATE_USERS" "$layer/db" "$layer/gcroots"
+  chmod 0755 "$layer/db" "$layer/gcroots"
   reg=$layer/reg
   chmod 0755 "$reg"
   # shellcheck disable=SC2046

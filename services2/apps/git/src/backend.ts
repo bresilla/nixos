@@ -39,6 +39,7 @@ import {
 
 export interface GitBackend {
   snapshot(signal?: AbortSignal): Promise<GitSnapshot>;
+  hydrateRepo?(repo: GitRepo, signal?: AbortSignal): Promise<GitRepo>;
   readFilesAtRef?(owner: string, name: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]>;
   archiveRepo?(
     owner: string,
@@ -1562,3 +1563,4 @@ export class FixtureGitBackend implements GitBackend {
 }
 
 export { LiveGitBackend, type LiveGitOptions } from "./live-backend";
+export { GiteaServerBackend, type GiteaServerOptions } from "./gitea-backend";

@@ -13,7 +13,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import { buildTarGz, buildZip } from "./archive";
-import { FixtureGitBackend, LiveGitBackend, type GitBackend } from "./backend";
+import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend, type GitBackend } from "./backend";
 import {
   folderHref,
   joinOwnerPath,
@@ -21,6 +21,7 @@ import {
   repoActionHref,
   repoHref,
   splitNamespace,
+  type GitSnapshot,
   type IssuedTokenResult,
   type MirrorMode,
 } from "./types";
@@ -184,7 +185,31 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
       const path = url.pathname.replace(/\/+$/, "") || "/";
 
       if (req.method === "GET") {
-        const snap = await deps.backend.snapshot(req.signal);
+        const rawSnap = await deps.backend.snapshot(req.signal);
+        const snap: GitSnapshot = signedIn
+          ? rawSnap
+          : (() => {
+              const publicRepoKeys = new Set(
+                rawSnap.repos
+                  .filter((r) => !r.private)
+                  .map((r) => `${r.owner.toLowerCase()}/${r.name.toLowerCase()}`),
+              );
+              return {
+                ...rawSnap,
+                users: rawSnap.users.map((u) => ({
+                  ...u,
+                  email: "",
+                  ssh_keys: [],
+                  gpg_keys: [],
+                  tokens: [],
+                })),
+                repos: rawSnap.repos
+                  .filter((r) => !r.private)
+                  .map((r) => ({ ...r, webhooks: [], deploy_keys: [] })),
+                activity: rawSnap.activity.filter((a) => !a.repo || publicRepoKeys.has(a.repo.toLowerCase())),
+                mirror_probes: [],
+              };
+            })();
 
         if (path === "/") {
           if (!signedIn) {
@@ -232,8 +257,8 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         }
 
         if (path === "/api/snapshot") {
-          const visible = { ...snap, repos: snap.repos.filter((r) => !r.private || signedIn) };
-          return jsonResponse(visible);
+          if (!signedIn) return jsonResponse({ error: "sign in required" }, 403);
+          return jsonResponse(snap);
         }
 
         if (path === "/orgs") {
@@ -303,7 +328,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
         // Repository routes: /:ownerPath/:repo (home) and /:ownerPath/:repo/-/<action> (GitLab-style separator)
         const findRepoByPath = (ownerPath: string, name: string) =>
-          snap.repos.find(
+          rawSnap.repos.find(
             (r) => r.owner.toLowerCase() === ownerPath.toLowerCase() && r.name.toLowerCase() === name.toLowerCase(),
           );
 
@@ -332,6 +357,9 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
               const candName = segs[i - 1]!;
               const legacyRepo = findRepoByPath(candOwner, candName);
               if (legacyRepo) {
+                if (legacyRepo.private && !signedIn) {
+                  return htmlReply(renderMessagePage(ctx, "sign in", "This repository is private."), 403);
+                }
                 const legacyRest = segs.slice(i).map(encodeURIComponent).join("/");
                 return redirect302(`${repoActionHref(legacyRepo.owner, legacyRepo.name, legacyRest)}${url.search}`);
               }
@@ -340,10 +368,10 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         }
 
         if (matchedRepo) {
-          const repo = matchedRepo;
-          if (repo.private && !signedIn) {
+          if (matchedRepo.private && !signedIn) {
             return htmlReply(renderMessagePage(ctx, "sign in", "This repository is private."), 403);
           }
+          const repo = deps.backend.hydrateRepo ? await deps.backend.hydrateRepo(matchedRepo, req.signal) : matchedRepo;
 
           const ref = (url.searchParams.get("ref") ?? "").trim() || repo.default_branch;
           const showTree = url.searchParams.get("tree") === "1";
@@ -1146,7 +1174,11 @@ if (import.meta.main) {
   const config = loadBaseConfig("git", DEFAULT_PORT, fixturesDir);
   const assets = loadSiteUi(config.siteUiDir);
   const backend: GitBackend =
-    config.mode === "live" ? new LiveGitBackend() : new FixtureGitBackend(config.fixturesDir);
+    config.mode === "live"
+      ? process.env.GITEA_DB
+        ? new GiteaServerBackend()
+        : new LiveGitBackend()
+      : new FixtureGitBackend(config.fixturesDir);
   const handler = createGitApp({ config, assets, backend });
   serveWebApp(config, handler);
 }

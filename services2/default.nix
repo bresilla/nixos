@@ -8,5 +8,6 @@
     ./ci/host.nix
     ./id/host.nix
     ./vault/host.nix
+    ./gitea/host.nix
   ];
 }

@@ -3,6 +3,7 @@
   siteUi,
   libDir ? ../../lib,
   radicle ? null,
+  gitea ? null,
 }:
 let
   mkBunWebApp = import (libDir + "/package.nix") { inherit pkgs; };
@@ -18,5 +19,8 @@ mkBunWebApp {
     }
     // pkgs.lib.optionalAttrs (radicle != null) {
       RAD_BIN = "${radicle}/bin/rad";
+    }
+    // pkgs.lib.optionalAttrs (gitea != null) {
+      GITEA_BIN = "${gitea}/bin/gitea";
     };
 }

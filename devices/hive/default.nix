@@ -25,10 +25,10 @@ in
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {
     tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
-    gitea.enable = true;
     ca.enable = true;
     net.enable = true;
-    # Tier 1, 2, 3 & 4 (id, vault) migrated to services2 (uncomment here & disable in server2 to roll back):
+    # Tier 1-4 migrated to services2 (uncomment here & disable in server2 to roll back):
+    # gitea.enable = true;
     # status.enable = true;
     # search.enable = true;
     # work.enable = true;
@@ -54,6 +54,7 @@ in
     ci.enable = true;
     id.enable = true;
     vault.enable = true;
+    gitea.enable = true;
   };
 
   # dump's hub, on the cable to nest; the status page edits its target list.

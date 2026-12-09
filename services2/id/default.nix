@@ -137,7 +137,7 @@ in
       };
       script = let kanidm = "${config.services.kanidm.package}/bin/kanidm"; in ''
         KANIDM_PASSWORD=$(< ${secrets}/idm_admin) ${kanidm} login
-        ${kanidm} group account-policy enable idm_all_persons
+        ${kanidm} group account-policy enable idm_all_persons || true
         ${kanidm} group account-policy credential-type-minimum idm_all_persons passkey
       '';
     };

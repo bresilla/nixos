@@ -229,6 +229,8 @@ describe("apps/git routes", () => {
     expect(await anonHome.text()).toContain("flex-list");
     expect((await fetch(new Request("http://127.0.0.1:4180/bresilla/warp"))).status).toBe(200);
     expect((await fetch(new Request("http://127.0.0.1:4180/bresilla/private-infra"))).status).toBe(403);
+    expect((await fetch(new Request("http://127.0.0.1:4180/bresilla/private-infra/issues"))).status).toBe(403);
+    expect((await fetch(new Request("http://127.0.0.1:4180/api/snapshot"))).status).toBe(403);
     expect((await fetch(new Request("http://127.0.0.1:4180/-/admin"))).status).toBe(403);
 
     const adminRes = await fetch(

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, pkgsUnstable, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   # Plugged in and headless: it boots to a console and serves its desktop over RDP.
@@ -31,7 +31,7 @@
   # Other machines reach it over NetBird only.
   services.ollama = {
     enable = true;
-    package = pkgsUnstable.ollama-vulkan;
+    package = pkgs.ollama-vulkan;
     host = "0.0.0.0";
   };
   networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 11434 ];

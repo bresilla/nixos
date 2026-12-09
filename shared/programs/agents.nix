@@ -1,4 +1,4 @@
-{ config, lib, pkgs, pkgsUnstable, llmAgents, aiNerv, termworks, ... }:
+{ config, lib, pkgs, llmAgents, aiNerv, termworks, ... }:
 
 let
   agents = llmAgents.packages.${pkgs.stdenv.hostPlatform.system};
@@ -28,12 +28,13 @@ in
       agents.tokscale
       agents.beads
       agents.voxtype
+      pkgs.ollama
 
       nerv.magi
       nerv.casper
       nerv.melchior
       nerv.balthasar
-    ] ++ lib.optional (!config.services.ollama.enable) pkgsUnstable.ollama;
+    ];
 
     # Skills, agent profiles and rules come from the work server (work.bresilla.com), edited
     # there: `work skill pull` links the skills into every coding tool, `work agent pull` writes

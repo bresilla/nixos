@@ -4,6 +4,8 @@ let
   cfg = config.bresilla.server.id;
   idBase = config.bresilla.server.idBase;
   address = "10.231.3.2";
+  pki = ../../shared/system/pki;
+  caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   oidcContainers = [ "id" "gitea" "cache" "ci" "s3" "vault" "status" "search" "work" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
   sites = {
@@ -27,7 +29,7 @@ in {
     bresilla.server.containers = [ "id" ];
     bresilla.server.keep.logins = [ "/var/lib/oidc-secrets" ];
     bresilla.server.keepTo.logins = "${mnt}/id/config";
-    bresilla.server.tunnel.ingress."id.bresilla.com" = "http://${address}:80";
+    bresilla.server.overlay.sites."id.bresilla.com" = "${address}:443";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-id" ]; };
     bresilla.server.containerNet.id = { host = "10.231.3.1"; local = address; };
@@ -94,6 +96,7 @@ in {
 
     containers = (lib.genAttrs activeOidc (c: {
       bindMounts."/var/lib/oidc" = { hostPath = root c; isReadOnly = true; };
+      config.networking.hosts.${address} = [ "id.bresilla.com" ];
     })) // {
       id = {
       autoStart = true;
@@ -106,6 +109,12 @@ in {
           domain = "id.bresilla.com";
           proxy = "10.231.3.1";
           admin = { name = "bresilla"; displayName = "Trim Bresilla"; mail = "trim.bresilla@gmail.com"; };
+          ca = lib.mkIf caReady {
+            name = "cert.bresilla.com";
+            address = "10.231.6.2";
+            directory = "https://cert.bresilla.com:8443/acme/acme/directory";
+            root = pki + "/bresilla-root.crt";
+          };
         };
         services.kanidm.provision = {
           groups = lib.listToAttrs (lib.concatMap (g: [

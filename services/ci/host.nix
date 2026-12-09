@@ -3,6 +3,8 @@ let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.ci;
   address = "10.231.2.2";
+  pki = ../../shared/system/pki;
+  caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
   options.bresilla.server.ci.enable = lib.mkEnableOption "build.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -13,7 +15,7 @@ in {
       "/var/lib/nixos-containers/ci/var/lib/murosd-secrets"
     ];
     bresilla.server.keepTo.ci = "${mnt}/build/config";
-    bresilla.server.tunnel.ingress."build.bresilla.com" = "http://${address}:80";
+    bresilla.server.overlay.sites."build.bresilla.com" = "${address}:443";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-ci" ]; };
     bresilla.server.containerNet.ci = { host = "10.231.2.1"; local = address; };
@@ -54,6 +56,10 @@ in {
       privateNetwork = true;
       config = {
         imports = [ ./. ];
+        networking.hosts = {
+          "10.231.0.2" = [ "git.bresilla.com" ];
+          "10.231.1.2" = [ "cache.bresilla.com" ];
+        };
         bresilla.services.ci = {
           domain = "build.bresilla.com";
           login = {
@@ -64,6 +70,12 @@ in {
           };
           cache = "http://10.231.1.2:8080";
           proxy = "10.231.2.1";
+          ca = lib.mkIf caReady {
+            name = "cert.bresilla.com";
+            address = "10.231.6.2";
+            directory = "https://cert.bresilla.com:8443/acme/acme/directory";
+            root = pki + "/bresilla-root.crt";
+          };
         };
       };
     };

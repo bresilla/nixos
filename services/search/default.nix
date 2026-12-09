@@ -59,16 +59,28 @@ in
       client = lib.mkOption { type = lib.types.str; };
       envFile = lib.mkOption { type = lib.types.str; };
     };
+    ca = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options.directory = lib.mkOption { type = lib.types.str; };
+        options.root = lib.mkOption { type = lib.types.path; };
+        options.name = lib.mkOption { type = lib.types.str; };
+        options.address = lib.mkOption { type = lib.types.str; };
+      });
+    };
   };
 
   config = {
     system.stateVersion = "26.05";
     users.users.search = { isSystemUser = true; uid = 952; group = "search"; home = state; };
     users.groups.search.gid = 952;
-    networking.firewall.allowedTCPPorts = [ 8080 ];
-    networking.hosts = lib.mkIf (cfg.own.workAddress != "") {
-      ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ];
-    };
+    networking.firewall.allowedTCPPorts = [ 443 ];
+    networking.hosts = lib.mkMerge [
+      (lib.mkIf (cfg.own.workAddress != "") {
+        ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ];
+      })
+      (lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; })
+    ];
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
@@ -138,17 +150,21 @@ in
       PrivateTmp = true;
       ProtectSystem = lib.mkForce "strict";
       ProtectHome = true;
-      CapabilityBoundingSet = [ "" ];
+      CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       LockPersonality = true;
     };
     services.caddy = {
       enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static 10.231.10.1/32
-        }
-      '';
-      virtualHosts."http://:8080".extraConfig = ''
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts."${cfg.domain}:443".extraConfig = ''
+        ${if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
+        }''}
         ${import ../headers.nix}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username

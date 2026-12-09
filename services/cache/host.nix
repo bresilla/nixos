@@ -6,6 +6,8 @@ let
   hostAddress = "10.231.1.1";
   address = "10.231.1.2";
   netbird = config.bresilla.server.overlay.address;
+  pki = ../../shared/system/pki;
+  caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   inherit (import ../../shared/ci-builder/hive.nix) innernet;
 in {
   options.bresilla.server.cache.enable = lib.mkEnableOption "cache.bresilla.com";
@@ -20,9 +22,7 @@ in {
     bresilla.server.shares."cache/data/storage" = "cache-chunks";
     systemd.services."container@cache".unitConfig.RequiresMountsFor = [ "${mnt}/cache" "${mnt}/cache/data/storage" ];
 
-    bresilla.server.tunnel.ingress = {
-      "cache.bresilla.com" = "http://${address}:8080";
-    };
+    bresilla.server.overlay.sites."cache.bresilla.com" = "${address}:443";
 
     networking.firewall.extraInputRules = ''
       iifname "${innernet.interface}" ip saddr ${innernet.builders} ip daddr ${innernet.address} tcp dport 8080 accept
@@ -101,6 +101,12 @@ in {
             client = "cache";
             envFile = "/var/lib/oidc/proxy.env";
             adminClaim = "cache_role";
+          };
+          ca = lib.mkIf caReady {
+            name = "cert.bresilla.com";
+            address = "10.231.6.2";
+            directory = "https://cert.bresilla.com:8443/acme/acme/directory";
+            root = pki + "/bresilla-root.crt";
           };
         };
       };

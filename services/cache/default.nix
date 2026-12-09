@@ -59,6 +59,15 @@ in {
         };
       });
     };
+    ca = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options.directory = lib.mkOption { type = lib.types.str; };
+        options.root = lib.mkOption { type = lib.types.path; };
+        options.name = lib.mkOption { type = lib.types.str; };
+        options.address = lib.mkOption { type = lib.types.str; };
+      });
+    };
   };
 
   config = {
@@ -220,31 +229,29 @@ in {
       };
     };
 
-    systemd.services.caddy.serviceConfig = sandbox // { ProtectSystem = lib.mkForce "strict"; };
+    systemd.services.caddy.serviceConfig = sandbox // {
+      ProtectSystem = lib.mkForce "strict";
+      CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+      AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+    };
 
-    services.caddy = {
-      enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
+    services.caddy = let
+      domain = lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url);
+      strip = ''
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
+      '';
+      who = lib.optionalString (cfg.login != null) ''
+        forward_auth 127.0.0.1:4180 {
+          uri /oauth2/auth
+          copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+          handle_response {
+          }
         }
       '';
-      virtualHosts."http://:8080".extraConfig = let
-        strip = ''
-          request_header -X-Forwarded-User
-          request_header -X-Forwarded-Preferred-Username
-          request_header -X-Forwarded-Groups
-          request_header -X-Forwarded-Email
-        '';
-        who = lib.optionalString (cfg.login != null) ''
-          forward_auth 127.0.0.1:4180 {
-            uri /oauth2/auth
-            copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
-            handle_response {
-            }
-          }
-        '';
-      in ''
+      routes = ''
         ${import ../headers.nix}
         ${strip}
         @pinsApi path /-/pins /-/pins/*
@@ -271,7 +278,7 @@ in {
             reverse_proxy 127.0.0.1:8082
           }
         }
-        @tunnel header Host ${lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url)}
+        @tunnel header Host ${domain}
         handle @tunnel {
           reverse_proxy 127.0.0.1:8081 {
             header_up X-Forwarded-Proto https
@@ -281,6 +288,21 @@ in {
           reverse_proxy 127.0.0.1:8081
         }
       '';
+    in {
+      enable = true;
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts."${domain}:443".extraConfig = ''
+        ${if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
+        }''}
+        ${routes}
+      '';
+      virtualHosts."http://:8080".extraConfig = routes;
       virtualHosts."http://:8083".extraConfig = ''
         handle /-/* {
           respond 404
@@ -332,5 +354,6 @@ in {
     networking.firewall.enable = false;
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+    networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
   };
 }

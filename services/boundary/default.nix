@@ -179,6 +179,7 @@ in {
       config = { config, ... }: {
         imports = lib.optional (lib.elem name ownNix) ownNixConfig;
         networking.resolvconf.extraConfig = "name_servers='${toString config.networking.nameservers}'";
+        security.pki.certificateFiles = lib.optional (builtins.pathExists ../../shared/system/pki/bresilla-root.crt) ../../shared/system/pki/bresilla-root.crt;
       };
       extraFlags = [
         "--drop-capability=CAP_NET_RAW,CAP_MKNOD,CAP_AUDIT_CONTROL"
@@ -271,19 +272,19 @@ in {
           ${lib.concatMapStrings (n: ''
             iifname "ve-${n}" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 accept
           '') ownNix}
-          # CI pushes its results straight to the cache container.
-          iifname "ve-ci" ip daddr 10.231.1.2 tcp dport 8080 accept
-          # The vault asks the CA for its certificate; the CA checks the vault's port.
-          iifname "ve-vault" ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr 10.231.5.2 tcp dport 443 accept
-          # The same for net.bresilla.com.
+          # CI pushes its results to cache and reads git/cache over HTTPS.
+          iifname "ve-ci" ip daddr 10.231.1.2 tcp dport { 443, 8080 } accept
+          iifname "ve-ci" ip daddr 10.231.0.2 tcp dport 443 accept
+          # Gitea webhooks and Radicle CI bridge call build.bresilla.com.
+          iifname "ve-gitea" ip daddr 10.231.2.2 tcp dport 443 accept
+          # Work seeds skills from git.bresilla.com.
+          iifname "ve-work" ip daddr 10.231.0.2 tcp dport 443 accept
+          # OIDC services reach id.bresilla.com directly.
+          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-s3", "ve-vault", "ve-status", "ve-search", "ve-work" } ip daddr 10.231.3.2 tcp dport 443 accept
+          # Overlay services ask the CA for certificates; the CA verifies their port 443.
+          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-vault", "ve-status", "ve-search", "ve-work" } ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.8.2, 10.231.10.2, 10.231.11.2 } tcp dport 443 accept
           iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 accept
-          # The same for status.bresilla.com.
-          iifname "ve-status" ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr 10.231.8.2 tcp dport 443 accept
-          # The same for work.bresilla.com.
-          iifname "ve-work" ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr 10.231.11.2 tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-ca" drop
           # Search reads gitea's public repositories, work's API, and Ollama on lama.

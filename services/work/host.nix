@@ -53,6 +53,7 @@ in {
       privateNetwork = true;
       config = {
         imports = [ ./. ];
+        networking.hosts."10.231.0.2" = [ "git.bresilla.com" ];
         bresilla.services.work = {
           inherit domain workPkg;
           seed = {

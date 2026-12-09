@@ -8,6 +8,8 @@ let
   domain = "storage.bresilla.com";
   alias = "s3.bresilla.com";
   netbird = config.bresilla.server.overlay.address;
+  pki = ../../shared/system/pki;
+  caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
   options.bresilla.server.s3.enable = lib.mkEnableOption "storage.bresilla.com";
 
@@ -19,9 +21,9 @@ in {
     bresilla.server.shares."s3" = "s3";
     systemd.services."container@s3".unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
 
-    bresilla.server.tunnel.ingress = {
-      "${domain}" = "http://${address}:80";
-      "${alias}" = "http://${address}:80";
+    bresilla.server.overlay.sites = {
+      ${domain} = "${address}:443";
+      ${alias} = "${address}:443";
     };
 
     networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 9000 ];
@@ -73,6 +75,12 @@ in {
             client = "s3";
             envFile = "/var/lib/oidc/proxy.env";
             policyClaim = "s3_policy";
+          };
+          ca = lib.mkIf caReady {
+            name = "cert.bresilla.com";
+            address = "10.231.6.2";
+            directory = "https://cert.bresilla.com:8443/acme/acme/directory";
+            root = pki + "/bresilla-root.crt";
           };
         };
       };

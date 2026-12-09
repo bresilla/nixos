@@ -107,15 +107,6 @@
                 "other"
             ]
         },
-        "$HOME/.local/bin/cloudflared": {
-            "path": "$HOME/.local/bin/cloudflared",
-            "url": "https://github.com/cloudflare/cloudflared",
-            "provider": "github",
-            "description": "Cloudflare Tunnel client",
-            "tags": [
-                "net"
-            ]
-        },
         "$HOME/.local/bin/codex": {
             "path": "$HOME/.local/bin/codex",
             "url": "https://github.com/openai/codex",

@@ -8,7 +8,6 @@
     ./keep
     ./gitea/host.nix
     ./cache/host.nix
-    ./tunnel/host.nix
     ./ci/host.nix
     ./id/host.nix
     ./s3/host.nix

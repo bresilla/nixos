@@ -1,8 +1,8 @@
 # hive (Minisforum HM90)
 
 Container host: the OS on the NVMe, container state on two SATA SSDs. It runs
-gitea, the binary cache, CI (build), id, s3, the vault, the CA (cert), innernet (net), the
-status page and dump's hub, and the Cloudflare tunnel for every public hostname.
+gitea, the binary cache, CI (build), id, s3, search, work, the vault, the CA (cert),
+the status page and dump's hub, all served only over the NetBird overlay.
 nest only stores their data; its side is in
 [../nest](../nest/README.md). The services themselves live in [../../services](../../services);
 `default.nix` enables the ones hive hosts.
@@ -149,20 +149,20 @@ certificate in the user trust store.
 - **keep** (`services/keep/`): every service secret, encrypted to the YubiKeys, into
   `/var/lib/server-keep` and each share's `config/`; `to-gopass.sh` takes them into gopass.
 
-## Cloudflare tunnel
+## Overlay
 
-`services/tunnel/host.nix` runs the locally managed tunnel `hive-nix`; services add their
-hostnames to its `ingress`: `git.bresilla.com` and `ssh-git.bresilla.com`
-(gitea), `cache.bresilla.com` (the cache container), `storage.bresilla.com` and `s3.bresilla.com` (the s3
-container). Machines reach gitea's SSH
-through `cloudflared access ssh`, set in `shared/system/remote.nix`.
+Every web service on hive is reached only over NetBird (`services/overlay.nix`,
+`overlay-https` on port 443) with TLS certificates from `cert.bresilla.com`:
+`id.bresilla.com`, `git.bresilla.com`, `cache.bresilla.com`, `build.bresilla.com`,
+`storage.bresilla.com`, `s3.bresilla.com`, `search.bresilla.com`, `vault.bresilla.com`,
+`status.bresilla.com`, and `work.bresilla.com`. Machines resolve them via
+`shared/system/hosts.nix`. Gitea SSH listens on hive's NetBird address port 2222
+(`shared/system/remote.nix`).
 
 ## Secrets and state outside this repository
 
 | What | Where | Recreate |
 | --- | --- | --- |
-| Tunnel credentials | `/var/lib/cloudflared-hive-nix.json` (root, 0400) | `cloudflared tunnel token --cred-file <file> hive-nix` after `cloudflared tunnel login` |
-| Tunnel `hive-nix` and the DNS records `git`, `ssh-git`, `cache`, `storage`, `s3` | Cloudflare | `cloudflared tunnel create hive-nix`, then `cloudflared tunnel route dns hive-nix <name>.bresilla.com`; a new tunnel has a new ID for `tunnel.id` in `devices/hive` |
 | Gitea database, accounts, secret keys | the container on hive; nightly copy on nest | see Gitea above |
 | People, passkeys, groups and sign-in clients of id | Kanidm's database in the id container; nightly copy on nest | see id above; the sites' login secrets are remade by `oidc-secrets` |
 | NetBird setup key, `ci` group and its policy (ci → hive TCP 8080) | NetBird dashboard | recreate; the key is ephemeral and reusable |

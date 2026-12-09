@@ -58,8 +58,27 @@ in {
         imports = [ ./. ];
         bresilla.services.ca = {
           inherit domain port;
-          allow = [ "vault.bresilla.com" "net.bresilla.com" "status.bresilla.com" "work.bresilla.com" ];
-          # Before signing for the vault, it checks the vault's own port.
+          allow = [
+            "id.bresilla.com"
+            "git.bresilla.com"
+            "cache.bresilla.com"
+            "build.bresilla.com"
+            "storage.bresilla.com"
+            "s3.bresilla.com"
+            "search.bresilla.com"
+            "vault.bresilla.com"
+            "net.bresilla.com"
+            "status.bresilla.com"
+            "work.bresilla.com"
+          ];
+          # Before signing for a service, it checks the service's own port.
+          hosts."id.bresilla.com" = "10.231.3.2";
+          hosts."git.bresilla.com" = "10.231.0.2";
+          hosts."cache.bresilla.com" = "10.231.1.2";
+          hosts."build.bresilla.com" = "10.231.2.2";
+          hosts."storage.bresilla.com" = "10.231.4.2";
+          hosts."s3.bresilla.com" = "10.231.4.2";
+          hosts."search.bresilla.com" = "10.231.10.2";
           hosts."vault.bresilla.com" = "10.231.5.2";
           hosts."net.bresilla.com" = "10.20.0.1";
           hosts."status.bresilla.com" = "10.231.8.2";

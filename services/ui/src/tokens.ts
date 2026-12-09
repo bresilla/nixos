@@ -57,12 +57,12 @@ export type Tokens = typeof TOKENS;
 
 export const SERVICES: readonly ServiceEntry[] = [
   { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/", icon: "globe", scope: "public", description: "Tunnet dashboard" },
-  { id: "git", name: "git", host: "git.bresilla.com", url: "https://git.bresilla.com/", icon: "repo", scope: "public", description: "Repositories & wikis" },
-  { id: "build", name: "build", host: "build.bresilla.com", url: "https://build.bresilla.com/", icon: "builds", scope: "public", description: "CI builds & builders" },
-  { id: "cache", name: "cache", host: "cache.bresilla.com", url: "https://cache.bresilla.com/", icon: "database", scope: "public", description: "Nix binary caches" },
-  { id: "storage", name: "storage", host: "storage.bresilla.com", url: "https://storage.bresilla.com/", icon: "box", scope: "public", description: "S3 object storage" },
-  { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "public", description: "Web & local search" },
-  { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "public", description: "Identity & passkeys" },
+  { id: "git", name: "git", host: "git.bresilla.com", url: "https://git.bresilla.com/", icon: "repo", scope: "overlay", description: "Repositories & wikis" },
+  { id: "build", name: "build", host: "build.bresilla.com", url: "https://build.bresilla.com/", icon: "builds", scope: "overlay", description: "CI builds & builders" },
+  { id: "cache", name: "cache", host: "cache.bresilla.com", url: "https://cache.bresilla.com/", icon: "database", scope: "overlay", description: "Nix binary caches" },
+  { id: "storage", name: "storage", host: "storage.bresilla.com", url: "https://storage.bresilla.com/", icon: "box", scope: "overlay", description: "S3 object storage" },
+  { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "overlay", description: "Web & local search" },
+  { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
   { id: "work", name: "work", host: "work.bresilla.com", url: "https://work.bresilla.com/", icon: "check", scope: "overlay", description: "Projects, tasks & agents" },
   { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
   { id: "net", name: "net", host: "net.bresilla.com", url: "https://net.bresilla.com/", icon: "globe", scope: "overlay", description: "Innernet peers & ACLs" },

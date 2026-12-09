@@ -67,7 +67,6 @@ in
       bandwhich
       bore-cli
       boringtun
-      cloudflared
       croc
       dufs
       ffsend

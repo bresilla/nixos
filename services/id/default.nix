@@ -34,13 +34,26 @@ in
       client = lib.mkOption { type = lib.types.str; default = "id"; };
       envFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
     };
+    ca = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options.directory = lib.mkOption { type = lib.types.str; };
+        options.root = lib.mkOption { type = lib.types.path; };
+        options.name = lib.mkOption { type = lib.types.str; };
+        options.address = lib.mkOption { type = lib.types.str; };
+      });
+    };
   };
 
   config = {
     system.stateVersion = "26.05";
-    networking.firewall.allowedTCPPorts = [ 80 ];
+    networking.firewall.allowedTCPPorts = [ 443 ];
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+    networking.hosts = lib.mkMerge [
+      { "127.0.0.1" = [ cfg.domain ]; }
+      (lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; })
+    ];
 
     users.users.id-ui = { isSystemUser = true; group = "id-ui"; };
     users.groups.id-ui = { };
@@ -238,12 +251,8 @@ in
 
     services.caddy = {
       enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
-        }
-      '';
-      virtualHosts."http://:80".extraConfig = let
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts."${cfg.domain}:443".extraConfig = let
         file = path: name: ''
           handle ${path} {
             header Cache-Control no-cache
@@ -255,6 +264,14 @@ in
           }
         '';
       in ''
+        ${if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
+        }''}
         ${import ../headers.nix}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username

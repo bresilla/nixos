@@ -1,5 +1,5 @@
-# Host module for git.bresilla.com container, storage, tunnel, and TPM agent.
-{ config, lib, pkgsUnstable, ... }:
+# Host module for git.bresilla.com container, storage, overlay, and TPM agent.
+{ config, lib, pkgs, pkgsUnstable, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.gitea;
@@ -7,6 +7,9 @@ let
   idBase = config.bresilla.server.idBase;
   address = "10.231.0.2";
   mirrorUid = 3010;
+  overlay = { inherit (config.bresilla.server.overlay) address interface; };
+  pki = ../../shared/system/pki;
+  caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
   imports = [ ./mirror/agent.nix ];
   options.bresilla.server.gitea.enable = lib.mkEnableOption "git, git.bresilla.com";
@@ -25,9 +28,33 @@ in {
     bresilla.server.shares."git" = "git";
     systemd.services."container@gitea".unitConfig.RequiresMountsFor = [ "${mnt}/git" ];
 
-    bresilla.server.tunnel.ingress = {
-      "git.bresilla.com" = "http://${address}:80";
-      "ssh-git.bresilla.com" = "ssh://${address}:2222";
+    bresilla.server.overlay.sites."git.bresilla.com" = "${address}:443";
+    networking.firewall.interfaces.${overlay.interface}.allowedTCPPorts = [ 2222 ];
+    systemd.sockets.gitea-ssh-overlay = {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "${overlay.address}:2222" ];
+      socketConfig.FreeBind = true;
+    };
+    systemd.services.gitea-ssh-overlay = {
+      requires = [ "container@gitea.service" ];
+      after = [ "container@gitea.service" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:2222";
+        DynamicUser = true;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        CapabilityBoundingSet = "";
+      };
     };
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-gitea" ]; };
@@ -41,6 +68,7 @@ in {
       bindMounts."/run/git-mirror-agent" = { hostPath = "/run/git-mirror-agent"; isReadOnly = true; };
       config = {
         imports = [ ./. ];
+        networking.hosts."10.231.2.2" = [ "build.bresilla.com" ];
         services.gitea.package = pkgsUnstable.gitea;
         services.radicle.settings.node.connect = [
           "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
@@ -85,6 +113,12 @@ in {
             secretFile = "/var/lib/oidc/gitea";
             proxyEnvFile = "/var/lib/oidc/proxy.env";
             adminClaim = "git_role";
+          };
+          ca = lib.mkIf caReady {
+            name = "cert.bresilla.com";
+            address = "10.231.6.2";
+            directory = "https://cert.bresilla.com:8443/acme/acme/directory";
+            root = pki + "/bresilla-root.crt";
           };
         };
       };

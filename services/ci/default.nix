@@ -51,13 +51,23 @@ in {
         };
       });
     };
+    ca = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options.directory = lib.mkOption { type = lib.types.str; };
+        options.root = lib.mkOption { type = lib.types.path; };
+        options.name = lib.mkOption { type = lib.types.str; };
+        options.address = lib.mkOption { type = lib.types.str; };
+      });
+    };
   };
 
   config = {
     system.stateVersion = "26.05";
-    networking.firewall.allowedTCPPorts = [ 80 ];
+    networking.firewall.allowedTCPPorts = [ 443 ];
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+    networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
     nix.settings = {
       extra-substituters = map (cache: localCache cache.url) cacheDefinitions;
       extra-trusted-public-keys = map (cache: cache.key) cacheDefinitions;
@@ -242,12 +252,16 @@ in {
 
     services.caddy = {
       enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
-        }
-      '';
-      virtualHosts."http://:80".extraConfig = ''
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts."${cfg.domain}:443".extraConfig = ''
+        ${if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
+        }''}
         ${responseHeaders}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username

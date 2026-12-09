@@ -27,7 +27,7 @@ in
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     # ACME checks reach the services here, not through any public name.
-    networking.hosts = lib.mapAttrs' (name: address: lib.nameValuePair address [ name ]) cfg.hosts;
+    networking.hosts = lib.zipAttrs (lib.mapAttrsToList (name: address: { ${address} = name; }) cfg.hosts);
 
     services.step-ca = {
       enable = true;

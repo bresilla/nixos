@@ -24,7 +24,6 @@ in
 
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {
-    tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
     ca.enable = true;
     net.enable = true;
     gitea.enable = true;

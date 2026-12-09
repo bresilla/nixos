@@ -129,12 +129,12 @@ in
     services.fail2ban = { enable = lib.mkDefault true; ignoreIP = [ "100.64.0.0/10" "10.99.0.0/24" ]; };
   })
 
-  # Gitea's SSH on hive, reached from anywhere through the Cloudflare tunnel.
+  # Gitea's SSH on hive, reached over the NetBird overlay.
   {
     programs.ssh.extraConfig = ''
       Host git.bresilla.com
         User gitea
-        ProxyCommand ${pkgs.cloudflared}/bin/cloudflared access ssh --hostname ssh-git.bresilla.com
+        Port 2222
     '';
   }
 

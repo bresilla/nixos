@@ -20,10 +20,10 @@ describe("tokens and service catalog", () => {
       expect(["public", "overlay"]).toContain(service.scope);
     }
     expect(SERVICES.filter((s) => s.scope === "public").map((s) => s.id)).toEqual([
-      "gate", "git", "build", "cache", "storage", "search", "id",
+      "gate",
     ]);
     expect(SERVICES.filter((s) => s.scope === "overlay").map((s) => s.id)).toEqual([
-      "work", "status", "net", "vault",
+      "git", "build", "cache", "storage", "search", "id", "work", "status", "net", "vault",
     ]);
   });
 

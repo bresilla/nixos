@@ -21,6 +21,15 @@ in {
       envFile = lib.mkOption { type = lib.types.str; description = "oauth2-proxy client and cookie secrets."; };
       policyClaim = lib.mkOption { type = lib.types.str; default = "s3_policy"; };
     };
+    ca = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr (lib.types.submodule {
+        options.directory = lib.mkOption { type = lib.types.str; };
+        options.root = lib.mkOption { type = lib.types.path; };
+        options.name = lib.mkOption { type = lib.types.str; };
+        options.address = lib.mkOption { type = lib.types.str; };
+      });
+    };
   };
 
   config = {
@@ -217,14 +226,17 @@ in {
       };
     };
 
-    services.caddy = {
-      enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
+    services.caddy = let
+      tlsBlock = if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
         }
       '';
-      virtualHosts."http://:80".extraConfig = ''
+      routes = ''
         ${import ../headers.nix}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username
@@ -279,11 +291,27 @@ in {
           reverse_proxy 127.0.0.1:9000
         }
       '';
+    in {
+      enable = true;
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts = {
+        "http://:80".extraConfig = routes;
+        "${cfg.domain}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+      } // lib.optionalAttrs (cfg.consoleAlias != null) {
+        "${cfg.consoleAlias}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+      };
     };
 
     system.stateVersion = "26.05";
     networking.firewall.enable = false;
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+    networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
   };
 }

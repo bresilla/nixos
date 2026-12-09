@@ -32,6 +32,13 @@ in {
     172.30.0.178      vbti.zerotier
 
     # Services reached only over the overlay, by name from here and from no DNS.
+    ${hive}    id.bresilla.com
+    ${hive}    git.bresilla.com
+    ${hive}    cache.bresilla.com
+    ${hive}    build.bresilla.com
+    ${hive}    storage.bresilla.com
+    ${hive}    s3.bresilla.com
+    ${hive}    search.bresilla.com
     ${hive}    vault.bresilla.com
     ${hive}    cert.bresilla.com
     ${hive}    status.bresilla.com

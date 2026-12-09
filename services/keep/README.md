@@ -16,7 +16,6 @@ nest nightly with each service's own backup.
 | Set | Holds |
 |---|---|
 | `ssh` | the server's SSH host keys |
-| `tunnel` | the Cloudflare tunnel credentials |
 | `cache` | the CI WireGuard key, Attic's signing secret, the cache page's secret |
 | `logins` | every site's login secret on id.bresilla.com |
 | `ci` | CI's cache and pin tokens, its token secret |

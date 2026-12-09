@@ -21,7 +21,7 @@ import type {
   SecretStatus,
   SystemAssignment,
 } from "./types";
-import { IDENTIFIER_RE, parseRepoNameFromUrl } from "./types";
+import { IDENTIFIER_RE, isActiveStatus, parseRepoNameFromUrl } from "./types";
 
 export const SECRET_FIELDS: readonly [string, string][] = [
   ["attic-token", "attic token that may push to every cache"],
@@ -76,20 +76,27 @@ export function toIso(raw: unknown): string | null {
 }
 
 export function normalizeStatus(raw: unknown): BuildStatus {
-  switch (raw) {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  switch (value) {
     case "queued":
     case "evaluating":
+    case "building":
     case "running":
+    case "publishing":
     case "succeeded":
     case "cached":
     case "failed":
     case "cancelled":
     case "skipped":
-      return raw;
+      return value;
+    case "pending":
+      return "queued";
+    case "uploading":
+      return "publishing";
     case "canceled":
       return "cancelled";
     default:
-      return "failed";
+      return "skipped";
   }
 }
 
@@ -425,7 +432,7 @@ export class FixtureBuildBackend implements BuildBackend {
   async triggerRepo(repo: string): Promise<{ runId: string; action: string }> {
     const found = this.repos.find((r) => r.fullName === repo);
     if (!found) throw new CliError(`Repository not found: ${repo}`, 404, "not_found");
-    const existing = this.runs.find((r) => r.repo === repo && (r.status === "running" || r.status === "queued"));
+    const existing = this.runs.find((r) => r.repo === repo && isActiveStatus(r.status));
     if (existing) return { runId: existing.id, action: "active" };
     const id = `fixture-run-${Date.now()}`;
     const run: RunSummary = {
@@ -483,7 +490,7 @@ export class FixtureBuildBackend implements BuildBackend {
 
   async restartRun(id: string): Promise<{ runId: string; status: string; alreadyInFlight: boolean }> {
     const detail = await this.showRun(id);
-    if (detail.status === "queued" || detail.status === "running" || detail.status === "evaluating") {
+    if (isActiveStatus(detail.status)) {
       return { runId: detail.id, status: detail.status, alreadyInFlight: true };
     }
     const run = this.runs.find((r) => r.id === id);
@@ -748,7 +755,7 @@ export class MurosCliBackend implements BuildBackend {
 
   async restartRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string; alreadyInFlight: boolean }> {
     const current = await this.showRun(id, signal);
-    if (current.status === "queued" || current.status === "running" || current.status === "evaluating") {
+    if (isActiveStatus(current.status)) {
       return { runId: current.id, status: current.status, alreadyInFlight: true };
     }
     const raw = await this.callJson<Record<string, unknown> | null>(["run", "restart", "--", id], "run restart", signal);
@@ -1246,7 +1253,7 @@ export class MurosHttpBackend implements BuildBackend {
 
   async restartRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string; alreadyInFlight: boolean }> {
     const current = await this.showRun(id, signal);
-    if (current.status === "queued" || current.status === "running" || current.status === "evaluating") {
+    if (isActiveStatus(current.status)) {
       return { runId: current.id, status: current.status, alreadyInFlight: true };
     }
     const raw = await this.adminJson<Record<string, unknown> | null>("POST", `/api/v1/runs/${encodeURIComponent(id)}/restart`, undefined, signal);

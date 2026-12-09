@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "../../../lib";
-import { MurosHttpBackend } from "../src/backend";
+import { loadSiteUi } from "../../../lib";
+import { MurosHttpBackend, normalizeStatus, parseRunShow } from "../src/backend";
+import { renderBuildPage, stateOf } from "../src/views";
 
 describe("apps/build MurosHttpBackend", () => {
   test("uses murosd loopback REST API with trusted-proxy admin sessions, CSRF, and log streaming", async () => {
@@ -219,6 +221,44 @@ describe("apps/build MurosHttpBackend", () => {
       expect(upstreamCancelled).toBe(true);
     } finally {
       server.stop(true);
+    }
+  });
+
+  test("normalizes building/publishing statuses as active warn state instead of failed", () => {
+    expect(normalizeStatus("building")).toBe("building");
+    expect(stateOf("building")).toBe("warn");
+    expect(normalizeStatus("publishing")).toBe("publishing");
+    expect(normalizeStatus("uploading")).toBe("publishing");
+    expect(normalizeStatus("pending")).toBe("queued");
+    expect(normalizeStatus("canceled")).toBe("cancelled");
+    expect(normalizeStatus("future_unknown")).toBe("skipped");
+    expect(stateOf("skipped")).toBe("none");
+
+    const detail = parseRunShow({
+      run: { id: "run-b", repo_id: "r1", repo: "termworks/term", branch: "main", commit: "4624994", status: "building", created_at: 1796592145280 },
+      jobs: [
+        {
+          id: "job-b",
+          run_id: "run-b",
+          attr: "packages.x86_64-linux.term",
+          system: "x86_64-linux",
+          status: "building",
+          publications: [{ id: "p1", target_cache: "bresilla", pin_name: null, status: "queued", attempts: 0, last_error: "operation timed out" }],
+        },
+      ],
+    });
+    expect(detail.status).toBe("building");
+    expect(detail.jobs[0].status).toBe("building");
+    if (process.env.SITE_UI) {
+      const html = renderBuildPage(loadSiteUi(process.env.SITE_UI), "pull_based", "termworks", "term", detail, {
+        user: "bresilla",
+        isAdmin: true,
+        here: "/-/repo/pull_based/termworks/term/run-b",
+      });
+      expect(html).toContain(">building<");
+      expect(html).not.toContain(">failed<");
+      expect(html).toContain("publish queued");
+      expect(html).toContain("operation timed out");
     }
   });
 });

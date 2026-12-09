@@ -25,6 +25,7 @@ import type {
   RunSummary,
   SecretStatus,
 } from "./types";
+import { isActiveStatus } from "./types";
 
 const UI_CSS = uiCss;
 
@@ -80,8 +81,8 @@ function durationSec(start: string | null, end: string | null): number | null {
   return Math.max(0, (f - s) / 1000);
 }
 
-export function took(start: string | null, end: string | null): string {
-  const sec = durationSec(start, end);
+export function took(start: string | null, end: string | null, active = false): string {
+  const sec = durationSec(start, end ?? (active ? new Date().toISOString() : null));
   if (sec === null) return "";
   return sec >= 60 ? `${Math.floor(sec / 60)}m ${Math.floor(sec % 60)}s` : `${Math.floor(sec)}s`;
 }
@@ -194,7 +195,7 @@ function recentTable(entries: readonly RepoWithRuns[], limit = 10, includeOwner 
       statusPill(b.status),
       e(target),
       `<span class=mute>${e(when(b.createdAt))}</span>`,
-      e(took(b.startedAt, b.finishedAt)),
+      e(took(b.startedAt, b.finishedAt, isActiveStatus(b.status))),
     ];
   });
   return table(["repository", "build", "status", "for", "started", "took"], rows, [5]);
@@ -277,7 +278,7 @@ function repoTile(repo: RepoSummary, runs: RunSummary[]): string {
         ["latest", `${statusPill(latest.status)} <span class=mute>${e(runLabel(latest))}</span>`],
         ["branch", e(latest.branch)],
         ["started", e(when(latest.createdAt))],
-        ["took", e(took(latest.startedAt, latest.finishedAt) || "—")],
+        ["took", e(took(latest.startedAt, latest.finishedAt, isActiveStatus(latest.status)) || "—")],
       ]
     : [
         ["latest", `<span class=mute>${repo.enabled ? "no builds yet" : "off: no builds"}</span>`],
@@ -306,7 +307,7 @@ export function renderOwnerPage(
         b ? `<a href="${e(url)}/${runSlug(b)}">${e(runLabel(b))}</a>` : "",
         e(b ? b.branch : r.defaultBranch),
         b ? `<span class=mute>${e(when(b.createdAt))}</span>` : "",
-        b ? e(took(b.startedAt, b.finishedAt)) : "",
+        b ? e(took(b.startedAt, b.finishedAt, isActiveStatus(b.status))) : "",
       ];
     });
     reposHtml = section("Repositories", table(["repository", "status", "build", "branch", "started", "took"], rows, [5]));
@@ -342,7 +343,7 @@ export function renderRepoPage(
       e(target),
       `<code>${e(b.commit.slice(0, 10))}</code>`,
       `<span class=mute>${e(when(b.createdAt))}</span>`,
-      e(took(b.startedAt, b.finishedAt)),
+      e(took(b.startedAt, b.finishedAt, isActiveStatus(b.status))),
     ];
   });
   const buildsTable = rows.length
@@ -383,10 +384,10 @@ export function renderRepoPage(
           ["failed", e(String(broken))],
           ["other", e(String(recent.length - passed - broken))],
         ],
-        broken ? "fail" : "ok",
+        broken ? (stateOf(latest.status) === "fail" ? "fail" : "warn") : "ok",
       ) +
       tile("Duration", [
-        ["last", e(took(latest.startedAt, latest.finishedAt) || "—")],
+        ["last", e(took(latest.startedAt, latest.finishedAt, isActiveStatus(latest.status)) || "—")],
         ["trend", spark(durations)],
       ])
     : tile("Repository", [
@@ -440,13 +441,17 @@ export function renderBuildPage(
       "</div>"
     : "";
 
+  const jobOrder = (st: BuildStatus): number => {
+    const s = stateOf(st);
+    if (s === "fail") return 0;
+    if (s === "warn") return 1;
+    if (s === "none") return 2;
+    return 3;
+  };
   const sortedJobs = [...detail.jobs].sort((a, b) => {
-    const af = stateOf(a.status) !== "fail" ? 1 : 0;
-    const bf = stateOf(b.status) !== "fail" ? 1 : 0;
-    if (af !== bf) return af - bf;
-    const as = a.status === "succeeded" ? 1 : 0;
-    const bs = b.status === "succeeded" ? 1 : 0;
-    if (as !== bs) return as - bs;
+    const ao = jobOrder(a.status);
+    const bo = jobOrder(b.status);
+    if (ao !== bo) return ao - bo;
     return a.attr.localeCompare(b.attr);
   });
 
@@ -456,12 +461,19 @@ export function renderBuildPage(
     const redo = ctx.isAdmin ? postButton(`${base}/${slug}/attr/${encodeURIComponent(a.attr)}/restart`, "Restart") : "";
     const cached = a.cached ? " <span class=mute>cached</span>" : "";
     const pin = a.pin ? ` <span class=mute>pin ${e(a.pin)}</span>` : "";
+    const pendingPub = a.publications.find((p) => p.status && p.status !== "succeeded" && p.status !== "published");
+    const pubBadge = pendingPub
+      ? ` <span class=mute>publish ${e(pendingPub.status)}${pendingPub.attempts ? ` (#${pendingPub.attempts})` : ""}</span>`
+      : "";
+    const pubErr = pendingPub?.lastError
+      ? `<div class="mute attr-error" title="cache upload error">publish: ${e(shortError(pendingPub.lastError))}</div>`
+      : "";
     const err = a.error ? `<div class="mute attr-error" title="the full error is in the log">${e(shortError(a.error))}</div>` : "";
     return [
-      `${dot(stateOf(a.status))}<code>${e(a.attr)}</code>${err}`,
+      `${dot(stateOf(a.status))}<code>${e(a.attr)}</code>${err}${pubErr}`,
       `<span class=nowrap>${e(a.system)}</span>`,
-      statusPill(a.status) + cached + pin,
-      e(took(a.startedAt, a.finishedAt)),
+      statusPill(a.status) + cached + pin + pubBadge,
+      e(took(a.startedAt, a.finishedAt, isActiveStatus(a.status))),
       `<span class=actions>${logLink}${redo}</span>`,
     ];
   });
@@ -494,7 +506,7 @@ export function renderBuildPage(
   const summary =
     statusPill(detail.status) +
     `<span>${e(target)}</span><code>${e(detail.commit)}</code>` +
-    `<span>started ${e(when(detail.startedAt))}</span><span>took ${e(took(detail.startedAt, detail.finishedAt) || "—")}</span>`;
+    `<span>started ${e(when(detail.startedAt))}</span><span>took ${e(took(detail.startedAt, detail.finishedAt, isActiveStatus(detail.status)) || "—")}</span>`;
   const bandHtml = repoBand(assets, ctx.isAdmin, forge, owner, name, "builds", {
     title: `Build ${label}`,
     ico: "builds",
@@ -522,7 +534,7 @@ export function renderLogPage(
   const base = pageUrl(forge, owner, name);
   const slug = runSlug(run);
   const label = runLabel(run);
-  const isLive = job && (job.status === "queued" || job.status === "running" || job.status === "evaluating");
+  const isLive = Boolean(job && isActiveStatus(job.status));
 
   const summary =
     `<a href="${e(base)}/${slug}">back to build ${e(label)}</a>` +
@@ -718,7 +730,7 @@ export function renderBuildersPage(
       const reason = text.replace(/^failed:?\s*/, "");
       return `${pill("fail", "failed")} <span class=mute>${e(at)}</span><div class=reason>${e(reason)}</div>`;
     }
-    return `${pill(text === "running" ? "warn" : "ok", text)} <span class=mute>${e(at)}</span>`;
+    return `${pill(text === "running" || text === "queued" || text === "building" ? "warn" : "ok", text)} <span class=mute>${e(at)}</span>`;
   };
 
   const rows = allSystems.map((system) => {

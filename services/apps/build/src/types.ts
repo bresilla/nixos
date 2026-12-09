@@ -1,4 +1,24 @@
-export type BuildStatus = "queued" | "evaluating" | "running" | "succeeded" | "cached" | "failed" | "cancelled" | "skipped";
+export type BuildStatus =
+  | "queued"
+  | "evaluating"
+  | "building"
+  | "running"
+  | "publishing"
+  | "succeeded"
+  | "cached"
+  | "failed"
+  | "cancelled"
+  | "skipped";
+
+export function isActiveStatus(status: BuildStatus): boolean {
+  return (
+    status === "queued" ||
+    status === "evaluating" ||
+    status === "building" ||
+    status === "running" ||
+    status === "publishing"
+  );
+}
 
 export interface RepoSummary {
   id: string;

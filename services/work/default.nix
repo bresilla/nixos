@@ -7,7 +7,6 @@ let
     libDir = ../lib;
     work = cfg.workPkg;
   };
-  python = pkgs.python3.withPackages (p: [ p.markdown p.pygments p.pyyaml ]);
   state = "/var/lib/work";
 in
 {
@@ -78,7 +77,7 @@ in
           rm -rf /tmp/skills
           if git clone --quiet --depth 1 ${cfg.seed.skills} /tmp/skills; then args+=(skill /tmp/skills); fi
         ''}
-        exec ${python}/bin/python3 ${./work.py} seed "''${args[@]}"
+        exec ${pkgs.bun}/bin/bun ${./work.ts} seed "''${args[@]}"
       '';
     };
 
@@ -96,7 +95,7 @@ in
         WORK_SECRETS = "${state}/secrets.json";
       } // lib.optionalAttrs (cfg.vault.remote != null) { WORK_VAULT_REMOTE = cfg.vault.remote; };
       serviceConfig = {
-        ExecStart = "${python}/bin/python3 ${./work.py}";
+        ExecStart = "${pkgs.bun}/bin/bun ${./work.ts}";
         Restart = "on-failure";
         User = "work";
         Group = "work";

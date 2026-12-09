@@ -13,8 +13,8 @@ stdenvNoCC.mkDerivation rec {
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
-  # Prebuilt Ubuntu binaries: no stripping or patching of the 25 GB tree.
   dontFixup = true;
+  allowSubstitutes = false;
 
   # post_install.sh without its desktop icon: the module ships its own launcher.
   installPhase = ''

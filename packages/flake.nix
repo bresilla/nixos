@@ -72,7 +72,6 @@
           };
           wifiman-desktopd = pkgs.callPackage ./extracted/wifiman-desktopd.nix { };
           wifiman = pkgs.callPackage ./compiled/wifiman.nix { };
-          isaacsim = pkgs.callPackage ./extracted/isaacsim.nix { };
         }
         # The Fairphone 6's own drivers, and Windows games on ARM64 Steam.
         // nixpkgs.lib.optionalAttrs (system == "aarch64-linux") {

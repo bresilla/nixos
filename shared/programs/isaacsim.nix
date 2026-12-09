@@ -1,7 +1,8 @@
-{ config, lib, pkgs, bresilla, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.programs.isaacsim;
+  defaultPkg = pkgs.callPackage ../../packages/extracted/isaacsim.nix { };
   root = if cfg.package != null then "${cfg.package}" else cfg.path;
   # NVIDIA's standalone build stays outside the store; this gives it an Ubuntu-like root.
   isaacsim = pkgs.buildFHSEnv {
@@ -75,8 +76,8 @@ in
     enable = lib.mkEnableOption "NVIDIA Isaac Sim from its standalone build";
     package = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
-      default = bresilla.isaacsim or null;
-      description = "The standalone build from the bresilla cache; null runs the one at path.";
+      default = defaultPkg;
+      description = "The standalone build fetched from NVIDIA; null runs the one at path.";
     };
     path = lib.mkOption {
       type = lib.types.str;

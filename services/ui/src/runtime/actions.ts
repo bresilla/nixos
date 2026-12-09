@@ -2,7 +2,7 @@ import { togglePalette } from "./palette";
 
 let bound = false;
 
-/* Installs delegated handlers for service switcher, [data-copy], and [data-save]. */
+/* Installs delegated handlers for service switcher, [data-copy], [data-save], [data-confirm], and [data-autosubmit]. */
 export function bindActions(): void {
   if (bound) return;
   bound = true;
@@ -22,9 +22,26 @@ export function bindActions(): void {
     account.open = false;
     account.querySelector("summary")?.focus();
   });
+  document.addEventListener("submit", (event) => {
+    const form = event.target as HTMLFormElement | null;
+    const msg = form?.dataset?.confirm;
+    if (msg && !window.confirm(msg)) event.preventDefault();
+  });
+
+  document.addEventListener("change", (event) => {
+    const el = event.target as HTMLInputElement | HTMLSelectElement | null;
+    if (el?.dataset?.autosubmit && el.form) el.form.submit();
+  });
+
   document.addEventListener("click", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
+    const confirmEl = target.closest<HTMLElement>("button[data-confirm], a[data-confirm]");
+    if (confirmEl?.dataset.confirm && !window.confirm(confirmEl.dataset.confirm)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     const account = document.querySelector<HTMLDetailsElement>("header details.site-account[open]");
     if (account && !account.contains(target)) account.open = false;
     const toggle = target.closest<HTMLButtonElement>(".site-nav-toggle");

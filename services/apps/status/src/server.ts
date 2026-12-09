@@ -9,11 +9,14 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeRedirectPath,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import type { StatusBackend } from "./backend";
 import { FixtureStatusBackend, HiveStatusCliBackend } from "./backend";
-import type { ViewLayout } from "./types";
+import type { StatusSnapshot, ViewLayout } from "./types";
 import { buildViews } from "./types";
 import { firstPath, renderStatusErrorPage, renderStatusPage } from "./views";
 
@@ -29,22 +32,23 @@ export interface StatusAppDeps {
   audit?: AuditFn;
 }
 
+const EMPTY_SNAPSHOT: StatusSnapshot = {
+  now: 0,
+  hosts: {},
+  sizes: {},
+  dumped: {},
+  history: [],
+  targets: {},
+  manager: {},
+  problems: [],
+};
+
 function redirect(to: string, flash = "", setCookie?: string): Response {
-  const location = flash ? `${to}?msg=${encodeURIComponent(flash)}` : to;
-  const headers: Record<string, string> = { location };
+  const safeTo = safeRedirectPath(to, "/");
+  const location = flash ? `${safeTo}?msg=${encodeURIComponent(flash)}` : safeTo;
+  const headers: Record<string, string> = { location, "cache-control": "no-store" };
   if (setCookie) headers["set-cookie"] = setCookie;
   return new Response(null, { status: 302, headers });
-}
-
-function htmlReply(html: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(html, { status, headers });
 }
 
 function readViewCookie(req: Request): ViewLayout {
@@ -61,7 +65,8 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
     deps.config,
     async ({ req, url, identity, audit }) => {
       const admin = isAdmin(identity, "status_admin");
-      const secure = (deps.origin ?? url.origin).startsWith("https:");
+      const expectedOrigin = deps.origin ?? url.origin;
+      const secure = expectedOrigin.startsWith("https:");
       const path = url.pathname;
       const parts = path.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
 
@@ -80,17 +85,16 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
       }
 
       if (req.method === "GET") {
-        const snap = await deps.backend.snapshot(req.signal);
         const chosen = readViewCookie(req);
         const flash = url.searchParams.get("msg") || url.searchParams.get("m") || "";
         const replyPage = (html: string, status = 200): Response => {
           const state = admin ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };
-          return htmlReply(csrf.injectForms(html, state.token), status, state.setCookie);
+          return secureHtmlResponse(csrf.injectForms(html, state.token), status, state.setCookie);
         };
 
         if (!identity.user) {
           return replyPage(
-            renderStatusErrorPage(deps.assets, snap, {
+            renderStatusErrorPage(deps.assets, EMPTY_SNAPSHOT, {
               title: "sign in",
               message: "sign in on id.bresilla.com first",
               view: chosen,
@@ -100,6 +104,8 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
             403,
           );
         }
+
+        const snap = await deps.backend.snapshot(req.signal);
 
         if (parts.length === 3 && parts[0] === "-" && parts[1] === "view" && (parts[2] === "machine" || parts[2] === "function")) {
           const nextView = parts[2] as ViewLayout;
@@ -152,16 +158,15 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
       }
 
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        if (!checkSameOrigin(req, expectedOrigin)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_origin_rejected" });
           return new Response("cross-site request refused", { status: 403 });
         }
-        const params = new URLSearchParams(await req.text());
+        const params = new URLSearchParams(await readBoundedText(req, 65_536));
         const form: Record<string, string> = {};
         for (const [k, v] of params.entries()) form[k] = v.trim();
 
-        if (!admin || !csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!admin || !csrf.verify(req, identity.user, form.csrf || "", secure)) {
           audit({ action: "post", path, actor: identity.user, outcome: "denied" });
           return redirect("/dump/overview", ADMINS_ONLY);
         }

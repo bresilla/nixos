@@ -56,8 +56,10 @@ if [ -n "${OWN_NIX-}" ]; then
     "/nix/var/nix/container-stores/$INSTANCE" "$layer/lower"
   chown "$PRIVATE_USERS:$((PRIVATE_USERS + 30000))" "$layer/upper"
   chmod 1775 "$layer/upper"
-  reg=/var/lib/nixos-containers/$INSTANCE/var/lib/container-store
+  reg=$layer/reg
   mkdir -p "$reg"
+  chmod 0755 "$reg"
   # shellcheck disable=SC2046
   nix-store --dump-db $(nix-store -qR "$SYSTEM_PATH") > "$reg/registration"
+  chmod 0644 "$reg/registration"
 fi

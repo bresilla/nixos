@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliError, pipeCommand, runCommand, runJson, streamCommand } from "../../../lib";
@@ -26,6 +27,8 @@ export const SECRET_FIELDS: readonly [string, string][] = [
   ["attic-token", "attic token that may push to every cache"],
   ["pin-token", "pin token of cache.bresilla.com"],
 ];
+
+const ALLOWED_SECRETS = new Set(SECRET_FIELDS.map(([name]) => name));
 
 export interface BuildBackend {
   listRepos(signal?: AbortSignal): Promise<RepoSummary[]>;
@@ -597,6 +600,7 @@ export class FixtureBuildBackend implements BuildBackend {
   saveSecrets(values: Record<string, string>): number {
     let count = 0;
     for (const [k, v] of Object.entries(values)) {
+      if (!ALLOWED_SECRETS.has(k)) throw new CliError(`Unknown secret field: ${k}`, 400, "invalid_input");
       if (v) {
         this.secrets.set(k, v);
         count++;
@@ -646,9 +650,9 @@ export class MurosCliBackend implements BuildBackend {
 
   async listRuns(opts?: { repo?: string; branch?: string }, signal?: AbortSignal): Promise<RunSummary[]> {
     const args = ["run", "list"];
-    if (opts?.repo) args.push(opts.repo);
-    else args.push("--all");
+    if (!opts?.repo) args.push("--all");
     if (opts?.branch) args.push("--branch", opts.branch);
+    if (opts?.repo) args.push("--", opts.repo);
     const [raw, repoNames] = await Promise.all([
       this.callJson<Record<string, unknown>[] | null>(args, "run list", signal),
       this.repoNameMap(signal),
@@ -659,7 +663,7 @@ export class MurosCliBackend implements BuildBackend {
   async showRun(id: string, signal?: AbortSignal): Promise<RunDetail> {
     if (!IDENTIFIER_RE.test(id)) throw new CliError("Invalid run identifier", 400, "invalid_input");
     const [raw, repoNames] = await Promise.all([
-      this.callJson<unknown>(["run", "show", id], "run show", signal),
+      this.callJson<unknown>(["run", "show", "--", id], "run show", signal),
       this.repoNameMap(signal),
     ]);
     return parseRunShow(raw, repoNames);
@@ -667,7 +671,7 @@ export class MurosCliBackend implements BuildBackend {
 
   async readJobLog(jobId: string, tailLines = 2000, signal?: AbortSignal): Promise<string> {
     if (!IDENTIFIER_RE.test(jobId)) throw new CliError("Invalid job identifier", 400, "invalid_input");
-    const res = await runCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", jobId], signal });
+    const res = await runCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", "--", jobId], signal });
     if (res.timedOut) throw new CliError("muros log timed out", 504, "unavailable");
     if (res.exitCode !== 0) throw new CliError(res.stderr.trim() || "muros log failed", 502, "cli_error");
     return tailText(res.stdout, tailLines);
@@ -675,28 +679,28 @@ export class MurosCliBackend implements BuildBackend {
 
   streamJobLog(jobId: string, signal?: AbortSignal): ReadableStream<Uint8Array> {
     if (!IDENTIFIER_RE.test(jobId)) throw new CliError("Invalid job identifier", 400, "invalid_input");
-    return streamCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", jobId, "--follow"], signal });
+    return streamCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", "--follow", "--", jobId], signal });
   }
 
   streamEvalLog(runId: string, signal?: AbortSignal): ReadableStream<Uint8Array> {
     if (!IDENTIFIER_RE.test(runId)) throw new CliError("Invalid run identifier", 400, "invalid_input");
-    return streamCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", "--eval", runId, "--follow"], signal });
+    return streamCommand({ bin: this.opts.bin, args: [...this.baseArgs(), "log", "--eval", "--follow", "--", runId], signal });
   }
 
   async addRepo(url: string, branch: string, intervalSec: number, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["repo", "add", url, "--branch", branch, "--interval", `${intervalSec}s`], "repo add", signal);
+    await this.callJson(["repo", "add", "--branch", branch, "--interval", `${intervalSec}s`, "--", url], "repo add", signal);
   }
 
   async removeRepo(repo: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["repo", "remove", repo], "repo remove", signal);
+    await this.callJson(["repo", "remove", "--", repo], "repo remove", signal);
   }
 
   async setRepoEnabled(repo: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["repo", enabled ? "enable" : "disable", repo], `repo ${enabled ? "enable" : "disable"}`, signal);
+    await this.callJson(["repo", enabled ? "enable" : "disable", "--", repo], `repo ${enabled ? "enable" : "disable"}`, signal);
   }
 
   async triggerRepo(repo: string, signal?: AbortSignal): Promise<{ runId: string; action: string }> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["repo", "run", repo], "repo run", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["repo", "run", "--", repo], "repo run", signal);
     return {
       runId: String(raw?.run_id ?? raw?.id ?? ""),
       action: String(raw?.action ?? "started"),
@@ -704,7 +708,7 @@ export class MurosCliBackend implements BuildBackend {
   }
 
   async getRepoCaches(repo: string, signal?: AbortSignal): Promise<string[]> {
-    const raw = await this.callJson<unknown>(["repo", "caches", repo], "repo caches", signal);
+    const raw = await this.callJson<unknown>(["repo", "caches", "--", repo], "repo caches", signal);
     if (Array.isArray(raw)) return raw.map(String);
     if (raw && typeof raw === "object" && Array.isArray((raw as { caches?: unknown }).caches)) {
       return ((raw as { caches: unknown[] }).caches).map(String);
@@ -713,11 +717,11 @@ export class MurosCliBackend implements BuildBackend {
   }
 
   async setRepoCaches(repo: string, caches: string[], signal?: AbortSignal): Promise<void> {
-    await this.callJson(["repo", "caches", repo, ...caches], "repo caches set", signal);
+    await this.callJson(["repo", "caches", "--", repo, ...caches], "repo caches set", signal);
   }
 
   async getRepoSettings(repo: string, signal?: AbortSignal): Promise<RepoSettingsPayload> {
-    const raw = await this.callJson<Record<string, unknown>>(["repo", "settings", repo], "repo settings", signal);
+    const raw = await this.callJson<Record<string, unknown>>(["repo", "settings", "--", repo], "repo settings", signal);
     const defaultBranch = String(raw?.default_branch ?? "main");
     const config = defaultRulesConfig(defaultBranch, (raw?.config as Record<string, unknown> | undefined) ?? undefined);
     const effective = (raw?.effective as Record<string, unknown> | null) ?? (config as unknown as Record<string, unknown>);
@@ -734,7 +738,7 @@ export class MurosCliBackend implements BuildBackend {
   async saveRepoSettings(repo: string, rules: RepoRulesConfig, signal?: AbortSignal): Promise<void> {
     const res = await pipeCommand({
       bin: this.opts.bin,
-      args: [...this.baseArgs(), "repo", "settings", repo, "--set", "-"],
+      args: [...this.baseArgs(), "repo", "settings", "--set", "-", "--", repo],
       body: new TextEncoder().encode(JSON.stringify(rules)),
       signal,
     });
@@ -747,7 +751,7 @@ export class MurosCliBackend implements BuildBackend {
     if (current.status === "queued" || current.status === "running" || current.status === "evaluating") {
       return { runId: current.id, status: current.status, alreadyInFlight: true };
     }
-    const raw = await this.callJson<Record<string, unknown> | null>(["run", "restart", id], "run restart", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["run", "restart", "--", id], "run restart", signal);
     return {
       runId: String(raw?.id ?? raw?.run_id ?? id),
       status: String(raw?.status ?? "queued"),
@@ -756,12 +760,12 @@ export class MurosCliBackend implements BuildBackend {
   }
 
   async cancelRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string }> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["run", "cancel", id], "run cancel", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["run", "cancel", "--", id], "run cancel", signal);
     return { runId: String(raw?.id ?? id), status: String(raw?.status ?? "cancelled") };
   }
 
   async restartJob(jobId: string, signal?: AbortSignal): Promise<{ jobId: string; status: string }> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["job", "restart", jobId], "job restart", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["job", "restart", "--", jobId], "job restart", signal);
     return { jobId: String(raw?.id ?? jobId), status: String(raw?.status ?? "queued") };
   }
 
@@ -777,7 +781,7 @@ export class MurosCliBackend implements BuildBackend {
       builders.map(async (b) => {
         try {
           const rows = await this.callJson<Record<string, unknown>[] | null>(
-            ["builder", "capabilities", b.name],
+            ["builder", "capabilities", "--", b.name],
             "builder capabilities",
             signal,
           );
@@ -813,26 +817,26 @@ export class MurosCliBackend implements BuildBackend {
     if (input.systems.length) args.push("--systems", input.systems.join(","));
     if (input.features.length) args.push("--features", input.features.join(","));
     if (input.enabled && input.hostKey) args.push("--enabled");
-    args.push(input.name);
+    args.push("--", input.name);
     await this.callJson(args, "builder add", signal);
   }
 
   async removeBuilder(name: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["builder", "remove", name], "builder remove", signal);
+    await this.callJson(["builder", "remove", "--", name], "builder remove", signal);
   }
 
   async checkBuilder(name: string, signal?: AbortSignal): Promise<string> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "check", name], "builder check", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "check", "--", name], "builder check", signal);
     return String(raw?.status ?? "reachable");
   }
 
   async fetchHostKey(name: string, signal?: AbortSignal): Promise<string> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "hostkey", name], "builder hostkey", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "hostkey", "--", name], "builder hostkey", signal);
     return String(raw?.host_key ?? raw?.key ?? "");
   }
 
   async inspectBuilder(name: string, signal?: AbortSignal): Promise<{ packageSystem: string | null }> {
-    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "inspect", name], "builder inspect", signal);
+    const raw = await this.callJson<Record<string, unknown> | null>(["builder", "inspect", "--", name], "builder inspect", signal);
     const profile = raw?.profile as Record<string, unknown> | undefined;
     return { packageSystem: profile?.package_system != null ? String(profile.package_system) : null };
   }
@@ -840,12 +844,12 @@ export class MurosCliBackend implements BuildBackend {
   async probeBuilder(name: string, system: string, emulatedOn?: string, signal?: AbortSignal): Promise<void> {
     const args = ["builder", "probe", "--system", system, "--no-wait"];
     if (emulatedOn) args.push("--emulated-on", emulatedOn);
-    args.push(name);
+    args.push("--", name);
     await this.callJson(args, "builder probe", signal);
   }
 
   async setSystem(system: string, builderName: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["system", "set", system, builderName], "system set", signal);
+    await this.callJson(["system", "set", "--", system, builderName], "system set", signal);
   }
 
   async health(signal?: AbortSignal): Promise<DaemonHealth> {
@@ -877,8 +881,9 @@ export class MurosCliBackend implements BuildBackend {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     let count = 0;
     for (const [name, value] of Object.entries(values)) {
+      if (!ALLOWED_SECRETS.has(name)) throw new CliError(`Unknown secret field: ${name}`, 400, "invalid_input");
       if (!value) continue;
-      const tmp = join(dir, `${name}.new`);
+      const tmp = join(dir, `${name}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
       writeFileSync(tmp, value, { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, join(dir, name));
@@ -899,6 +904,8 @@ export interface MurosHttpOptions {
   nixBin?: string | null;
   sshKeyscanBin?: string | null;
   actor?: string;
+  streamTimeoutMs?: number;
+  streamMaxBytes?: number;
 }
 
 /* Talks directly to murosd's loopback REST API using trusted-proxy admin sessions. */
@@ -906,13 +913,17 @@ export class MurosHttpBackend implements BuildBackend {
   private readonly apiUrl: string;
   private readonly origin: string;
   private readonly originHost: string;
-  private readonly actor: string;
+  private readonly actor: string | null;
+  private readonly streamTimeoutMs: number;
+  private readonly streamMaxBytes: number;
 
   constructor(private readonly opts: MurosHttpOptions) {
     this.apiUrl = opts.apiUrl.replace(/\/+$/, "");
     this.origin = opts.origin.replace(/\/+$/, "");
     this.originHost = new URL(this.origin).host;
-    this.actor = opts.actor || "bresilla";
+    this.actor = opts.actor?.trim() || null;
+    this.streamTimeoutMs = opts.streamTimeoutMs ?? 600_000;
+    this.streamMaxBytes = opts.streamMaxBytes ?? 20 * 1024 * 1024;
   }
 
   withActor(user: string): BuildBackend {
@@ -982,6 +993,9 @@ export class MurosHttpBackend implements BuildBackend {
   }
 
   private async withAdminHeaders<T>(fn: (headers: Record<string, string>) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!this.actor) {
+      throw new CliError("Administrator identity is required", 403, "unauthorized");
+    }
     const baseHeaders: Record<string, string> = {
       "x-forwarded-preferred-username": this.actor,
       "x-forwarded-groups": "admin",
@@ -1079,32 +1093,74 @@ export class MurosHttpBackend implements BuildBackend {
   private streamEndpoint(path: string, signal?: AbortSignal): ReadableStream<Uint8Array> {
     const apiUrl = this.apiUrl;
     const originHost = this.originHost;
+    const timeoutMs = this.streamTimeoutMs;
+    const maxBytes = this.streamMaxBytes;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let onAbort: (() => void) | null = null;
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (onAbort && signal) {
+        signal.removeEventListener("abort", onAbort);
+        onAbort = null;
+      }
+    };
     return new ReadableStream<Uint8Array>({
       async start(controller) {
+        if (signal?.aborted) {
+          ac.abort();
+          controller.close();
+          return;
+        }
+        onAbort = () => ac.abort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        timer = setTimeout(() => ac.abort(), timeoutMs);
         try {
           const res = await fetch(`${apiUrl}${path}`, {
             headers: { host: originHost, accept: "text/plain" },
-            signal,
+            signal: ac.signal,
           });
           if (!res.ok || !res.body) {
             controller.close();
             return;
           }
           const reader = res.body.getReader();
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (value) controller.enqueue(value);
+          let sent = 0;
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (!value) continue;
+              if (sent + value.byteLength > maxBytes) {
+                const remaining = maxBytes - sent;
+                if (remaining > 0) controller.enqueue(value.subarray(0, remaining));
+                ac.abort();
+                await reader.cancel().catch(() => {});
+                break;
+              }
+              controller.enqueue(value);
+              sent += value.byteLength;
+            }
+          } finally {
+            reader.releaseLock();
           }
         } catch {
           // Stream closed or aborted.
         } finally {
+          cleanup();
           try {
             controller.close();
           } catch {
             // Already closed.
           }
         }
+      },
+      cancel() {
+        ac.abort();
+        cleanup();
       },
     });
   }
@@ -1395,8 +1451,9 @@ export class MurosHttpBackend implements BuildBackend {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     let count = 0;
     for (const [name, value] of Object.entries(values)) {
+      if (!ALLOWED_SECRETS.has(name)) throw new CliError(`Unknown secret field: ${name}`, 400, "invalid_input");
       if (!value) continue;
-      const tmp = join(dir, `${name}.new`);
+      const tmp = join(dir, `${name}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
       writeFileSync(tmp, value, { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, join(dir, name));

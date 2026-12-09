@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { HiveSearchCliBackend } from "../src/backend";
+import { HiveSearchCliBackend, validateOllamaAddress } from "../src/backend";
 
 const cliEntry = resolve(dirname(import.meta.path), "../src/cli.ts");
 
@@ -66,6 +66,35 @@ describe("apps/search hive-search CLI", () => {
       expect(res.strips.images.length).toBeLessThanOrEqual(16);
     } finally {
       searx.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("blocks IPv6, IPv4-mapped, CGNAT, loopback SSRF in read and enforces Ollama port 11434", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hive-search-ssrf-"));
+    try {
+      const bin = makeWrapper(dir);
+      const backend = new HiveSearchCliBackend({ bin, stateDir: dir });
+
+      for (const bad of [
+        "http://[::1]:80/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://100.64.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[fc00::1]/",
+        "http://[fe80::1]/",
+      ]) {
+        const res = await backend.readUrl(bad);
+        expect(res.error).toContain("not a public address");
+      }
+
+      const badPort = await backend.listOllamaModels("http://100.64.0.1:8080");
+      expect(badPort.error).toContain("11434");
+
+      expect(await validateOllamaAddress("http://127.0.0.1:11434")).toBeNull();
+      expect(await validateOllamaAddress("http://100.64.0.1:8080")).toBeNull();
+      expect(await validateOllamaAddress("http://100.64.0.1:11434")).toBe("http://100.64.0.1:11434");
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -174,12 +174,13 @@ export interface BuilderInput {
 export const SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
 export const IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const CACHE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,49}$/;
 export const SYSTEM_RE = /^[a-z0-9_]+-[a-z]+$/;
 export const ADDRESS_RE = /^[A-Za-z0-9.:-]{1,253}$/;
 export const HOST_KEY_RE = /^ssh-(ed25519|rsa) [A-Za-z0-9+/=]{20,800}$/;
 export const FEATURES_RE = /^[a-z0-9,-]{0,200}$/;
 export const BRANCH_RE = /^[A-Za-z0-9._/-]{1,100}$/;
-export const GIT_URL_RE = /^(https?:\/\/|ssh:\/\/)[A-Za-z0-9._~:@%/+-]{3,300}|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/+-]{1,300}$/;
+export const GIT_URL_RE = /^(?:(?:https?:\/\/|ssh:\/\/)[A-Za-z0-9._~:@%/+-]{3,300}|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/+-]{1,300})$/;
 
 export function parseRepoNameFromUrl(url: string): string | null {
   const cleaned = url

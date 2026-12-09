@@ -14,7 +14,8 @@ export const TARGET_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 export const KEEP_RE = /^(\d{1,4}[hdwmy])( \d{1,4}[hdwmy]){0,5}$/;
 export const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 export const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
-export const REPOSITORY_RE = /^[A-Za-z0-9][A-Za-z0-9:/._@+-]{0,250}$/;
+export const REPOSITORY_RE =
+  /^(?!.*\.\.)(?:rclone:[A-Za-z0-9._-]+:[A-Za-z0-9/._-]{0,200}|s3:https:\/\/[A-Za-z0-9._-]+(?::\d{1,5})?\/[A-Za-z0-9/._-]{1,200})$/;
 
 export type ViewLayout = "machine" | "function";
 

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { createCsrfManager, loadSiteUi, type BaseConfig } from "../../../lib";
 import { FixtureGateBackend } from "../src/backend";
 import { createGateApp } from "../src/server";
+import { buildHostsExport, buildSshExport } from "../src/views";
 
 const fixturesDir = resolve(dirname(import.meta.path), "../fixtures");
 const siteUiDir = process.env.SITE_UI || "";
@@ -377,5 +378,80 @@ describe("apps/gate (warp) routes", () => {
       }),
     );
     expect(allowed.status).toBe(200);
+    expect(allowed.headers.get("content-security-policy")).toContain("'nonce-");
+  });
+
+  test("binds issuedStore secrets to creator, rejects open redirects, sanitizes SSH exports, and bounds POST bodies", async () => {
+    const { fetch, backend } = makeApp("live");
+    const aliceHeaders = { "x-forwarded-preferred-username": "alice", "x-forwarded-groups": "gate_admin" };
+    const bobHeaders = { "x-forwarded-preferred-username": "bob", "x-forwarded-groups": "gate_admin" };
+
+    const seed = await fetch(new Request("http://127.0.0.1:4180/ops/keys", { headers: aliceHeaders }));
+    const cookie = (seed.headers.get("set-cookie") || "").split(";")[0];
+    const token = (await seed.text()).match(/name=csrf value="([^"]+)"/)![1];
+
+    const mintRes = await fetch(
+      new Request("http://127.0.0.1:4180/keys/create", {
+        method: "POST",
+        headers: {
+          ...aliceHeaders,
+          origin: "http://127.0.0.1:4180",
+          cookie,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ csrf: token, org: "bresilla", name: "alice-key", scopes: "network:read", ttl_days: "30" }).toString(),
+      }),
+    );
+    expect(mintRes.status).toBe(303);
+    const issuedLoc = mintRes.headers.get("location")!;
+
+    const bobPeek = await (await fetch(new Request(`http://127.0.0.1:4180${issuedLoc}`, { headers: bobHeaders }))).text();
+    expect(bobPeek).not.toContain("WARP_API_KEY");
+
+    const aliceRead = await (await fetch(new Request(`http://127.0.0.1:4180${issuedLoc}`, { headers: aliceHeaders }))).text();
+    expect(aliceRead).toContain("WARP_API_KEY");
+
+    const openRedir = await fetch(
+      new Request("http://127.0.0.1:4180/ops/audit-verify", {
+        method: "POST",
+        headers: {
+          ...aliceHeaders,
+          origin: "http://127.0.0.1:4180",
+          cookie,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ csrf: token, org: "bresilla", back: "/\\evil.example" }).toString(),
+      }),
+    );
+    expect(openRedir.status).toBe(303);
+    expect(openRedir.headers.get("location")).toMatch(/^\/ops\?msg=/);
+
+    const huge = await fetch(
+      new Request("http://127.0.0.1:4180/orgs/create", {
+        method: "POST",
+        headers: {
+          ...aliceHeaders,
+          origin: "http://127.0.0.1:4180",
+          cookie,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `csrf=${token}&name=${"x".repeat(20_000)}`,
+      }),
+    );
+    expect(huge.status).toBe(413);
+
+    const snap = await backend.snapshot();
+    snap.devices.push({
+      ...snap.devices[0],
+      name: "evil\nProxyCommand id",
+      assigned_ip: "10.70.0.99",
+    });
+    snap.devices.push({
+      ...snap.devices[0],
+      name: "badip",
+      assigned_ip: "10.70.0.99\nProxyCommand sh",
+    });
+    expect(buildSshExport(snap)).not.toContain("ProxyCommand");
+    expect(buildHostsExport(snap)).not.toContain("ProxyCommand");
   });
 });

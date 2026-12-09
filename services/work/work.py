@@ -11,6 +11,7 @@ import email.parser
 import email.policy
 import hmac
 import io
+import ipaddress
 import hashlib
 import html
 import http.client
@@ -19,6 +20,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -495,6 +497,7 @@ def save_project(data):
 
 
 def delete_project(name):
+    check_name("project", name)
     with VAULT_LOCK:
         pdir = os.path.join(VAULT, "projects", name)
         if os.path.isdir(pdir):
@@ -742,7 +745,7 @@ def check_token(raw, machine=""):
     with VAULT_LOCK:
         sec = _secrets_load()
         for tok in sec["tokens"]:
-            if tok["hash"] == digest:
+            if hmac.compare_digest(tok["hash"], digest):
                 if tok.get("expires") and tok["expires"] < now():
                     return None
                 tok["used"] = now()
@@ -1782,10 +1785,11 @@ def need_bundle(kind, name):
 
 
 def check_name(kind, name):
-    if not BUNDLE_NAME.fullmatch(name or ""):
+    if not BUNDLE_NAME.fullmatch(name or "") or name in (".", "..") or ".." in name or name.startswith("-"):
         raise ValueError(f"a {kind} name is letters, digits, . _ or -")
     if name == "new":
-        raise ValueError(f"new is taken by the page that makes {KINDS[kind]['plural']}")
+        plural = KINDS[kind]["plural"] if kind in KINDS else f"{kind}s"
+        raise ValueError(f"new is taken by the page that makes {plural}")
     if kind == "skill" and name == "import":
         raise ValueError("import is taken by the page that imports skills")
 
@@ -1875,6 +1879,7 @@ def rename_bundle(kind, name, new):
 
 
 def delete_bundle(kind, name):
+    check_name(kind, name)
     with VAULT_LOCK:
         bdir = _bundle_dir(kind, name)
         if os.path.isdir(bdir):
@@ -1956,6 +1961,43 @@ def frontmatter_field(text, field_name):
     return ""
 
 
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _is_blocked_ip(raw_ip):
+    addr = ipaddress.ip_address(raw_ip)
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NET:
+        return True
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
+def _validate_public_https_url(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("only https:// git repository URLs are allowed")
+    host = parsed.hostname
+    port = parsed.port or 443
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as error:
+        raise ValueError(f"could not resolve host {host}: {error}") from error
+    if not infos:
+        raise ValueError(f"could not resolve host {host}")
+    for info in infos:
+        ip_str = info[4][0].split("%", 1)[0]
+        if _is_blocked_ip(ip_str):
+            raise ValueError(f"refused non-public address for {host}")
+
+
 def parse_skill_git_source(raw, ref_override="", path_override=""):
     word = (raw or "").strip()
     if not word:
@@ -1964,7 +2006,7 @@ def parse_skill_git_source(raw, ref_override="", path_override=""):
         raise ValueError("not a usable git repository URL")
     parsed = urlsplit(word)
     url, git_ref, subpath = "", "", ""
-    if parsed.scheme in ("http", "https") and parsed.hostname:
+    if parsed.scheme == "https" and parsed.hostname:
         parts = [p for p in parsed.path.split("/") if p]
         base = f"{parsed.scheme}://{parsed.netloc}/" + "/".join(parts[:2]) if len(parts) >= 2 else word
         if len(parts) >= 4 and parts[2] == "tree":
@@ -1979,10 +2021,8 @@ def parse_skill_git_source(raw, ref_override="", path_override=""):
             remote = "https://github.com/" + remote[len("github:"):]
         elif re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(?:@[^\s/]+)?", remote):
             remote = "https://github.com/" + remote
-        elif not remote.startswith(("https://", "http://", "ssh://", "git@", "file://")):
-            raise ValueError(f"not a git repository URL: {word}")
-        if remote.startswith("file://") and env("WORK_ALLOW_FILE_IMPORT") != "1":
-            raise ValueError("local file:// repositories are disabled")
+        elif not remote.startswith("https://"):
+            raise ValueError("only https:// git repository URLs are allowed")
         at = remote.rfind("@")
         sep = max(remote.rfind("/"), remote.rfind(":"))
         if at > sep and at + 1 < len(remote):
@@ -1990,6 +2030,9 @@ def parse_skill_git_source(raw, ref_override="", path_override=""):
         else:
             url = remote
         url = url.rstrip("/")
+    final_parsed = urlsplit(url)
+    if final_parsed.scheme != "https" or not final_parsed.hostname:
+        raise ValueError("only https:// git repository URLs are allowed")
     git_ref = (ref_override or "").strip() or git_ref
     subpath = (path_override or "").strip().strip("/") or subpath
     if subpath:
@@ -2018,12 +2061,13 @@ def cleanup_skill_imports(max_age=1800):
 def stage_skill_repo(raw_url, ref_override="", path_override=""):
     cleanup_skill_imports()
     src = parse_skill_git_source(raw_url, ref_override, path_override)
+    _validate_public_https_url(src["url"])
     os.makedirs(SKILL_IMPORT_DIR, mode=0o700, exist_ok=True)
     token = secrets.token_hex(16)
     stage_dir = os.path.join(SKILL_IMPORT_DIR, token)
     repo_dir = os.path.join(stage_dir, "repo")
     os.makedirs(stage_dir, mode=0o700, exist_ok=True)
-    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"}
     try:
         if src["ref"]:
             res = subprocess.run(["git", "clone", "--depth", "1", "--branch", src["ref"], "--quiet", "--", src["url"], repo_dir],
@@ -3319,7 +3363,17 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(code, json.dumps(value, indent=1), "application/json")
 
     def go(self, where):
-        self.reply(303, "", headers=[("Location", where if where.startswith("/") and not where.startswith("//") else "/")])
+        safe = (
+            where
+            if isinstance(where, str)
+            and where.startswith("/")
+            and not where.startswith("//")
+            and not where.startswith("/\\")
+            and "\\" not in where
+            and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in where)
+            else "/"
+        )
+        self.reply(303, "", headers=[("Location", safe)])
 
     def raw_body(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -3429,11 +3483,12 @@ class Handler(BaseHTTPRequestHandler):
         parts = docs_parts(segments(self.path))
         body = self.raw_body()
         if parts == ["webhook", "vault"]:
-            if WEBHOOK_SECRET:
-                sig = self.headers.get("X-Gitea-Signature", "")
-                want = hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
-                if not hmac.compare_digest(sig, want):
-                    return self.reply(403, "invalid signature", "text/plain")
+            if not WEBHOOK_SECRET:
+                return self.reply(403, "webhook disabled", "text/plain")
+            sig = self.headers.get("X-Gitea-Signature", "")
+            want = hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig, want):
+                return self.reply(403, "invalid signature", "text/plain")
             pulled = vault_pull()
             return self.json(200, {"pulled": pulled})
         if parts == ["render"]:
@@ -3479,6 +3534,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.go(burl(kind, create_bundle(kind, f.get("name", "").strip(), f.get("description", "").strip())["name"]))
             if kind and len(parts) == 2:
                 if f.get("delete"):
+                    check_name(kind, parts[1])
                     delete_bundle(kind, parts[1])
                     return self.go(f"/{parts[0]}")
                 new = f.get("rename", "").strip()
@@ -3538,6 +3594,7 @@ class Handler(BaseHTTPRequestHandler):
                 base = purl(pname)
                 if not rest:
                     if f.get("delete"):
+                        check_name("project", pname)
                         delete_project(pname)
                         return self.go("/")
                     remotes = [line.split(None, 1) for line in f.pop("remotes", "").splitlines() if line.strip()]

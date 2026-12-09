@@ -8,6 +8,7 @@ let
     besaPkg = cfg.besaPackage;
   };
   tls = "/var/lib/vault-tls";
+  keyDir = "/var/lib/besa-key";
   dataDir = "/var/lib/besa";
   backupDir = "/var/backup/besa";
 in
@@ -49,21 +50,33 @@ in
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ cfg.besaPackage pkgs.age pkgs.gnugrep pkgs.coreutils ];
       script = ''
+        [ ! -L ${dataDir} ]
+        [ ! -L ${backupDir} ]
+        install -d -m 0700 -o root -g root ${keyDir}
         install -d -m 0700 -o vault -g vault ${dataDir} ${backupDir}
-        id_file=${dataDir}/identity.txt
+        id_file=${keyDir}/identity.txt
+        old_id=${dataDir}/identity.txt
+        if [ ! -s "$id_file" ] && [ -f "$old_id" ] && [ ! -L "$old_id" ]; then
+          install -m 0600 -o root -g root "$old_id" "$id_file"
+          rm -f "$old_id"
+        fi
         if [ ! -s "$id_file" ]; then
           (umask 077; age-keygen -pq -o "$id_file" 2>/dev/null)
-          chown vault:vault "$id_file"
+          chown root:root "$id_file"
           chmod 0600 "$id_file"
         fi
         pub=$(grep -oE 'age1[a-z0-9]+' "$id_file" | head -n1)
         if [ ! -s ${dataDir}/vault.pkv.password ]; then
+          [ ! -L ${dataDir}/vault.pkv.password ]
           besa pw init --vault ${dataDir}/vault.pkv.password --unlock age --no-tpm --mlock=false --recipient "hive-vault=$pub"
-          chown vault:vault ${dataDir}/vault.pkv.password*
+          chown vault:vault ${dataDir}/vault.pkv.password
+          [ -f ${dataDir}/vault.pkv.password.meta ] && [ ! -L ${dataDir}/vault.pkv.password.meta ] && chown vault:vault ${dataDir}/vault.pkv.password.meta || true
         fi
         if [ ! -s ${dataDir}/vault.pkv.passkey ]; then
+          [ ! -L ${dataDir}/vault.pkv.passkey ]
           besa pk init --vault ${dataDir}/vault.pkv.passkey --unlock age --no-tpm --mlock=false --recipient "hive-vault=$pub"
-          chown vault:vault ${dataDir}/vault.pkv.passkey*
+          chown vault:vault ${dataDir}/vault.pkv.passkey
+          [ -f ${dataDir}/vault.pkv.passkey.meta ] && [ ! -L ${dataDir}/vault.pkv.passkey.meta ] && chown vault:vault ${dataDir}/vault.pkv.passkey.meta || true
         fi
       '';
     };
@@ -81,7 +94,8 @@ in
         BESA_BIN = "${cfg.besaPackage}/bin/besa";
         BESA_PASSWORD_VAULT = "${dataDir}/vault.pkv.password";
         BESA_PASSKEY_VAULT = "${dataDir}/vault.pkv.passkey";
-        BESA_AGE_IDENTITY = "${dataDir}/identity.txt";
+        BESA_AGE_IDENTITY = "/run/credentials/vault-ui.service/identity";
+        BESA_BACKUP_DIR = backupDir;
         BESA_SYNC_DIR = dataDir;
         BESA_LOCAL = "1";
         BESA_NO_MLOCK = "1";
@@ -93,14 +107,30 @@ in
         RestartSec = 3;
         User = "vault";
         Group = "vault";
+        LoadCredential = [ "identity:${keyDir}/identity.txt" ];
         ReadWritePaths = [ dataDir backupDir ];
+        LimitCORE = 0;
+        UMask = "0077";
         NoNewPrivileges = true;
         PrivateTmp = true;
+        PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
       };
     };
 
@@ -133,7 +163,15 @@ in
           }
         }''}
         ${import ../headers.nix}
-        handle /health {
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
+        @health {
+          method GET HEAD
+          path /health
+        }
+        handle @health {
           reverse_proxy 127.0.0.1:8095
         }
         handle /oauth2/* {
@@ -141,10 +179,6 @@ in
         }
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
@@ -179,13 +213,14 @@ in
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_vault_login"; secure = true; expire = "24h0m0s"; };
+      cookie = { name = "_vault_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = "vault_role";
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

@@ -6,9 +6,9 @@ import { createWorkApp } from "../src/server";
 
 const appRoot = resolve(dirname(import.meta.path), "..");
 
-function makeApp(auditLog: Record<string, unknown>[] = []) {
+function makeApp(auditLog: Record<string, unknown>[] = [], mode: "fixture" | "live" = "fixture") {
   const config = loadBaseConfig("work", 8098, resolve(appRoot, "fixtures"), {
-    WEB_MODE: "fixture",
+    WEB_MODE: mode,
     SITE_UI: process.env.SITE_UI,
   });
   const assets = loadSiteUi(config.siteUiDir);
@@ -16,10 +16,13 @@ function makeApp(auditLog: Record<string, unknown>[] = []) {
   return createWorkApp({ config, assets, backend, audit: (e) => auditLog.push(e) });
 }
 
-async function getCsrf(app: (req: Request) => Promise<Response>) {
+async function getCsrf(app: (req: Request) => Promise<Response>, groups = "work_admin") {
   const res = await app(
     new Request("http://127.0.0.1:8098/p/nixos", {
-      headers: { "x-forwarded-preferred-username": "bresilla" },
+      headers: {
+        "x-forwarded-preferred-username": "bresilla",
+        ...(groups ? { "x-forwarded-groups": groups } : {}),
+      },
     }),
   );
   const html = await res.text();
@@ -141,7 +144,8 @@ describe("apps/work routes", () => {
     const searchHtml = await (await app(new Request("http://127.0.0.1:8098/search?q=muros", { headers }))).text();
     expect(searchHtml).toContain("muros");
 
-    const settingsHtml = await (await app(new Request("http://127.0.0.1:8098/settings", { headers }))).text();
+    const adminHeaders = { "x-forwarded-preferred-username": "bresilla", "x-forwarded-groups": "work_admin" };
+    const settingsHtml = await (await app(new Request("http://127.0.0.1:8098/settings", { headers: adminHeaders }))).text();
     expect(settingsHtml).toContain("Tokens for the work CLI");
     expect(settingsHtml).toContain("git.bresilla.com");
     expect(settingsHtml).toContain("9f4a");
@@ -153,6 +157,7 @@ describe("apps/work routes", () => {
     const { cookie, token } = await getCsrf(app);
     const headers = {
       "x-forwarded-preferred-username": "bresilla",
+      "x-forwarded-groups": "work_admin",
       origin: "http://127.0.0.1:8098",
       cookie,
       "content-type": "application/x-www-form-urlencoded",
@@ -167,11 +172,20 @@ describe("apps/work routes", () => {
     );
     expect(cross.status).toBe(403);
 
-    const rendered = await app(
+    const renderedUnauth = await app(
       new Request("http://127.0.0.1:8098/render", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: "text=%23%20Hello%0A%0A-+%5Bx%5D+done",
+        body: "text=%23%20Hello",
+      }),
+    );
+    expect(renderedUnauth.status).toBe(403);
+
+    const rendered = await app(
+      new Request("http://127.0.0.1:8098/render", {
+        method: "POST",
+        headers,
+        body: `csrf=${token}&text=%23%20Hello%0A%0A-+%5Bx%5D+done`,
       }),
     );
     expect(rendered.status).toBe(200);
@@ -284,5 +298,88 @@ describe("apps/work routes", () => {
     expect(auditLog.some((e) => e.action === "post" && e.outcome === "csrf_origin_rejected")).toBe(true);
     expect(auditLog.some((e) => e.action === "agent.profile_save" && e.outcome === "ok")).toBe(true);
     expect(auditLog.some((e) => e.action === "token.create" && e.outcome === "ok")).toBe(true);
+  });
+
+  test("enforces live GET auth, RBAC, CSP nonces, data-confirm, safe redirects, and bounded /render", async () => {
+    const liveApp = makeApp([], "live");
+    const anonGet = await liveApp(new Request("http://127.0.0.1:8098/"));
+    expect(anonGet.status).toBe(403);
+    const anonApi = await liveApp(new Request("http://127.0.0.1:8098/-/api/projects"));
+    expect(anonApi.status).toBe(403);
+
+    const authedTaskRes = await liveApp(
+      new Request("http://127.0.0.1:8098/p/nixos/t/1", {
+        headers: { "x-forwarded-preferred-username": "bresilla" },
+      }),
+    );
+    expect(authedTaskRes.status).toBe(200);
+    const csp = authedTaskRes.headers.get("content-security-policy") || "";
+    const nonce = csp.match(/'nonce-([^']+)'/)?.[1];
+    expect(nonce).toBeTruthy();
+    const taskHtml = await authedTaskRes.text();
+    expect(taskHtml).toContain(`<script nonce="${nonce}">`);
+    expect(taskHtml).not.toContain("onclick=");
+    expect(taskHtml).toContain("data-confirm=");
+
+    const nonAdminSettings = await liveApp(
+      new Request("http://127.0.0.1:8098/settings", {
+        headers: { "x-forwarded-preferred-username": "bresilla" },
+      }),
+    );
+    expect(nonAdminSettings.status).toBe(403);
+
+    const { cookie, token } = await getCsrf(liveApp, "");
+    const userHeaders = {
+      "x-forwarded-preferred-username": "bresilla",
+      origin: "http://127.0.0.1:8098",
+      cookie,
+      "content-type": "application/x-www-form-urlencoded",
+    };
+
+    const nonAdminPostSettings = await liveApp(
+      new Request("http://127.0.0.1:8098/settings", {
+        method: "POST",
+        headers: userHeaders,
+        body: `csrf=${token}&token=bad`,
+      }),
+    );
+    expect(nonAdminPostSettings.status).toBe(403);
+
+    const nonAdminSkillImport = await liveApp(
+      new Request("http://127.0.0.1:8098/skills/import", {
+        method: "POST",
+        headers: userHeaders,
+        body: `csrf=${token}&url=https%3A%2F%2Fgit.bresilla.com%2Fbresilla%2Fs`,
+      }),
+    );
+    expect(nonAdminSkillImport.status).toBe(403);
+
+    const nonAdminDelete = await liveApp(
+      new Request("http://127.0.0.1:8098/p/nixos", {
+        method: "POST",
+        headers: userHeaders,
+        body: `csrf=${token}&delete=1`,
+      }),
+    );
+    expect(nonAdminDelete.status).toBe(403);
+
+    const openRedirect = await liveApp(
+      new Request("http://127.0.0.1:8098/p/nixos/tasks", {
+        method: "POST",
+        headers: userHeaders,
+        body: `csrf=${token}&quick=Redirect+check&back=%2F%2Fevil.example`,
+      }),
+    );
+    expect(openRedirect.status).toBe(303);
+    expect(openRedirect.headers.get("location")).toMatch(/^\/p\/nixos\?m=/);
+
+    const hugeRender = await liveApp(
+      new Request("http://127.0.0.1:8098/render", {
+        method: "POST",
+        headers: userHeaders,
+        body: `csrf=${token}&text=${"a".repeat(300_000)}`,
+      }),
+    );
+    expect(hugeRender.status).toBe(413);
   });
 });

@@ -29,4 +29,14 @@ in
   services.avahi.enable = lib.mkForce false;
   # A virtual disk has no S.M.A.R.T. data.
   services.smartd.enable = lib.mkForce false;
+
+  # Kernel and Nix daemon hardening matching services/boundary.
+  nix.settings.allowed-users = [ "root" "@wheel" ];
+  boot.kernel.sysctl."kernel.io_uring_disabled" = 2;
+  boot.blacklistedKernelModules = [
+    "6lowpan" "appletalk" "atm" "ax25" "batman_adv" "caif" "hsr" "ieee802154"
+    "ieee802154_6lowpan" "kcm" "l2tp_core" "l2tp_eth" "l2tp_ip" "l2tp_ip6"
+    "l2tp_netlink" "l2tp_ppp" "lapb" "mac802154" "netrom" "nfc" "openvswitch"
+    "phonet" "qrtr" "rds" "rds_tcp" "rose" "rxrpc" "sctp" "smc" "tipc" "x25"
+  ];
 }

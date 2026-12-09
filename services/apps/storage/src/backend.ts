@@ -26,7 +26,20 @@ import type {
   ShareLink,
   VersioningState,
 } from "./types";
-import { isValidBucket, isValidExpire, isValidIamName, isValidKey, isValidPrefix, isValidQuota, parseQuotaBytes } from "./types";
+import {
+  isValidBucket,
+  isValidCliValue,
+  isValidExpire,
+  isValidIamName,
+  isValidKey,
+  isValidLifecyclePrefix,
+  isValidPrefix,
+  isValidQuota,
+  isValidSecretKey,
+  isValidTagKey,
+  isValidTagValue,
+  parseQuotaBytes,
+} from "./types";
 
 export interface StorageBackend {
   listBuckets(signal?: AbortSignal): Promise<BucketSummary[]>;
@@ -416,12 +429,15 @@ export class FixtureStorageBackend implements StorageBackend {
   }
 
   async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }): Promise<void> {
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     if (!this.objects.has(bucket)) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
     if (!Number.isInteger(rule.expiryDays) || rule.expiryDays < 1) throw new CliError("Expiry days must be >= 1", 400, "invalid_input");
+    const prefix = rule.prefix?.trim() || "";
+    if (!isValidLifecyclePrefix(prefix)) throw new CliError("Invalid lifecycle prefix", 400, "invalid_input");
     const list = this.lifecycle.get(bucket) ?? [];
     list.push({
       id: `rule-${list.length + 1}`,
-      prefix: rule.prefix || "",
+      prefix,
       status: "Enabled",
       expiryDays: rule.expiryDays,
       noncurrentExpiryDays: null,
@@ -431,6 +447,7 @@ export class FixtureStorageBackend implements StorageBackend {
   }
 
   async removeLifecycleRule(bucket: string, id: string): Promise<void> {
+    if (!isValidBucket(bucket) || !isValidIamName(id.trim())) throw new CliError("Invalid bucket or rule ID", 400, "invalid_input");
     const list = this.lifecycle.get(bucket);
     if (!list) throw new CliError(`Bucket not found: ${bucket}`, 404, "not_found");
     this.lifecycle.set(bucket, list.filter((r) => r.id !== id));
@@ -542,6 +559,10 @@ export class FixtureStorageBackend implements StorageBackend {
   }
 
   async setObjectTags(bucket: string, key: string, tags: Record<string, string>): Promise<void> {
+    if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    for (const [k, v] of Object.entries(tags)) {
+      if (!isValidTagKey(k) || !isValidTagValue(v)) throw new CliError("Invalid object tag key or value", 400, "invalid_input");
+    }
     const item = this.objects.get(bucket)?.get(key);
     if (!item) throw new CliError(`Object not found: ${bucket}/${key}`, 404, "not_found");
     item.tags = { ...tags };
@@ -587,8 +608,8 @@ export class FixtureStorageBackend implements StorageBackend {
   }
 
   async addAccessUser(accessKey: string, secretKey: string): Promise<void> {
-    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
-      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    if (!isValidIamName(accessKey.trim()) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
     }
     this.users.push({ accessKey: accessKey.trim(), status: "enabled", policy: "", policies: [], groups: [] });
   }
@@ -690,9 +711,12 @@ export class FixtureStorageBackend implements StorageBackend {
   }
 
   async removeGroupMembers(name: string, members: string[]): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
     const g = this.groups.find((x) => x.name === name);
     if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
-    g.members = g.members.filter((m) => !members.includes(m));
+    g.members = g.members.filter((m) => !clean.includes(m));
   }
 
   async listAccessKeys(): Promise<AccessKeyEntry[]> {
@@ -702,8 +726,8 @@ export class FixtureStorageBackend implements StorageBackend {
   async createAccessKey(opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string }): Promise<CreatedAccessKey> {
     const accessKey = opts.accessKey?.trim() || generateAccessKey();
     const secretKey = opts.secretKey?.trim() || generateSecretKey();
-    if (!isValidIamName(accessKey) || secretKey.length < 8) {
-      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    if (!isValidIamName(accessKey) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
     }
     this.keys.push({
       accessKey,
@@ -739,10 +763,12 @@ export class RcCliBackend implements StorageBackend {
     return { ...(process.env as Record<string, string>), HOME: this.opts.configDir, RC_CONFIG_DIR: this.opts.configDir };
   }
 
-  private async callRaw(args: string[], label: string, signal?: AbortSignal, timeoutMs = 25_000): Promise<unknown> {
+  private async callRaw(args: string[], label: string, signal?: AbortSignal, timeoutMs = 25_000, positional?: string[]): Promise<unknown> {
+    const fullArgs = [...args, "--json", "--no-color", "--no-progress"];
+    if (positional && positional.length > 0) fullArgs.push("--", ...positional);
     const res = await runCommand({
       bin: this.opts.bin,
-      args: [...args, "--json", "--no-color", "--no-progress"],
+      args: fullArgs,
       env: this.env(),
       timeoutMs,
       maxBytes: 8 * 1024 * 1024,
@@ -917,14 +943,17 @@ export class RcCliBackend implements StorageBackend {
   async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     if (!Number.isInteger(rule.expiryDays) || rule.expiryDays < 1) throw new CliError("Expiry days must be >= 1", 400, "invalid_input");
+    const prefix = rule.prefix?.trim() || "";
+    if (!isValidLifecyclePrefix(prefix)) throw new CliError("Invalid lifecycle prefix", 400, "invalid_input");
     const args = ["bucket", "lifecycle", "rule", "add", `${this.opts.alias}/${bucket}`, "--expiry-days", String(rule.expiryDays)];
-    if (rule.prefix?.trim()) args.push("--prefix", rule.prefix.trim());
+    if (prefix) args.push("--prefix", prefix);
     await this.callRaw(args, "bucket lifecycle rule add", signal);
   }
 
   async removeLifecycleRule(bucket: string, id: string, signal?: AbortSignal): Promise<void> {
-    if (!isValidBucket(bucket) || !id.trim()) throw new CliError("Invalid bucket or rule ID", 400, "invalid_input");
-    await this.callRaw(["bucket", "lifecycle", "rule", "remove", `${this.opts.alias}/${bucket}`, "--id", id.trim()], "bucket lifecycle rule remove", signal);
+    const cleanId = id.trim();
+    if (!isValidBucket(bucket) || !isValidIamName(cleanId)) throw new CliError("Invalid bucket or rule ID", 400, "invalid_input");
+    await this.callRaw(["bucket", "lifecycle", "rule", "remove", `${this.opts.alias}/${bucket}`, "--id", cleanId], "bucket lifecycle rule remove", signal);
   }
 
   async listObjects(bucket: string, prefix = "", opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]> {
@@ -1005,6 +1034,9 @@ export class RcCliBackend implements StorageBackend {
 
   async setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    for (const [k, v] of Object.entries(tags)) {
+      if (!isValidTagKey(k) || !isValidTagValue(v)) throw new CliError("Invalid object tag key or value", 400, "invalid_input");
+    }
     const target = `${this.opts.alias}/${bucket}/${key}`;
     const pairs = Object.entries(tags).map(([k, v]) => `${k}=${v}`);
     if (!pairs.length) {
@@ -1217,20 +1249,20 @@ export class RcCliBackend implements StorageBackend {
   }
 
   async addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void> {
-    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
-      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    if (!isValidIamName(accessKey.trim()) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
     }
-    await this.callRaw(["admin", "user", "add", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
+    await this.callRaw(["admin", "user", "add"], "admin user add", signal, 25_000, [this.opts.alias, accessKey.trim(), secretKey]);
   }
 
   async setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
-    await this.callRaw(["admin", "user", enabled ? "enable" : "disable", this.opts.alias, accessKey], "admin user status", signal);
+    await this.callRaw(["admin", "user", enabled ? "enable" : "disable"], "admin user status", signal, 25_000, [this.opts.alias, accessKey]);
   }
 
   async removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
-    await this.callRaw(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
+    await this.callRaw(["admin", "user", "remove"], "admin user remove", signal, 25_000, [this.opts.alias, accessKey]);
   }
 
   async attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
@@ -1281,7 +1313,7 @@ export class RcCliBackend implements StorageBackend {
 
   async getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument> {
     if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
-    const raw = (await this.callRaw(["admin", "policy", "info", this.opts.alias, name], "admin policy info", signal)) as Record<string, unknown> | null;
+    const raw = (await this.callRaw(["admin", "policy", "info"], "admin policy info", signal, 25_000, [this.opts.alias, name])) as Record<string, unknown> | null;
     if (!raw) throw new CliError(`Policy not found: ${name}`, 404, "not_found");
     const inner = (raw.policy && typeof raw.policy === "object" ? (raw.policy as Record<string, unknown>).policy ?? raw.policy : raw) as unknown;
     return { name, document: JSON.stringify(inner, null, 2) };
@@ -1298,7 +1330,7 @@ export class RcCliBackend implements StorageBackend {
     const file = join(dir, `${name}.json`);
     try {
       writeFileSync(file, document, "utf8");
-      await this.callRaw(["admin", "policy", "create", this.opts.alias, name, file], "admin policy create", signal);
+      await this.callRaw(["admin", "policy", "create"], "admin policy create", signal, 25_000, [this.opts.alias, name, file]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1306,7 +1338,7 @@ export class RcCliBackend implements StorageBackend {
 
   async removePolicy(name: string, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
-    await this.callRaw(["admin", "policy", "remove", this.opts.alias, name], "admin policy remove", signal);
+    await this.callRaw(["admin", "policy", "remove"], "admin policy remove", signal, 25_000, [this.opts.alias, name]);
   }
 
   async listGroups(signal?: AbortSignal): Promise<AccessGroup[]> {
@@ -1365,19 +1397,19 @@ export class RcCliBackend implements StorageBackend {
     if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
     const clean = members.map((m) => m.trim()).filter(Boolean);
     for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
-    const args = ["admin", "group", "add", this.opts.alias, name];
+    const args = ["admin", "group", "add"];
     if (clean.length > 0) args.push("--members", clean.join(","));
-    await this.callRaw(args, "admin group add", signal);
+    await this.callRaw(args, "admin group add", signal, 25_000, [this.opts.alias, name]);
   }
 
   async setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
-    await this.callRaw(["admin", "group", enabled ? "enable" : "disable", this.opts.alias, name], "admin group status", signal);
+    await this.callRaw(["admin", "group", enabled ? "enable" : "disable"], "admin group status", signal, 25_000, [this.opts.alias, name]);
   }
 
   async removeGroup(name: string, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
-    await this.callRaw(["admin", "group", "rm", this.opts.alias, name], "admin group rm", signal);
+    await this.callRaw(["admin", "group", "rm"], "admin group rm", signal, 25_000, [this.opts.alias, name]);
   }
 
   async addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
@@ -1385,14 +1417,15 @@ export class RcCliBackend implements StorageBackend {
     const clean = members.map((m) => m.trim()).filter(Boolean);
     if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
     for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
-    await this.callRaw(["admin", "group", "add-members", this.opts.alias, name, clean.join(",")], "admin group add-members", signal);
+    await this.callRaw(["admin", "group", "add-members"], "admin group add-members", signal, 25_000, [this.opts.alias, name, clean.join(",")]);
   }
 
   async removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
     const clean = members.map((m) => m.trim()).filter(Boolean);
     if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
-    await this.callRaw(["admin", "group", "rm-members", this.opts.alias, name, clean.join(",")], "admin group rm-members", signal);
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    await this.callRaw(["admin", "group", "rm-members"], "admin group rm-members", signal, 25_000, [this.opts.alias, name, clean.join(",")]);
   }
 
   async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {
@@ -1432,20 +1465,26 @@ export class RcCliBackend implements StorageBackend {
   ): Promise<CreatedAccessKey> {
     const accessKey = opts.accessKey?.trim() || generateAccessKey();
     const secretKey = opts.secretKey?.trim() || generateSecretKey();
-    if (!isValidIamName(accessKey) || secretKey.length < 8) {
-      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    if (!isValidIamName(accessKey) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
     }
-    const args = ["admin", "service-account", "create", this.opts.alias, accessKey, secretKey];
-    if (opts.name?.trim()) args.push("--name", opts.name.trim());
-    if (opts.description?.trim()) args.push("--description", opts.description.trim());
-    if (opts.expiry?.trim()) args.push("--expiry", opts.expiry.trim());
-    await this.callRaw(args, "admin service-account create", signal);
-    return { accessKey, secretKey, name: opts.name?.trim() || "", expiration: opts.expiry?.trim() || null };
+    const args = ["admin", "service-account", "create"];
+    const name = opts.name?.trim() || "";
+    const description = opts.description?.trim() || "";
+    const expiry = opts.expiry?.trim() || "";
+    if (name && !isValidCliValue(name)) throw new CliError("Invalid access key name", 400, "invalid_input");
+    if (description && !isValidCliValue(description)) throw new CliError("Invalid access key description", 400, "invalid_input");
+    if (expiry && !isValidCliValue(expiry)) throw new CliError("Invalid access key expiry", 400, "invalid_input");
+    if (name) args.push("--name", name);
+    if (description) args.push("--description", description);
+    if (expiry) args.push("--expiry", expiry);
+    await this.callRaw(args, "admin service-account create", signal, 25_000, [this.opts.alias, accessKey, secretKey]);
+    return { accessKey, secretKey, name, expiration: expiry || null };
   }
 
   async removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void> {
     if (!isValidIamName(accessKey)) throw new CliError("Invalid access key", 400, "invalid_input");
-    await this.callRaw(["admin", "service-account", "rm", this.opts.alias, accessKey], "admin service-account rm", signal);
+    await this.callRaw(["admin", "service-account", "rm"], "admin service-account rm", signal, 25_000, [this.opts.alias, accessKey]);
   }
 }
 
@@ -1559,48 +1598,57 @@ export class McCliBackend implements StorageBackend {
 
   async createBucket(bucket: string, opts?: { versioning?: boolean; objectLock?: boolean }, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    const args = ["mb", `${this.opts.alias}/${bucket}`];
+    const args = ["mb"];
     if (opts?.versioning) args.push("--with-versioning");
     if (opts?.objectLock) args.push("--with-lock");
+    args.push("--", `${this.opts.alias}/${bucket}`);
     await this.callJson(args, "mb", signal);
   }
 
   async removeBucket(bucket: string, force = false, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    const args = ["rb", `${this.opts.alias}/${bucket}`];
+    const args = ["rb"];
     if (force) args.push("--force");
+    args.push("--", `${this.opts.alias}/${bucket}`);
     await this.callJson(args, "rb", signal);
   }
 
   async setVersioning(bucket: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    await this.callJson(["version", enabled ? "enable" : "suspend", `${this.opts.alias}/${bucket}`], "version", signal);
+    await this.callJson(["version", enabled ? "enable" : "suspend", "--", `${this.opts.alias}/${bucket}`], "version", signal);
   }
 
   async setAnonymous(bucket: string, policy: AnonymousPolicy, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
-    await this.callJson(["anonymous", "set", policy, `${this.opts.alias}/${bucket}`], "anonymous set", signal);
+    await this.callJson(["anonymous", "set", "--", policy, `${this.opts.alias}/${bucket}`], "anonymous set", signal);
   }
 
   async setQuota(bucket: string, quota: string | null, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
     const target = `${this.opts.alias}/${bucket}`;
     if (!quota) {
-      await this.callJson(["quota", "clear", target], "quota clear", signal);
+      await this.callJson(["quota", "clear", "--", target], "quota clear", signal);
       return;
     }
     if (!isValidQuota(quota)) throw new CliError("Invalid quota size", 400, "invalid_input");
-    await this.callJson(["quota", "set", target, "--size", quota], "quota set", signal);
+    await this.callJson(["quota", "set", "--size", quota, "--", target], "quota set", signal);
   }
 
   async addLifecycleRule(bucket: string, rule: { prefix?: string; expiryDays: number }, signal?: AbortSignal): Promise<void> {
-    const args = ["ilm", "rule", "add", `${this.opts.alias}/${bucket}`, "--expire-days", String(rule.expiryDays)];
-    if (rule.prefix?.trim()) args.push("--prefix", rule.prefix.trim());
+    if (!isValidBucket(bucket)) throw new CliError(`Invalid bucket name: ${bucket}`, 400, "invalid_input");
+    if (!Number.isInteger(rule.expiryDays) || rule.expiryDays < 1) throw new CliError("Expiry days must be >= 1", 400, "invalid_input");
+    const prefix = rule.prefix?.trim() || "";
+    if (!isValidLifecyclePrefix(prefix)) throw new CliError("Invalid lifecycle prefix", 400, "invalid_input");
+    const args = ["ilm", "rule", "add", "--expire-days", String(rule.expiryDays)];
+    if (prefix) args.push("--prefix", prefix);
+    args.push("--", `${this.opts.alias}/${bucket}`);
     await this.callJson(args, "ilm rule add", signal);
   }
 
   async removeLifecycleRule(bucket: string, id: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["ilm", "rule", "rm", `${this.opts.alias}/${bucket}`, "--id", id], "ilm rule rm", signal);
+    const cleanId = id.trim();
+    if (!isValidBucket(bucket) || !isValidIamName(cleanId)) throw new CliError("Invalid bucket or rule ID", 400, "invalid_input");
+    await this.callJson(["ilm", "rule", "rm", "--id", cleanId, "--", `${this.opts.alias}/${bucket}`], "ilm rule rm", signal);
   }
 
   async listObjects(bucket: string, prefix = "", opts?: { versions?: boolean }, signal?: AbortSignal): Promise<ObjectEntry[]> {
@@ -1608,8 +1656,9 @@ export class McCliBackend implements StorageBackend {
     if (!isValidPrefix(prefix)) throw new CliError("Invalid prefix", 400, "invalid_input");
     const normPrefix = prefix && !prefix.endsWith("/") ? `${prefix}/` : prefix;
     const target = normPrefix ? `${this.opts.alias}/${bucket}/${normPrefix}` : `${this.opts.alias}/${bucket}/`;
-    const args = ["ls", target];
+    const args = ["ls"];
     if (opts?.versions) args.push("--versions");
+    args.push("--", target);
     const rows = await this.callJson(args, "ls", signal);
     return rows
       .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && (r as Record<string, unknown>).status === "success"))
@@ -1620,8 +1669,8 @@ export class McCliBackend implements StorageBackend {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
     const target = `${this.opts.alias}/${bucket}/${key}`;
     const [rows, tagRows] = await Promise.all([
-      this.callJson(["stat", target], "stat", signal),
-      this.callJson(["tag", "list", target], "tag list", signal).catch(() => []),
+      this.callJson(["stat", "--", target], "stat", signal),
+      this.callJson(["tag", "list", "--", target], "tag list", signal).catch(() => []),
     ]);
     const first = rows[0] as Record<string, unknown> | undefined;
     if (!first) throw new CliError(`Object not found: ${bucket}/${key}`, 404, "not_found");
@@ -1638,7 +1687,7 @@ export class McCliBackend implements StorageBackend {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
     return streamCommand({
       bin: this.opts.bin,
-      args: [...this.baseFlags(), "cat", `${this.opts.alias}/${bucket}/${key}`],
+      args: [...this.baseFlags(), "cat", "--", `${this.opts.alias}/${bucket}/${key}`],
       env: this.env(),
       maxBytes: 100 * 1024 * 1024,
       signal,
@@ -1649,7 +1698,7 @@ export class McCliBackend implements StorageBackend {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
     const res = await pipeCommand({
       bin: this.opts.bin,
-      args: [...this.baseFlags(), "--quiet", "pipe", `${this.opts.alias}/${bucket}/${key}`],
+      args: [...this.baseFlags(), "--quiet", "pipe", "--", `${this.opts.alias}/${bucket}/${key}`],
       env: this.env(),
       body,
       maxInputBytes: this.opts.maxUploadBytes ?? 50 * 1024 * 1024,
@@ -1664,7 +1713,7 @@ export class McCliBackend implements StorageBackend {
       throw new CliError("Invalid copy target", 400, "invalid_input");
     }
     await this.callJson(
-      [move ? "mv" : "cp", `${this.opts.alias}/${srcBucket}/${srcKey}`, `${this.opts.alias}/${dstBucket}/${dstKey}`],
+      [move ? "mv" : "cp", "--", `${this.opts.alias}/${srcBucket}/${srcKey}`, `${this.opts.alias}/${dstBucket}/${dstKey}`],
       move ? "mv" : "cp",
       signal,
     );
@@ -1672,20 +1721,24 @@ export class McCliBackend implements StorageBackend {
 
   async removeObject(bucket: string, key: string, recursive = false, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
-    const args = ["rm", `${this.opts.alias}/${bucket}/${key}`];
+    const args = ["rm"];
     if (recursive) args.push("--recursive", "--force");
+    args.push("--", `${this.opts.alias}/${bucket}/${key}`);
     await this.callJson(args, "rm", signal);
   }
 
   async setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void> {
     if (!isValidBucket(bucket) || !isValidKey(key)) throw new CliError("Invalid bucket or object key", 400, "invalid_input");
+    for (const [k, v] of Object.entries(tags)) {
+      if (!isValidTagKey(k) || !isValidTagValue(v)) throw new CliError("Invalid object tag key or value", 400, "invalid_input");
+    }
     const target = `${this.opts.alias}/${bucket}/${key}`;
     const pairs = Object.entries(tags).map(([k, v]) => `${k}=${v}`);
     if (!pairs.length) {
-      await this.callJson(["tag", "remove", target], "tag remove", signal);
+      await this.callJson(["tag", "remove", "--", target], "tag remove", signal);
       return;
     }
-    await this.callJson(["tag", "set", target, pairs.join("&")], "tag set", signal);
+    await this.callJson(["tag", "set", "--", target, pairs.join("&")], "tag set", signal);
   }
 
   async shareObject(bucket: string, key: string, expire: string, opts?: { upload?: boolean; contentType?: string }, signal?: AbortSignal): Promise<ShareLink> {
@@ -1696,7 +1749,7 @@ export class McCliBackend implements StorageBackend {
     const runShare = async (alias: string) => {
       const args = ["share", sub, "--expire", expire];
       if (opts?.upload && opts?.contentType) args.push("--content-type", opts.contentType);
-      args.push(`${alias}/${bucket}/${key}`);
+      args.push("--", `${alias}/${bucket}/${key}`);
       return this.callJson(args, `share ${sub}`, signal);
     };
     let rows: unknown[];
@@ -1806,31 +1859,51 @@ export class McCliBackend implements StorageBackend {
   }
 
   async addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void> {
-    if (!isValidIamName(accessKey.trim()) || secretKey.length < 8) {
-      throw new CliError("Access key and >=8 char secret required", 400, "invalid_input");
+    if (!isValidIamName(accessKey.trim()) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
     }
-    await this.callJson(["admin", "user", "add", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
+    await this.callJson(["admin", "user", "add", "--", this.opts.alias, accessKey.trim(), secretKey], "admin user add", signal);
   }
 
   async setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "user", enabled ? "enable" : "disable", this.opts.alias, accessKey], "admin user status", signal);
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
+    await this.callJson(["admin", "user", enabled ? "enable" : "disable", "--", this.opts.alias, accessKey], "admin user status", signal);
   }
 
   async removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "user", "remove", this.opts.alias, accessKey], "admin user remove", signal);
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid user name", 400, "invalid_input");
+    await this.callJson(["admin", "user", "remove", "--", this.opts.alias, accessKey], "admin user remove", signal);
   }
 
   async attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
-    const args = ["admin", "policy", "attach", this.opts.alias, policy];
-    if (target.user) args.push("--user", target.user);
-    else if (target.group) args.push("--group", target.group);
+    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const args = ["admin", "policy", "attach"];
+    if (target.user) {
+      if (!isValidIamName(target.user)) throw new CliError("Invalid user name", 400, "invalid_input");
+      args.push("--user", target.user);
+    } else if (target.group) {
+      if (!isValidIamName(target.group)) throw new CliError("Invalid group name", 400, "invalid_input");
+      args.push("--group", target.group);
+    } else {
+      throw new CliError("Target user or group required", 400, "invalid_input");
+    }
+    args.push("--", this.opts.alias, policy);
     await this.callJson(args, "admin policy attach", signal);
   }
 
   async detachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void> {
-    const args = ["admin", "policy", "detach", this.opts.alias, policy];
-    if (target.user) args.push("--user", target.user);
-    else if (target.group) args.push("--group", target.group);
+    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const args = ["admin", "policy", "detach"];
+    if (target.user) {
+      if (!isValidIamName(target.user)) throw new CliError("Invalid user name", 400, "invalid_input");
+      args.push("--user", target.user);
+    } else if (target.group) {
+      if (!isValidIamName(target.group)) throw new CliError("Invalid group name", 400, "invalid_input");
+      args.push("--group", target.group);
+    } else {
+      throw new CliError("Target user or group required", 400, "invalid_input");
+    }
+    args.push("--", this.opts.alias, policy);
     await this.callJson(args, "admin policy detach", signal);
   }
 
@@ -1842,23 +1915,31 @@ export class McCliBackend implements StorageBackend {
   }
 
   async getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument> {
-    const rows = await this.callJson(["admin", "policy", "info", this.opts.alias, name], "admin policy info", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    const rows = await this.callJson(["admin", "policy", "info", "--", this.opts.alias, name], "admin policy info", signal);
     return { name, document: JSON.stringify(rows[0] ?? {}, null, 2) };
   }
 
   async createPolicy(name: string, document: string, signal?: AbortSignal): Promise<void> {
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    try {
+      JSON.parse(document);
+    } catch {
+      throw new CliError("Policy document must be valid JSON", 400, "invalid_input");
+    }
     const dir = mkdtempSync(join(tmpdir(), "storage-policy-"));
     const file = join(dir, `${name}.json`);
     try {
       writeFileSync(file, document, "utf8");
-      await this.callJson(["admin", "policy", "create", this.opts.alias, name, file], "admin policy create", signal);
+      await this.callJson(["admin", "policy", "create", "--", this.opts.alias, name, file], "admin policy create", signal);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }
 
   async removePolicy(name: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "policy", "remove", this.opts.alias, name], "admin policy remove", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
+    await this.callJson(["admin", "policy", "remove", "--", this.opts.alias, name], "admin policy remove", signal);
   }
 
   async listGroups(signal?: AbortSignal): Promise<AccessGroup[]> {
@@ -1875,23 +1956,36 @@ export class McCliBackend implements StorageBackend {
   }
 
   async addGroup(name: string, members: string[], signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "group", "add", this.opts.alias, name, ...members], "admin group add", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    await this.callJson(["admin", "group", "add", "--", this.opts.alias, name, ...clean], "admin group add", signal);
   }
 
   async setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "group", enabled ? "enable" : "disable", this.opts.alias, name], "admin group status", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    await this.callJson(["admin", "group", enabled ? "enable" : "disable", "--", this.opts.alias, name], "admin group status", signal);
   }
 
   async removeGroup(name: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "group", "remove", this.opts.alias, name], "admin group remove", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    await this.callJson(["admin", "group", "remove", "--", this.opts.alias, name], "admin group remove", signal);
   }
 
   async addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "group", "add", this.opts.alias, name, ...members], "admin group add", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    await this.callJson(["admin", "group", "add", "--", this.opts.alias, name, ...clean], "admin group add", signal);
   }
 
   async removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "group", "remove", this.opts.alias, name, ...members], "admin group remove", signal);
+    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
+    const clean = members.map((m) => m.trim()).filter(Boolean);
+    if (!clean.length) throw new CliError("At least one member required", 400, "invalid_input");
+    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
+    await this.callJson(["admin", "group", "remove", "--", this.opts.alias, name, ...clean], "admin group remove", signal);
   }
 
   async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {
@@ -1927,15 +2021,26 @@ export class McCliBackend implements StorageBackend {
   ): Promise<CreatedAccessKey> {
     const accessKey = opts.accessKey?.trim() || generateAccessKey();
     const secretKey = opts.secretKey?.trim() || generateSecretKey();
-    const args = ["admin", "accesskey", "create", this.opts.alias, "--access-key", accessKey, "--secret-key", secretKey];
-    if (opts.name?.trim()) args.push("--name", opts.name.trim());
-    if (opts.description?.trim()) args.push("--description", opts.description.trim());
-    if (opts.expiry?.trim()) args.push("--expiry", opts.expiry.trim());
+    if (!isValidIamName(accessKey) || !isValidSecretKey(secretKey)) {
+      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
+    }
+    const name = opts.name?.trim() || "";
+    const description = opts.description?.trim() || "";
+    const expiry = opts.expiry?.trim() || "";
+    if (name && !isValidCliValue(name)) throw new CliError("Invalid access key name", 400, "invalid_input");
+    if (description && !isValidCliValue(description)) throw new CliError("Invalid access key description", 400, "invalid_input");
+    if (expiry && !isValidCliValue(expiry)) throw new CliError("Invalid access key expiry", 400, "invalid_input");
+    const args = ["admin", "accesskey", "create", "--access-key", accessKey, "--secret-key", secretKey];
+    if (name) args.push("--name", name);
+    if (description) args.push("--description", description);
+    if (expiry) args.push("--expiry", expiry);
+    args.push("--", this.opts.alias);
     await this.callJson(args, "admin accesskey create", signal);
-    return { accessKey, secretKey, name: opts.name?.trim() || "", expiration: opts.expiry?.trim() || null };
+    return { accessKey, secretKey, name, expiration: expiry || null };
   }
 
   async removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void> {
-    await this.callJson(["admin", "accesskey", "remove", this.opts.alias, accessKey], "admin accesskey remove", signal);
+    if (!isValidIamName(accessKey)) throw new CliError("Invalid access key", 400, "invalid_input");
+    await this.callJson(["admin", "accesskey", "remove", "--", this.opts.alias, accessKey], "admin accesskey remove", signal);
   }
 }

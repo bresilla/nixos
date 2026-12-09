@@ -1,8 +1,41 @@
+import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { runJson } from "../../../lib";
 import type { EngineInfo, ModelResult, OwnItem, PaperResult, QueryPayload, ReadResult, SiteVerdict, UserHistory, UserPrefs, WebResult } from "./types";
 import { defaultPrefs, FEATURES } from "./types";
+
+function isIpv4InNetbird(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  return parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127;
+}
+
+export async function validateOllamaAddress(raw: string): Promise<string | null> {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const urlStr = trimmed.includes("://") ? trimmed : `http://${trimmed}`;
+  let u: URL;
+  try {
+    u = new URL(urlStr);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" || !u.hostname || (u.pathname !== "" && u.pathname !== "/")) return null;
+  const port = u.port || "11434";
+  if (port !== "11434") return null;
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host)) {
+    return isIP(host) === 4 && isIpv4InNetbird(host) ? `http://${host}:11434` : null;
+  }
+  try {
+    const addrs = await lookup(host, { all: true });
+    if (!addrs.length || !addrs.every((a) => a.family === 4 && isIpv4InNetbird(a.address))) return null;
+    return `http://${host}:11434`;
+  } catch {
+    return null;
+  }
+}
 
 export interface SearchBackend {
   query(opts: { q: string; category: string; time: string; page: number; user: string | null }, signal?: AbortSignal): Promise<QueryPayload>;
@@ -292,9 +325,16 @@ export class HiveSearchCliBackend implements SearchBackend {
             controller.close();
             return;
           }
+          const validAddress = await validateOllamaAddress(address);
+          if (!validAddress) {
+            emit("done", "Invalid Ollama address.");
+            controller.close();
+            return;
+          }
           const listing = found.map((r, i) => `[${i + 1}] ${r.title ?? ""} (${r.url})\n${r.content ?? ""}`).join("\n\n");
-          const res = await fetch(`${address.replace(/\/+$/, "")}/api/chat`, {
+          const res = await fetch(`${validAddress}/api/chat`, {
             method: "POST",
+            redirect: "error",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               model,

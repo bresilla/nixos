@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import clientJs from "./client.js" with { type: "text" };
 import searchCss from "./search.css" with { type: "text" };
 import type { SiteUiAssets, TabItem } from "../../../lib";
-import { band, escapeHtml, icon, renderPage, section, tabs } from "../../../lib";
+import { band, escapeHtml, icon, renderPage, safeHttpUrl, section, tabs } from "../../../lib";
 import { groupBySite, localAnswerHtml, rerankResults, siteOf } from "./answers";
 import type {
   EngineInfo,
@@ -23,8 +23,11 @@ const EXTRA_HEAD =
   '<link rel=search type="application/opensearchdescription+xml" title=search href="/opensearch.xml"><link rel=icon href="/favicon.svg">';
 
 function signedProxy(secret: string, path: string, url: string): string {
-  if (!url || url.startsWith("data:") || !secret) return url;
-  const full = url.startsWith("//") ? `https:${url}` : url;
+  if (!url) return "";
+  if (url.startsWith("data:")) return url;
+  const full = safeHttpUrl(url.startsWith("//") ? `https:${url}` : url);
+  if (!full) return "";
+  if (!secret) return full;
   const sig = createHmac("sha256", secret).update(full).digest("hex");
   return `${path}?url=${encodeURIComponent(full)}&h=${sig}`;
 }
@@ -141,22 +144,23 @@ function rankControls(url: string, said?: SiteVerdict | null): string {
 
 function renderHit(secret: string, r: WebResult, i: number, signedIn: boolean, prefs: UserPrefs): string {
   const e = escapeHtml;
-  const url = r.url || "";
-  let where = url;
-  let isHttp = false;
-  try {
+  const rawUrl = r.url || "";
+  const url = safeHttpUrl(rawUrl);
+  let where = rawUrl;
+  const isHttp = Boolean(url);
+  if (url) {
     const u = new URL(url);
     where = u.host + (u.pathname !== "/" ? u.pathname : "");
-    isHttp = u.protocol === "http:" || u.protocol === "https:";
-  } catch {
-    // Keep raw URL.
   }
-  const fav = faviconUrl(secret, url);
+  const fav = url ? faviconUrl(secret, url) : "";
   const said = r._verdict ?? null;
   const pin = said === "raise" ? '<span class=pin>★ raised</span>' : "";
+  const titleHtml = url
+    ? `<a href="${e(url)}" rel="noreferrer noopener">${e(r.title || url)}</a>`
+    : `<span>${e(r.title || rawUrl)}</span>`;
   const head =
     `<div class=where>${fav ? `<img src="${e(fav)}" alt="" loading=lazy>` : ""}<span>${e(where)}</span></div>` +
-    `<h3><a href="${e(url)}" rel="noreferrer noopener">${e(r.title || url)}</a>${pin}</h3>`;
+    `<h3>${titleHtml}${pin}</h3>`;
   const meta: string[] = [];
   if (r.publishedDate) meta.push(`<span>${e(String(r.publishedDate).slice(0, 10))}</span>`);
   if (r.author) meta.push(`<span>${e(r.author)}</span>`);
@@ -168,24 +172,30 @@ function renderHit(secret: string, r: WebResult, i: number, signedIn: boolean, p
     meta.push(`<a class=tool data-read="${e(url)}" href="/read?url=${encodeURIComponent(url)}" title="Read its text here (r)">read</a>`);
   }
   const more = (r._more ?? [])
-    .map((m) => `<a href="${e(m.url || "")}" rel="noreferrer noopener">${e(m.title || m.url || "")}</a>`)
+    .map((m) => {
+      const mUrl = safeHttpUrl(m.url);
+      return mUrl ? `<a href="${e(mUrl)}" rel="noreferrer noopener">${e(m.title || mUrl)}</a>` : "";
+    })
+    .filter(Boolean)
     .join("");
   const inner = `${head}${r.content ? `<p>${e(r.content)}</p>` : ""}${more ? `<div class=sub>${more}</div>` : ""}<div class=meta>${meta.join("")}</div>`;
   const rank = signedIn && prefs.rank ? rankControls(url, said) : "";
   const kind = said === "lower" ? " lowered" : "";
-  const thumb = r.thumbnail || ((r.template || "").includes("video") ? r.img_src : "");
+  const rawThumb = r.thumbnail || ((r.template || "").includes("video") ? r.img_src : "");
+  const thumb = rawThumb ? signedProxy(secret, "/image_proxy", rawThumb) : "";
   if (thumb) {
-    return `<div class="hit media${kind}" style="--i:${Math.min(i, 14)}"><img class=thumb src="${e(signedProxy(secret, "/image_proxy", thumb))}" alt="" loading=lazy><div>${inner}</div>${rank}</div>`;
+    return `<div class="hit media${kind}" style="--i:${Math.min(i, 14)}"><img class=thumb src="${e(thumb)}" alt="" loading=lazy><div>${inner}</div>${rank}</div>`;
   }
   return `<div class="hit${kind}" style="--i:${Math.min(i, 14)}">${inner}${rank}</div>`;
 }
 
 function renderVideoTile(assets: SiteUiAssets, secret: string, r: WebResult, i: number): string {
   const e = escapeHtml;
-  const url = r.url || "";
+  const url = safeHttpUrl(r.url);
+  if (!url) return "";
   const meta = parseMetadata(r);
-  const thumb = r.thumbnail || r.img_src || "";
-  const pic = thumb ? `<img src="${e(signedProxy(secret, "/image_proxy", thumb))}" alt="" loading=lazy>` : "";
+  const thumb = signedProxy(secret, "/image_proxy", r.thumbnail || r.img_src || "");
+  const pic = thumb ? `<img src="${e(thumb)}" alt="" loading=lazy>` : "";
   const len = meta.length || "";
   const badge = len ? `<span class=len>${e(len)}</span>` : "";
   const when = meta.published || (r.publishedDate ? String(r.publishedDate).slice(0, 10) : "");
@@ -199,9 +209,10 @@ function renderVideoTile(assets: SiteUiAssets, secret: string, r: WebResult, i: 
 
 function renderImageTile(secret: string, r: WebResult, i: number): string {
   const e = escapeHtml;
-  const src = r.thumbnail || r.thumbnail_src || r.img_src || "";
-  const full = r.img_src || src;
-  const pageUrl = r.url || full;
+  const src = safeHttpUrl(r.thumbnail || r.thumbnail_src || r.img_src || "");
+  const full = safeHttpUrl(r.img_src) || src;
+  const pageUrl = safeHttpUrl(r.url) || full;
+  if (!pageUrl || !src) return "";
   const facts = [r.resolution, r.img_format].filter(Boolean).join(" · ");
   return (
     `<a href="${e(pageUrl)}" title="${e(r.title || "")}" rel="noreferrer noopener" style="--i:${Math.min(i, 30)};${shapeStyle(r)}"` +
@@ -215,19 +226,26 @@ function renderPaper(r: PaperResult, i: number): string {
   const e = escapeHtml;
   const who = r.authors.slice(0, 4).join(", ") + (r.authors.length > 4 ? ` + ${r.authors.length - 4} more` : "");
   const facts = [r.venue, r.year ? String(r.year) : "", r.type, r.cites ? `${r.cites.toLocaleString()} citations` : ""].filter(Boolean);
-  const links = [r.pdf ? `<a class=tool href="${e(r.pdf)}" rel="noreferrer noopener">PDF</a>` : "", r.doi ? `<a class=tool href="${e(r.doi)}" rel="noreferrer noopener">DOI</a>` : ""].join("");
+  const url = safeHttpUrl(r.url);
+  const pdf = safeHttpUrl(r.pdf);
+  const doi = safeHttpUrl(r.doi);
+  const links = [pdf ? `<a class=tool href="${e(pdf)}" rel="noreferrer noopener">PDF</a>` : "", doi ? `<a class=tool href="${e(doi)}" rel="noreferrer noopener">DOI</a>` : ""].join("");
   const abs = r.abstract ? `<p class=abstract title="Show all">${e(r.abstract)}</p>` : '<p class="abstract none">No abstract.</p>';
-  return `<div class="hit paper" style="--i:${Math.min(i, 14)}"><h3><a href="${e(r.url)}" rel="noreferrer noopener">${e(r.title)}</a></h3><div class=authors>${e(who)}</div><div class=meta><span>${e(facts.join(" · "))}</span>${links}</div>${abs}</div>`;
+  const titleHtml = url ? `<a href="${e(url)}" rel="noreferrer noopener">${e(r.title)}</a>` : `<span>${e(r.title)}</span>`;
+  return `<div class="hit paper" style="--i:${Math.min(i, 14)}"><h3>${titleHtml}</h3><div class=authors>${e(who)}</div><div class=meta><span>${e(facts.join(" · "))}</span>${links}</div>${abs}</div>`;
 }
 
 function renderModelTile(secret: string, r: ModelResult, i: number): string {
   const e = escapeHtml;
+  const url = safeHttpUrl(r.url);
+  if (!url) return "";
   const fav = r.site ? faviconUrl(secret, `https://${r.site}`) : "";
-  const pic = r.thumb
-    ? `<img src="${e(signedProxy(secret, "/image_proxy", r.thumb))}" alt="" loading=lazy>`
+  const thumb = signedProxy(secret, "/image_proxy", r.thumb);
+  const pic = thumb
+    ? `<img src="${e(thumb)}" alt="" loading=lazy>`
     : `<span class=noimg>${fav ? `<img src="${e(fav)}" alt="">` : ""}</span>`;
   const facts = [r.by ? `by ${r.by}` : "", r.likes ? `♥ ${r.likes.toLocaleString()}` : "", r.note].filter(Boolean);
-  return `<a class="vid model" href="${e(r.url)}" rel="noreferrer noopener" style="--i:${Math.min(i, 30)}"><span class=frame>${pic}</span><span class=vt>${e(r.title)}</span><span class=vm>${e(facts.join(" · "))}</span><span class=vs>${e(r.site.replace(/^www\./, ""))}</span></a>`;
+  return `<a class="vid model" href="${e(url)}" rel="noreferrer noopener" style="--i:${Math.min(i, 30)}"><span class=frame>${pic}</span><span class=vt>${e(r.title)}</span><span class=vm>${e(facts.join(" · "))}</span><span class=vs>${e(r.site.replace(/^www\./, ""))}</span></a>`;
 }
 
 function renderYours(assets: SiteUiAssets, items: OwnItem[]): string {
@@ -236,8 +254,13 @@ function renderYours(assets: SiteUiAssets, items: OwnItem[]): string {
   const icoMap: Record<OwnItem["kind"], string> = { repo: "repo", project: "folder", task: "check", plan: "paths" };
   const rows = items
     .slice(0, 8)
-    .map((x) => `<a href="${e(x.url)}"><span class=k>${icon(assets, icoMap[x.kind])}</span><span class=t>${e(x.title)}</span><span class=n>${e(x.note)}</span></a>`)
+    .map((x) => {
+      const url = safeHttpUrl(x.url);
+      return url ? `<a href="${e(url)}" rel="noreferrer noopener"><span class=k>${icon(assets, icoMap[x.kind])}</span><span class=t>${e(x.title)}</span><span class=n>${e(x.note)}</span></a>` : "";
+    })
+    .filter(Boolean)
     .join("");
+  if (!rows) return "";
   return `<div class=yours><h4>${icon(assets, "user")}<span>Yours</span></h4>${rows}</div>`;
 }
 
@@ -247,7 +270,8 @@ function sideBox(assets: SiteUiAssets, title: string, ico: string, body: string)
 
 function renderInfobox(secret: string, b: Infobox): string {
   const e = escapeHtml;
-  const img = b.img_src ? `<div class=pic><img src="${e(signedProxy(secret, "/image_proxy", b.img_src))}" alt=""></div>` : "";
+  const imgUrl = signedProxy(secret, "/image_proxy", b.img_src || "");
+  const img = imgUrl ? `<div class=pic><img src="${e(imgUrl)}" alt=""></div>` : "";
   const pairs: [string, string][] = Array.isArray(b.attributes)
     ? b.attributes.map((a) => [a.label, a.value])
     : Object.entries(b.attributes ?? {});
@@ -258,8 +282,11 @@ function renderInfobox(secret: string, b: Infobox): string {
     .join("");
   const urls = (b.urls ?? [])
     .slice(0, 6)
-    .filter((u) => u.url)
-    .map((u) => `<a href="${e(u.url)}" rel="noreferrer noopener">${e(u.title)}</a>`)
+    .map((u) => {
+      const safe = safeHttpUrl(u.url);
+      return safe ? `<a href="${e(safe)}" rel="noreferrer noopener">${e(u.title)}</a>` : "";
+    })
+    .filter(Boolean)
     .join("");
   const about = b.content ? `<p class=about title="Show all">${e(b.content)}</p>` : "";
   const src = b.engine ? `<span class=source>${e(b.engine.replaceAll("_", " "))}</span>` : "";
@@ -315,7 +342,10 @@ export function renderResultsPage(
   if (firstWeb && prefs.yours) main += renderYours(assets, data.strips.own);
   for (const a of data.answers) {
     if (typeof a === "string") main += `<div class=answer>${e(a)}</div>`;
-    else main += `<div class=answer>${e(a.answer || a.content || "")}${a.url ? ` <a href="${e(a.url)}">source</a>` : ""}</div>`;
+    else {
+      const aUrl = safeHttpUrl(a.url);
+      main += `<div class=answer>${e(a.answer || a.content || "")}${aUrl ? ` <a href="${e(aUrl)}" rel="noreferrer noopener">source</a>` : ""}</div>`;
+    }
   }
   if (data.corrections.length) {
     main +=
@@ -338,9 +368,10 @@ export function renderResultsPage(
     if (stripImgs.length) {
       const tiles = stripImgs
         .map((r) => {
-          const src = r.thumbnail || r.thumbnail_src || r.img_src || "";
-          return src
-            ? `<a href="${e(r.url || r.img_src || "")}" rel="noreferrer noopener" style="${shapeStyle(r)}" title="${e(r.title || "")}"><img src="${e(signedProxy(secret, "/image_proxy", src))}" alt="" loading=lazy></a>`
+          const src = signedProxy(secret, "/image_proxy", r.thumbnail || r.thumbnail_src || r.img_src || "");
+          const href = safeHttpUrl(r.url) || safeHttpUrl(r.img_src);
+          return src && href
+            ? `<a href="${e(href)}" rel="noreferrer noopener" style="${shapeStyle(r)}" title="${e(r.title || "")}"><img src="${e(src)}" alt="" loading=lazy></a>`
             : "";
         })
         .join("");
@@ -479,13 +510,16 @@ export function renderEnginesPage(assets: SiteUiAssets, user: string | null, eng
 /* Renders /read — Standalone reader page. */
 export function renderReaderPage(assets: SiteUiAssets, got: ReadResult, user: string | null): string {
   const e = escapeHtml;
+  const safeUrl = safeHttpUrl(got.url);
   let inner: string;
   if (got.error) {
-    inner = `<div class=empty>Could not read it: ${e(got.error)} · <a href="${e(got.url)}" rel="noreferrer noopener">open the page</a></div>`;
+    const fallbackLink = safeUrl ? ` · <a href="${e(safeUrl)}" rel="noreferrer noopener">open the page</a>` : "";
+    inner = `<div class=empty>Could not read it: ${e(got.error)}${fallbackLink}</div>`;
   } else {
     const tagMap: Record<string, string> = { h: "h3", li: "li", pre: "pre", q: "blockquote", p: "p" };
     const blocks = (got.blocks ?? []).map(([t, s]) => `<${tagMap[t] || "p"}>${e(s)}</${tagMap[t] || "p"}>`).join("") || '<div class=empty>No readable text on this page.</div>';
-    inner = `<article class=reader><div class=where>${e(got.site || "")}</div><h2>${e(got.title || got.url)}</h2><a class=orig href="${e(got.url)}" rel="noreferrer noopener">open the original →</a>${blocks}</article>`;
+    const origLink = safeUrl ? `<a class=orig href="${e(safeUrl)}" rel="noreferrer noopener">open the original →</a>` : "";
+    inner = `<article class=reader><div class=where>${e(got.site || "")}</div><h2>${e(got.title || got.url)}</h2>${origLink}${blocks}</article>`;
   }
   return renderSearchShell(assets, { title: got.title || "read", body: `<div class=readwrap>${inner}</div>`, user, here: "/read" });
 }

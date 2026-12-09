@@ -156,8 +156,12 @@ describe("apps/vault routes", () => {
     });
     expect(pkMv.status).toBe(303);
 
-    const pkExp = await fetch(new Request("http://127.0.0.1:4180/passkeys/f60718293a4b5c6d7e8f90a1b2c3d4e5/export"));
+    const pkExp = await postForm(fetch, "/passkeys/f60718293a4b5c6d7e8f90a1b2c3d4e5/export", cookie, {
+      csrf: token,
+    });
     expect(pkExp.status).toBe(200);
+    expect(pkExp.headers.get("x-frame-options")).toBe("DENY");
+    expect(pkExp.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await pkExp.text()).toContain("codeberg.org");
 
     const recAdd = await postForm(fetch, "/recipients/add", cookie, {

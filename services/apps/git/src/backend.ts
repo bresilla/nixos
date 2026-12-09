@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { safeHttpUrl } from "../../../lib";
 import {
   folderSubpathOf,
   isValidFolderSubpath,
@@ -253,7 +254,7 @@ export interface GitBackend {
   removeOrgMember(orgName: string, username: string, actor: string, signal?: AbortSignal): Promise<void>;
 }
 
-const BRANCH_RE = /^[A-Za-z0-9._/-]{1,120}$/;
+const BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]{1,120}$/;
 const HEX_COLOR_RE = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const RADICLE_DID_RE = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,120}$/;
 const DEFAULT_RADICLE_DID = "did:key:z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7";
@@ -595,7 +596,13 @@ export class FixtureGitBackend implements GitBackend {
   ): Promise<void> {
     const repo = this.findRepo(owner, name);
     if (patch.description !== undefined) repo.description = patch.description.trim();
-    if (patch.website !== undefined) repo.website = patch.website.trim();
+    if (patch.website !== undefined) {
+      const cleanSite = patch.website.trim();
+      if (cleanSite && !safeHttpUrl(cleanSite)) {
+        throw new Error("website must be a valid http:// or https:// URL");
+      }
+      repo.website = cleanSite;
+    }
     if (patch.default_branch && repo.branches.includes(patch.default_branch)) repo.default_branch = patch.default_branch;
     if (patch.private !== undefined) {
       repo.private = patch.private;
@@ -781,7 +788,7 @@ export class FixtureGitBackend implements GitBackend {
   async createBranch(owner: string, name: string, branchName: string, fromRef: string): Promise<void> {
     const repo = this.findRepo(owner, name);
     const clean = branchName.trim();
-    if (!BRANCH_RE.test(clean) || clean.includes("..") || clean.startsWith("/") || clean.endsWith("/")) {
+    if (!BRANCH_RE.test(clean) || clean.includes("..") || clean.includes("@{") || clean.startsWith("/") || clean.endsWith("/")) {
       throw new Error("invalid branch name");
     }
     if (repo.branches.includes(clean)) throw new Error(`branch already exists: ${clean}`);
@@ -1539,7 +1546,13 @@ export class FixtureGitBackend implements GitBackend {
     const org = this.findOrg(orgName);
     if (patch.full_name !== undefined) org.full_name = patch.full_name.trim() || org.name;
     if (patch.description !== undefined) org.description = patch.description.trim();
-    if (patch.website !== undefined) org.website = patch.website.trim();
+    if (patch.website !== undefined) {
+      const cleanSite = patch.website.trim();
+      if (cleanSite && !safeHttpUrl(cleanSite)) {
+        throw new Error("website must be a valid http:// or https:// URL");
+      }
+      org.website = cleanSite;
+    }
     if (patch.visibility !== undefined) org.visibility = patch.visibility;
   }
 

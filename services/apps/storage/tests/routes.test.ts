@@ -16,9 +16,9 @@ function makeApp(auditLog: Record<string, unknown>[] = []) {
   return createStorageApp({ config, assets, backend, audit: (e) => auditLog.push(e) });
 }
 
-async function getCsrf(app: (req: Request) => Promise<Response>, user: string, groups: string) {
+async function getCsrf(app: (req: Request) => Promise<Response>, user: string, groups: string, path = "/") {
   const res = await app(
-    new Request("http://127.0.0.1:8092/", {
+    new Request(`http://127.0.0.1:8092${path}`, {
       headers: { "x-forwarded-preferred-username": user, "x-forwarded-groups": groups },
     }),
   );
@@ -29,27 +29,54 @@ async function getCsrf(app: (req: Request) => Promise<Response>, user: string, g
 }
 
 describe("apps/storage routes", () => {
-  test("lists buckets, browses prefixes, stats and downloads objects", async () => {
+  test("lists buckets, browses prefixes, stats and downloads objects for authorized readers and blocks anonymous GETs", async () => {
     const app = makeApp();
-    const bucketsJson = await (await app(new Request("http://127.0.0.1:8092/-/api/buckets"))).json() as { name: string }[];
+    /* Public health/icon endpoints remain open; all storage reads require identity + storage role. */
+    expect((await app(new Request("http://127.0.0.1:8092/healthz"))).status).toBe(200);
+    expect((await app(new Request("http://127.0.0.1:8092/favicon.svg"))).status).toBe(200);
+    expect((await app(new Request("http://127.0.0.1:8092/"))).status).toBe(403);
+    expect((await app(new Request("http://127.0.0.1:8092/-/api/buckets"))).status).toBe(403);
+    expect((await app(new Request("http://127.0.0.1:8092/-/api/objects?bucket=backups"))).status).toBe(403);
+    expect((await app(new Request("http://127.0.0.1:8092/-/buckets/backups/download/README.txt"))).status).toBe(403);
+    expect(
+      (
+        await app(
+          new Request("http://127.0.0.1:8092/", {
+            headers: { "x-forwarded-preferred-username": "stranger", "x-forwarded-groups": "unrelated" },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+
+    const readerHeaders = { "x-forwarded-preferred-username": "reader", "x-forwarded-groups": "readonly" };
+    const bucketsJson = (await (await app(new Request("http://127.0.0.1:8092/-/api/buckets", { headers: readerHeaders }))).json()) as {
+      name: string;
+    }[];
     expect(bucketsJson.map((b) => b.name)).toEqual(["backups", "artifacts"]);
 
-    const rootHtml = await (await app(new Request("http://127.0.0.1:8092/"))).text();
+    const rootRes = await app(new Request("http://127.0.0.1:8092/", { headers: readerHeaders }));
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get("content-security-policy")).toContain("script-src 'self' 'nonce-");
+    const rootHtml = await rootRes.text();
     expect(rootHtml).toContain("backups");
     expect(rootHtml).toContain("artifacts");
     expect(rootHtml).not.toContain("/-/cluster");
 
-    const bucketHtml = await (await app(new Request("http://127.0.0.1:8092/-/buckets/backups"))).text();
+    const bucketHtml = await (await app(new Request("http://127.0.0.1:8092/-/buckets/backups", { headers: readerHeaders }))).text();
     expect(bucketHtml).toContain("hive/");
     expect(bucketHtml).toContain("README.txt");
 
-    const prefixHtml = await (await app(new Request("http://127.0.0.1:8092/-/buckets/backups?prefix=hive/2026-12-06/"))).text();
+    const prefixHtml = await (
+      await app(new Request("http://127.0.0.1:8092/-/buckets/backups?prefix=hive/2026-12-06/", { headers: readerHeaders }))
+    ).text();
     expect(prefixHtml).toContain("manifest.json");
 
-    const statHtml = await (await app(new Request("http://127.0.0.1:8092/-/buckets/backups/object/README.txt"))).text();
+    const statHtml = await (
+      await app(new Request("http://127.0.0.1:8092/-/buckets/backups/object/README.txt", { headers: readerHeaders }))
+    ).text();
     expect(statHtml).toContain("deadbeef");
 
-    const dlRes = await app(new Request("http://127.0.0.1:8092/-/buckets/backups/download/README.txt"));
+    const dlRes = await app(new Request("http://127.0.0.1:8092/-/buckets/backups/download/README.txt", { headers: readerHeaders }));
     expect(dlRes.status).toBe(200);
     expect(await dlRes.text()).toContain("Encrypted nightly backups");
   });
@@ -94,13 +121,13 @@ describe("apps/storage routes", () => {
     expect(opsHtml).toContain("Cluster Healing");
   });
 
-  test("creates bucket, uploads and downloads identical bytes, generates share URL, and enforces CSRF", async () => {
+  test("creates bucket, uploads and downloads identical bytes, generates share URL, and enforces admin/CSRF", async () => {
     const auditLog: Record<string, unknown>[] = [];
     const app = makeApp(auditLog);
-    const { cookie, token } = await getCsrf(app, "bresilla", "readwrite");
-    const baseHeaders = {
+    const { cookie, token } = await getCsrf(app, "bresilla", "consoleAdmin");
+    const adminHeaders = {
       "x-forwarded-preferred-username": "bresilla",
-      "x-forwarded-groups": "readwrite",
+      "x-forwarded-groups": "consoleAdmin",
       origin: "http://127.0.0.1:8092",
       cookie,
     };
@@ -108,7 +135,7 @@ describe("apps/storage routes", () => {
     const cross = await app(
       new Request("http://127.0.0.1:8092/-/buckets/create", {
         method: "POST",
-        headers: { ...baseHeaders, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...adminHeaders, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" },
         body: `csrf=${token}&bucket=test-bucket`,
       }),
     );
@@ -117,40 +144,72 @@ describe("apps/storage routes", () => {
     const createRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/create", {
         method: "POST",
-        headers: { ...baseHeaders, "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
         body: `csrf=${token}&bucket=portal-test-bucket&versioning=on`,
       }),
     );
     expect(createRes.status).toBe(303);
 
+    /* Non-admin readwrite user can upload and tag objects, but gets 403 on admin-only bucket/share operations. */
+    const rw = await getCsrf(app, "writer", "readwrite", "/-/buckets/portal-test-bucket");
+    const rwHeaders = {
+      "x-forwarded-preferred-username": "writer",
+      "x-forwarded-groups": "readwrite",
+      origin: "http://127.0.0.1:8092",
+      cookie: rw.cookie,
+    };
+
     const form = new FormData();
-    form.set("csrf", token);
+    form.set("csrf", rw.token);
     form.set("prefix", "smoke/");
     form.set("file", new File(["hello-rustfs-bytes\n"], "fixture.txt", { type: "text/plain" }));
     const upRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/upload", {
         method: "POST",
-        headers: baseHeaders,
+        headers: rwHeaders,
         body: form,
       }),
     );
     expect(upRes.status).toBe(303);
 
-    const dl = await app(new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/download/smoke/fixture.txt"));
+    const dl = await app(new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/download/smoke/fixture.txt", { headers: rwHeaders }));
     expect(dl.status).toBe(200);
     expect(await dl.text()).toBe("hello-rustfs-bytes\n");
 
+    expect((await app(new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/settings", { headers: rwHeaders }))).status).toBe(403);
+    for (const [url, body] of [
+      ["http://127.0.0.1:8092/-/buckets/create", `csrf=${rw.token}&bucket=denied-bucket`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/versioning", `csrf=${rw.token}&enabled=off`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/anonymous", `csrf=${rw.token}&policy=public`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/quota", `csrf=${rw.token}&quota=5GiB`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/lifecycle/add", `csrf=${rw.token}&expiry_days=30`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/lifecycle/remove", `csrf=${rw.token}&id=r1`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/remove", `csrf=${rw.token}&force=on`],
+      ["http://127.0.0.1:8092/-/buckets/portal-test-bucket/share/smoke/fixture.txt", `csrf=${rw.token}&expire=1h`],
+    ]) {
+      const denied = await app(
+        new Request(url, {
+          method: "POST",
+          headers: { ...rwHeaders, "content-type": "application/x-www-form-urlencoded" },
+          body,
+        }),
+      );
+      expect(denied.status).toBe(403);
+    }
+
     const settingsHtml = await (
-      await app(new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/settings", { headers: baseHeaders }))
+      await app(new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/settings", { headers: adminHeaders }))
     ).text();
     expect(settingsHtml).toContain("Versioning");
     expect(settingsHtml).toContain("Anonymous access");
     expect(settingsHtml).toContain("Bucket quota");
+    expect(settingsHtml).toContain('data-confirm="Delete bucket portal-test-bucket?"');
+    expect(settingsHtml).not.toContain("onsubmit=");
 
     const anonRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/anonymous", {
         method: "POST",
-        headers: { ...baseHeaders, "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
         body: `csrf=${token}&policy=download`,
       }),
     );
@@ -159,7 +218,7 @@ describe("apps/storage routes", () => {
     const quotaRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/quota", {
         method: "POST",
-        headers: { ...baseHeaders, "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
         body: `csrf=${token}&quota=10GiB`,
       }),
     );
@@ -168,8 +227,8 @@ describe("apps/storage routes", () => {
     const tagsRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/tags/smoke/fixture.txt", {
         method: "POST",
-        headers: { ...baseHeaders, "content-type": "application/x-www-form-urlencoded" },
-        body: `csrf=${token}&tags=env%3Dstaging`,
+        headers: { ...rwHeaders, "content-type": "application/x-www-form-urlencoded" },
+        body: `csrf=${rw.token}&tags=env%3Dstaging`,
       }),
     );
     expect(tagsRes.status).toBe(303);
@@ -177,7 +236,7 @@ describe("apps/storage routes", () => {
     const shareRes = await app(
       new Request("http://127.0.0.1:8092/-/buckets/portal-test-bucket/share/smoke/fixture.txt", {
         method: "POST",
-        headers: { ...baseHeaders, "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
         body: `csrf=${token}&expire=1h&mode=upload`,
       }),
     );
@@ -186,14 +245,74 @@ describe("apps/storage routes", () => {
     expect(shareHtml).toContain("X-Amz-Expires=1h");
     expect(shareHtml).toContain("PUT");
 
-    expect(auditLog.map((e) => `${e.action}:${e.outcome}`)).toEqual([
-      "post:csrf_origin_rejected",
-      "bucket.create:ok",
-      "object.upload:ok",
-      "bucket.anonymous:ok",
-      "bucket.quota:ok",
-      "object.tags:ok",
-      "object.share:ok",
-    ]);
+    expect(auditLog.some((e) => e.action === "post" && e.outcome === "csrf_origin_rejected")).toBe(true);
+    expect(auditLog.some((e) => e.action === "bucket.create" && e.outcome === "ok")).toBe(true);
+    expect(auditLog.some((e) => e.action === "object.upload" && e.outcome === "ok")).toBe(true);
+    expect(auditLog.some((e) => e.action === "bucket.anonymous" && e.outcome === "ok")).toBe(true);
+    expect(auditLog.some((e) => e.action === "bucket.quota" && e.outcome === "ok")).toBe(true);
+    expect(auditLog.some((e) => e.action === "object.tags" && e.outcome === "ok")).toBe(true);
+    expect(auditLog.some((e) => e.action === "object.share" && e.outcome === "ok")).toBe(true);
+  });
+
+  test("eliminates inline confirm XSS, sanitizes Content-Disposition, encodes share redirect key, and bounds form POSTs", async () => {
+    const app = makeApp();
+    const { cookie, token } = await getCsrf(app, "bresilla", "consoleAdmin");
+    const adminHeaders = {
+      "x-forwarded-preferred-username": "bresilla",
+      "x-forwarded-groups": "consoleAdmin",
+      origin: "http://127.0.0.1:8092",
+      cookie,
+    };
+
+    /* Upload object with quotes/XSS characters and space in key. */
+    const trickyKey = `dir/a');alert(1);" file.txt`;
+    const form = new FormData();
+    form.set("csrf", token);
+    form.set("key", trickyKey);
+    form.set("file", new File(["payload"], "x.txt", { type: "text/plain" }));
+    const up = await app(
+      new Request("http://127.0.0.1:8092/-/buckets/backups/upload", {
+        method: "POST",
+        headers: adminHeaders,
+        body: form,
+      }),
+    );
+    expect(up.status).toBe(303);
+
+    const listHtml = await (
+      await app(new Request("http://127.0.0.1:8092/-/buckets/backups?prefix=dir/", { headers: adminHeaders }))
+    ).text();
+    expect(listHtml).toContain("data-confirm=");
+    expect(listHtml).not.toContain("onsubmit=");
+
+    for (const accessPath of ["/-/access", "/-/access/groups", "/-/access/keys", "/-/access/policies"]) {
+      const html = await (await app(new Request(`http://127.0.0.1:8092${accessPath}`, { headers: adminHeaders }))).text();
+      expect(html).not.toContain("onsubmit=");
+    }
+
+    const encKey = trickyKey.split("/").map(encodeURIComponent).join("/");
+    const dl = await app(new Request(`http://127.0.0.1:8092/-/buckets/backups/download/${encKey}`, { headers: adminHeaders }));
+    expect(dl.status).toBe(200);
+    const disp = dl.headers.get("content-disposition") || "";
+    expect(disp).not.toMatch(/[\r\n]/);
+
+    const badExpire = await app(
+      new Request(`http://127.0.0.1:8092/-/buckets/backups/share/${encKey}`, {
+        method: "POST",
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
+        body: `csrf=${token}&expire=invalid`,
+      }),
+    );
+    expect(badExpire.status).toBe(303);
+    expect(badExpire.headers.get("location")).toContain(`/-/buckets/backups/object/${encKey}`);
+
+    const tooBig = await app(
+      new Request("http://127.0.0.1:8092/-/buckets/create", {
+        method: "POST",
+        headers: { ...adminHeaders, "content-type": "application/x-www-form-urlencoded" },
+        body: `csrf=${token}&bucket=${"a".repeat(70_000)}`,
+      }),
+    );
+    expect(tooBig.status).toBe(413);
   });
 });

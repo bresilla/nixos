@@ -120,7 +120,16 @@ in
       serviceConfig = sandbox // {
         ExecStart = "${searchWeb}/bin/bresilla-search-web";
         Restart = "on-failure";
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
+        UMask = "0077";
       };
     };
 
@@ -134,17 +143,22 @@ in
     };
     services.caddy = {
       enable = true;
+      globalConfig = ''
+        servers {
+          trusted_proxies static 10.231.10.1/32
+        }
+      '';
       virtualHosts."http://:8080".extraConfig = ''
         ${import ../headers.nix}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username
@@ -180,13 +194,14 @@ in
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_search_login"; secure = true; expire = "720h0m0s"; };
+      cookie = { name = "_search_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;
       };

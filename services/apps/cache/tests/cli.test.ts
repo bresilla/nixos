@@ -207,4 +207,99 @@ describe("apps/cache AtticServerBackend", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("filters private caches from public pins, validates mirrorLegacyPins, and validates mintToken", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "attic-sec-test-"));
+    const dbPath = join(dir, "server.db");
+    const uiDbPath = join(dir, "ui.db");
+    const pinsFile = join(dir, "pins.json");
+
+    seedAtticDb(dbPath);
+    const db = new Database(dbPath, { readwrite: true });
+    const privKey = Buffer.concat([Buffer.alloc(32, 0x33), Buffer.alloc(32, 0x44)]).toString("base64");
+    db.query(
+      `INSERT INTO cache (id, name, keypair, is_public, store_dir, priority, upstream_cache_key_names, created_at)
+       VALUES (2, 'secret-cache', ?, 0, '/nix/store', 41, '["cache.nixos.org-1"]', '2026-12-01T00:00:00Z')`,
+    ).run(`secret-cache:${privKey}`);
+    db.exec(`
+      INSERT INTO nar (id, state, nar_hash, nar_size, compression, created_at) VALUES
+        (4, 'V', 'h4', 1024, 'zstd', '2026-12-07T10:00:00Z');
+      INSERT INTO object (id, cache_id, nar_id, store_path_hash, store_path, "references", system, sigs, created_at) VALUES
+        (4, 2, 4, 'ffff1111eeee2222dddd3333cccc4444', '/nix/store/ffff1111eeee2222dddd3333cccc4444-secret-pkg', '[]', 'x86_64-linux', '[]', '2026-12-07T10:00:00Z'),
+        (5, 2, 1, 'aaaa1111bbbb2222cccc3333dddd4444', '/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2', '[]', 'x86_64-linux', '[]', '2026-12-07T10:00:00Z');
+    `);
+    db.close();
+
+    const mirrorServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        return new Response(
+          JSON.stringify({
+            kernels: {
+              __proto__: "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2",
+              "../bad": "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2",
+              "bad-path": "not-a-nix-store-path",
+              "missing-path": "/nix/store/99998888777766665555444433332222-missing",
+              "valid-mirror": "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    try {
+      const backend = new AtticServerBackend({
+        dbPath,
+        uiDbPath,
+        pinsFile,
+        apiUrl: "http://127.0.0.1:1",
+        atticadmCmd: "/bin/true",
+        gcCmd: "/bin/true",
+        checkUpstream: false,
+        legacyPinSources: [{ url: `http://127.0.0.1:${mirrorServer.port}/pins.json`, groups: ["kernels"], suffix: false }],
+      });
+
+      await backend.setPin("public-pin", "/nix/store/aaaa1111bbbb2222cccc3333dddd4444-eva-0.8.2");
+      await backend.setPin("private-only-pin", "/nix/store/ffff1111eeee2222dddd3333cccc4444-secret-pkg");
+
+      const publicExport = await backend.exportCachixPins(false);
+      expect(publicExport.map((p) => p.name)).toEqual(["public-pin"]);
+      expect(publicExport[0].caches).toEqual(["bresilla"]);
+
+      const publicList = await backend.listPins({ includePrivate: false });
+      expect(publicList.map((p) => p.name)).toEqual(["public-pin"]);
+      expect(publicList[0].caches).toEqual(["bresilla"]);
+
+      const adminExport = await backend.exportCachixPins(true);
+      expect(adminExport.map((p) => p.name)).toEqual(["private-only-pin", "public-pin"]);
+      expect(adminExport.find((p) => p.name === "public-pin")?.caches).toEqual(["bresilla", "secret-cache"]);
+
+      await backend.mirrorLegacyPins();
+      const afterMirror = await backend.listPins({ includePrivate: true });
+      expect(afterMirror.map((p) => p.name)).toContain("valid-mirror");
+      expect(afterMirror.map((p) => p.name)).not.toContain("bad-path");
+      expect(afterMirror.map((p) => p.name)).not.toContain("missing-path");
+      expect(afterMirror.map((p) => p.name)).not.toContain("../bad");
+      expect(({} as Record<string, unknown>).storePath).toBeUndefined();
+
+      for (const [cache, sub] of [
+        ["--evil", "alice"],
+        ["UPPER", "alice"],
+        ["bresilla", "-leading-dash"],
+      ] as const) {
+        try {
+          await backend.mintToken(cache, sub, "pull", "1y", "admin");
+          throw new Error(`expected CliError for ${cache}/${sub}`);
+        } catch (err) {
+          expect(err).toBeInstanceOf(CliError);
+          expect((err as CliError).statusCode).toBe(400);
+        }
+      }
+    } finally {
+      mirrorServer.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

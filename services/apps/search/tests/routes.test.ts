@@ -6,14 +6,26 @@ import { createSearchApp } from "../src/server";
 
 const appRoot = resolve(dirname(import.meta.path), "..");
 
-function makeApp(auditLog: Record<string, unknown>[] = []) {
+function makeApp(auditLog: Record<string, unknown>[] = [], backendOverride?: FixtureSearchBackend) {
   const config = loadBaseConfig("search", DEFAULT_PORT, resolve(appRoot, "fixtures"), {
     WEB_MODE: "fixture",
     SITE_UI: process.env.SITE_UI,
   });
   const assets = loadSiteUi(config.siteUiDir);
-  const backend = new FixtureSearchBackend(config.fixturesDir);
+  const backend = backendOverride ?? new FixtureSearchBackend(config.fixturesDir);
   return createSearchApp({ config, assets, backend, audit: (e) => auditLog.push(e) });
+}
+
+async function getCsrf(app: (req: Request) => Promise<Response>) {
+  const res = await app(
+    new Request("http://127.0.0.1:4180/", {
+      headers: { "x-forwarded-preferred-username": "bresilla" },
+    }),
+  );
+  const html = await res.text();
+  const cookie = (res.headers.get("set-cookie") || "").split(";")[0];
+  const token = html.match(/<meta name="csrf-token" content="([a-f0-9]+)">/)?.[1] || "";
+  return { cookie, token, res };
 }
 
 describe("apps/search routes", () => {
@@ -85,12 +97,18 @@ describe("apps/search routes", () => {
     expect((await app(new Request("http://127.0.0.1:4180/healthz"))).status).toBe(200);
   });
 
-  test("handles POST /sites, /settings, and /history with same-origin enforcement", async () => {
+  test("handles POST /sites, /settings, and /history with same-origin, JSON, and CSRF enforcement", async () => {
     const auditLog: Record<string, unknown>[] = [];
     const app = makeApp(auditLog);
+    const { cookie, token, res: homeRes } = await getCsrf(app);
+    expect(token.length).toBeGreaterThan(10);
+    expect(homeRes.headers.get("content-security-policy")).toContain("'nonce-");
+
     const headers = {
       "x-forwarded-preferred-username": "bresilla",
       origin: "http://127.0.0.1:4180",
+      cookie,
+      "x-csrf-token": token,
       "content-type": "application/json",
     };
 
@@ -102,6 +120,24 @@ describe("apps/search routes", () => {
       }),
     );
     expect(cross.status).toBe(403);
+
+    const noCsrf = await app(
+      new Request("http://127.0.0.1:4180/sites", {
+        method: "POST",
+        headers: { ...headers, "x-csrf-token": "" },
+        body: JSON.stringify({ site: "bad.org", act: "block" }),
+      }),
+    );
+    expect(noCsrf.status).toBe(403);
+
+    const wrongCt = await app(
+      new Request("http://127.0.0.1:4180/sites", {
+        method: "POST",
+        headers: { ...headers, "content-type": "text/plain" },
+        body: JSON.stringify({ site: "bad.org", act: "block" }),
+      }),
+    );
+    expect(wrongCt.status).toBe(415);
 
     const setSite = await app(
       new Request("http://127.0.0.1:4180/sites", {
@@ -134,5 +170,35 @@ describe("apps/search routes", () => {
     );
     expect(hist.status).toBe(200);
     expect(((await hist.json()) as { items: string[] }).items).toEqual([]);
+  });
+
+  test("neutralizes javascript: URLs in reader errors, results, and payload redirects", async () => {
+    const base = new FixtureSearchBackend(resolve(appRoot, "fixtures"));
+    base.readUrl = async (url) => ({ error: "not a web address", url });
+    const origQuery = base.query.bind(base);
+    base.query = async (opts) => {
+      if (opts.q === "redir-xss") {
+        const p = await origQuery(opts);
+        return { ...p, redirect: "javascript:alert(1)" };
+      }
+      const p = await origQuery(opts);
+      return {
+        ...p,
+        results: [{ title: "Evil", url: "javascript:alert(1)", content: "bad" }],
+        infoboxes: [{ title: "Box", urls: [{ title: "Bad", url: "javascript:alert(2)" }] }],
+      };
+    };
+    const app = makeApp([], base);
+    const headers = { "x-forwarded-preferred-username": "bresilla" };
+
+    const readErr = await (await app(new Request("http://127.0.0.1:4180/read?url=javascript:alert(1)", { headers }))).text();
+    expect(readErr).not.toContain('href="javascript:');
+
+    const searchRes = await app(new Request("http://127.0.0.1:4180/search?q=redir-xss", { headers }));
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.headers.get("location")).toBeNull();
+
+    const hitsHtml = await (await app(new Request("http://127.0.0.1:4180/search?q=test", { headers }))).text();
+    expect(hitsHtml).not.toContain('href="javascript:');
   });
 });

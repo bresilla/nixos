@@ -24,7 +24,7 @@ EOF
   *"firewall show"*)
     printf 'enabled=true\nconntrack=1 allowed=5 denied=0 rejected=0 suggested=0\n0: inbound allow tcp ports=Some("22") peer=None\n'
     ;;
-  *"requests lab"*)
+  *"requests "*"lab"*)
     printf '0: cccc laptop-guest\n'
     ;;
   *"admin --json gen-key"*)
@@ -75,7 +75,7 @@ EOF
   *"api-key create"*)
     echo '{"api_key":{"id":"key-1","organization_id":"org-1","name":"ci","prefix":"wk_123456789","scopes":["devices:read"],"expires_at":"2027-03-08T00:00:00Z","revoked_at":null,"created_at":"2026-12-08T00:00:00Z"},"secret":"wk_1234567890abcdef","expires_at":"2027-03-08T00:00:00Z"}'
     ;;
-  *"invite lab"*)
+  *"invite "*"lab"*)
     echo "warp-inv1-lab-abcdef"
     ;;
   *)
@@ -184,48 +184,56 @@ esac
 
       const calls = readFileSync(logFile, "utf8");
       expect(calls).toContain("admin --database-url postgresql:///warp?host=/run/postgresql --json snapshot");
-      expect(calls).toContain("device tag-add ep-1 gpu");
-      expect(calls).toContain("device tag-remove ep-1 gpu");
-      expect(calls).toContain("device label-set ep-1 tier core");
-      expect(calls).toContain("device label-delete ep-1 tier");
-      expect(calls).toContain("device exit-node ep-1 --enabled=true");
-      expect(calls).toContain("device send-consent ep-1 --mode auto_accept");
+      expect(calls).toContain("device tag-add -- ep-1 gpu");
+      expect(calls).toContain("device tag-remove -- ep-1 gpu");
+      expect(calls).toContain("device label-set -- ep-1 tier core");
+      expect(calls).toContain("device label-delete -- ep-1 tier");
+      expect(calls).toContain("device exit-node --enabled=true -- ep-1");
+      expect(calls).toContain("device send-consent --mode auto_accept -- ep-1");
       expect(calls).toContain("route subnet-add --network 11111111-1111-7111-8111-000000000001 --endpoint ep-1 --cidr 192.168.10.0/24 --description lan");
-      expect(calls).toContain("route subnet-delete sub-1");
+      expect(calls).toContain("route subnet-delete -- sub-1");
       expect(calls).toContain("route hostname-add --network 11111111-1111-7111-8111-000000000001 --endpoint ep-1 --hostname nas.internal --target-ip 10.70.0.10");
-      expect(calls).toContain("route hostname-delete host-1");
+      expect(calls).toContain("route hostname-delete -- host-1");
       expect(calls).toContain("tunnel create --endpoint ep-1 --local-port 8080 --protocol https --subdomain app --domain bresilla.app --edge edge-1 --basic-auth-user admin");
       expect(calls).toContain("tunnel rule-add --tunnel tun-1 --kind path --match /api/* --target-port 9090 --strip-prefix");
-      expect(calls).toContain("tunnel rule-delete rule-1");
+      expect(calls).toContain("tunnel rule-delete -- rule-1");
       expect(calls).toContain("serve create --endpoint ep-1 --local-port 3000 --protocol https --hostname metrics.internal --access-mode tags --allowed-tag infra");
-      expect(calls).toContain("serve delete srv-1");
-      expect(calls).toContain("ssh kill sess-1");
+      expect(calls).toContain("serve delete -- srv-1");
+      expect(calls).toContain("ssh kill -- sess-1");
       expect(calls).toContain("ssh policy-add --org org-1 --name ops-ssh --src tag:ops --dst tag:infra --action allow --user root --user admin --record");
-      expect(calls).toContain("ssh policy-delete sshp-1");
-      expect(calls).toContain("transfer decide xfer-1 --decision accept");
+      expect(calls).toContain("ssh policy-delete -- sshp-1");
+      expect(calls).toContain("transfer decide --decision accept -- xfer-1");
       expect(calls).toContain("domain add --org org-1 --domain apps.example.com --tls-mode acme_http01 --edge edge-1");
-      expect(calls).toContain("domain delete dom-1");
+      expect(calls).toContain("domain delete -- dom-1");
       expect(calls).toContain("ca rotate --org org-1");
       expect(calls).toContain("policy add --org org-1 --name allow-https --action allow --src tag:infra --dst * --protocol tcp --ports 443 --priority 50 --network 11111111-1111-7111-8111-000000000001");
-      expect(calls).toContain("policy delete pol-1");
+      expect(calls).toContain("policy delete -- pol-1");
       expect(calls).toContain("posture add --org org-1 --name disk-enc --expression disk.encrypted == true --enforcement enforce --remediation enable LUKS");
-      expect(calls).toContain("posture delete pos-1");
+      expect(calls).toContain("posture delete -- pos-1");
       expect(calls).toContain("posture enforcement --mode enforce");
       expect(calls).toContain("tag add --org org-1 --name infra --description core hosts --auto-approve");
-      expect(calls).toContain("tag delete tag-1");
+      expect(calls).toContain("tag delete -- tag-1");
       expect(calls).toContain("group add --org org-1 --name edge-pool --description ha group --endpoint ep-1 --endpoint ep-2");
-      expect(calls).toContain("group delete grp-1");
+      expect(calls).toContain("group delete -- grp-1");
       expect(calls).toContain("user invite --name Alice --email alice@example.com --role admin");
-      expect(calls).toContain("user set-role usr-1 --role owner");
-      expect(calls).toContain("user delete usr-1");
+      expect(calls).toContain("user set-role --role owner -- usr-1");
+      expect(calls).toContain("user delete -- usr-1");
       expect(calls).toContain("role add --org org-1 --name operator --position 20 --permission devices:read --permission tunnels:write");
-      expect(calls).toContain("role delete role-1");
+      expect(calls).toContain("role delete -- role-1");
       expect(calls).toContain("api-key create --org org-1 --name ci --ttl-days 90 --scope devices:read");
-      expect(calls).toContain("api-key revoke key-1");
+      expect(calls).toContain("api-key revoke -- key-1");
       expect(calls).toContain("status --peers --json");
       expect(calls).toContain("firewall show");
-      expect(calls).toContain("requests lab");
-      expect(calls).toContain("invite lab --expires 24h --reusable --require-approval");
+      expect(calls).toContain("requests -- lab");
+      expect(calls).toContain("invite --expires 24h --reusable --require-approval -- lab");
+
+      await expect(backend.deleteOrg("--database-url=evil")).rejects.toThrow();
+      await expect(backend.addDeviceTag("ep-1", "--admin")).rejects.toThrow();
+      await expect(backend.setDeviceLabel("ep-1", "-bad", "val")).rejects.toThrow();
+      await expect(backend.addSubnetRoute("net-1", "ep-1", "not-a-cidr", "lan")).rejects.toThrow();
+      await expect(backend.addHostnameRoute("net-1", "ep-1", "ok.internal", "not-an-ip")).rejects.toThrow();
+      await expect(backend.createRelay("org-1", "relay-1", "http://insecure.example", "eu", 60)).rejects.toThrow();
+      await expect(backend.addDomain("org-1", "-evil.example", null, "acme_http01")).rejects.toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

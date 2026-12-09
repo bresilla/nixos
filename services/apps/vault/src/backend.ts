@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { classifyCliError, CliError, runCommand } from "../../../lib";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { classifyCliError, CliError, runCommand, safeHttpUrl } from "../../../lib";
 import {
   clampLevel,
   isValidEntryPath,
@@ -99,12 +99,70 @@ function randomPassword(length: number, noSymbols: boolean): string {
   return out;
 }
 
+const PASSKEY_SELECTOR_RE = /^(?!-)[A-Za-z0-9._/@:-]{1,128}$/;
+const RECIPIENT_KEY_RE = /^(age1|ssh-)[A-Za-z0-9+/=._:@ -]{8,1024}$/;
+const SAFE_BACKUP_NAME_RE = /^(?!-)[A-Za-z0-9._-]{1,120}$/;
+
 function assertPath(raw: string, label = "path"): string {
   const clean = normalizePath(raw);
   if (!isValidEntryPath(clean)) {
     throw new CliError(`Invalid ${label}: ${raw}`, 400, "invalid_input");
   }
   return clean;
+}
+
+function assertPasskeySelector(raw: string, label = "passkey selector"): string {
+  const clean = raw.trim();
+  if (!clean || clean.includes("..") || !PASSKEY_SELECTOR_RE.test(clean)) {
+    throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertOptionalUrl(raw: string | undefined): string {
+  const clean = (raw ?? "").trim();
+  if (clean && !safeHttpUrl(clean)) {
+    throw new CliError("URL must be a valid http:// or https:// URL", 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertRecipientKey(raw: string): string {
+  const clean = raw.trim();
+  if (!clean || /[\r\n\0]/.test(clean) || !RECIPIENT_KEY_RE.test(clean)) {
+    throw new CliError("Recipient must be a valid age1... or ssh-... public key", 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertNonFlagText(raw: string, label: string, required = false): string {
+  const clean = raw.trim();
+  if (required && !clean) throw new CliError(`${label} is required`, 400, "invalid_input");
+  if (clean.startsWith("-") || /[\r\n\0]/.test(clean)) {
+    throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  }
+  return clean;
+}
+
+export function resolveBackupPath(outputName: string, baseDir?: string): string {
+  const backupDir = resolve(baseDir || process.env.BESA_BACKUP_DIR || "/var/backup/besa");
+  const clean = outputName.trim();
+  if (
+    !clean ||
+    !SAFE_BACKUP_NAME_RE.test(clean) ||
+    clean === "." ||
+    clean === ".." ||
+    clean.includes("..") ||
+    clean.includes("/") ||
+    clean.includes("\\")
+  ) {
+    throw new CliError("Backup filename must be a safe basename without path separators", 400, "invalid_input");
+  }
+  const target = resolve(backupDir, clean);
+  if (!target.startsWith(`${backupDir}/`)) {
+    throw new CliError("Backup path must stay inside the backup directory", 400, "invalid_input");
+  }
+  return target;
 }
 
 /* In-memory fixture backend used for local preview and automated tests. */
@@ -158,6 +216,7 @@ export class FixtureVaultBackend implements VaultBackend {
     replace?: boolean;
   }): Promise<void> {
     const clean = assertPath(input.name);
+    const cleanUrl = assertOptionalUrl(input.url);
     const doc = input.document.replace(/\r\n/g, "\n");
     if (!doc.trim()) throw new CliError("Secret content is required", 400, "invalid_input");
     const existingIdx = this.state.passwords.findIndex((p) => p.name === clean);
@@ -167,11 +226,11 @@ export class FixtureVaultBackend implements VaultBackend {
     const parsed = parsePasswordDocument(doc);
     const attrs: Record<string, string> = {};
     let derivedUser = input.username?.trim() || "";
-    let derivedUrl = input.url?.trim() || "";
+    let derivedUrl = cleanUrl;
     for (const f of parsed.fields) {
       const low = f.key.toLowerCase();
       if ((low === "username" || low === "user" || low === "login") && !derivedUser) derivedUser = f.value;
-      else if ((low === "url" || low === "site" || low === "website") && !derivedUrl) derivedUrl = f.value;
+      else if ((low === "url" || low === "site" || low === "website") && !derivedUrl) derivedUrl = safeHttpUrl(f.value);
       else attrs[f.key] = f.value;
     }
     const now = nowIso();
@@ -409,8 +468,8 @@ export class FixtureVaultBackend implements VaultBackend {
   }
 
   async backupVault(kind: VaultKind, outputPath: string): Promise<string> {
-    const clean = outputPath.trim() || `/var/backup/besa/vault.pkv.${kind}.backup`;
-    return `Wrote encrypted ${kind} backup bundle to ${clean}`;
+    const target = resolveBackupPath(outputPath.trim() || `vault.pkv.${kind}.backup`);
+    return `Wrote encrypted ${kind} backup bundle to ${target}`;
   }
 }
 
@@ -462,13 +521,34 @@ export class BesaCliBackend implements VaultBackend {
     return flags;
   }
 
-  private besaEnv(): Record<string, string> | undefined {
-    if (!this.identityFile) return undefined;
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined) env[k] = v;
+  private resolveIdentityFile(): string {
+    if (this.identityFile) return this.identityFile;
+    const credDir = process.env.CREDENTIALS_DIRECTORY;
+    if (credDir) {
+      const credId = join(credDir, "identity");
+      if (existsSync(credId)) return credId;
     }
-    env.BESA_AGE_IDENTITY = this.identityFile;
+    return "";
+  }
+
+  private besaEnv(): Record<string, string> {
+    const allow = [
+      "PATH",
+      "HOME",
+      "BESA_AGE_IDENTITY",
+      "BESA_NO_MLOCK",
+      "BESA_VAULT",
+      "BESA_PASSKEY_VAULT",
+      "BESA_DIR",
+    ] as const;
+    const env: Record<string, string> = {};
+    for (const key of allow) {
+      const val = process.env[key];
+      if (val !== undefined) env[key] = val;
+    }
+    const idFile = this.resolveIdentityFile();
+    if (idFile) env.BESA_AGE_IDENTITY = idFile;
+    if (this.noMlock) env.BESA_NO_MLOCK = "1";
     return env;
   }
 
@@ -542,7 +622,7 @@ export class BesaCliBackend implements VaultBackend {
     const clean = assertPath(name);
     const flags = [...this.commonFlags("password"), "--json"];
     if (opts.recover) flags.push("--recover");
-    const res = await this.runBesa(["pw", "get", ...flags, clean], { signal });
+    const res = await this.runBesa(["pw", "get", ...flags, "--", clean], { signal });
     const env = JSON.parse(res.stdout) as {
       record?: {
         name?: string;
@@ -579,12 +659,14 @@ export class BesaCliBackend implements VaultBackend {
     signal?: AbortSignal,
   ): Promise<void> {
     const clean = assertPath(input.name);
+    const cleanUrl = assertOptionalUrl(input.url);
+    const cleanUser = input.username?.trim() ? assertNonFlagText(input.username, "username") : "";
     if (!input.document.trim()) throw new CliError("Secret content is required", 400, "invalid_input");
     const flags = [...this.commonFlags("password"), "--multiline", "--level", String(clampLevel(input.level))];
-    if (input.username?.trim()) flags.push("--username", input.username.trim());
-    if (input.url?.trim()) flags.push("--url", input.url.trim());
+    if (cleanUser) flags.push("--username", cleanUser);
+    if (cleanUrl) flags.push("--url", cleanUrl);
     if (input.replace) flags.push("--replace");
-    await this.runBesa(["pw", "add", ...flags, clean], { stdin: input.document, signal });
+    await this.runBesa(["pw", "add", ...flags, "--", clean], { stdin: input.document, signal });
   }
 
   async generatePassword(
@@ -600,13 +682,15 @@ export class BesaCliBackend implements VaultBackend {
     signal?: AbortSignal,
   ): Promise<string> {
     const clean = assertPath(input.name);
+    const cleanUrl = assertOptionalUrl(input.url);
+    const cleanUser = input.username?.trim() ? assertNonFlagText(input.username, "username") : "";
     const len = Math.max(8, Math.min(256, Math.floor(input.length) || 24));
     const flags = [...this.commonFlags("password"), "--level", String(clampLevel(input.level)), "-l", String(len)];
     if (input.noSymbols) flags.push("--no-symbols");
-    if (input.username?.trim()) flags.push("--username", input.username.trim());
-    if (input.url?.trim()) flags.push("--url", input.url.trim());
+    if (cleanUser) flags.push("--username", cleanUser);
+    if (cleanUrl) flags.push("--url", cleanUrl);
     if (input.replace) flags.push("--replace");
-    const res = await this.runBesa(["pw", "generate", ...flags, clean], { signal });
+    const res = await this.runBesa(["pw", "generate", ...flags, "--", clean], { signal });
     const lines = res.stdout.trim().split(/\r?\n/).filter(Boolean);
     return lines[lines.length - 1] ?? "";
   }
@@ -616,7 +700,7 @@ export class BesaCliBackend implements VaultBackend {
     const cleanDst = assertPath(dst, "destination path");
     const flags = [...this.commonFlags("password")];
     if (replace) flags.push("--replace");
-    await this.runBesa(["pw", "mv", ...flags, cleanSrc, cleanDst], { signal });
+    await this.runBesa(["pw", "mv", ...flags, "--", cleanSrc, cleanDst], { signal });
   }
 
   async copyPassword(src: string, dst: string, replace = false, signal?: AbortSignal): Promise<void> {
@@ -624,44 +708,41 @@ export class BesaCliBackend implements VaultBackend {
     const cleanDst = assertPath(dst, "destination path");
     const flags = [...this.commonFlags("password")];
     if (replace) flags.push("--replace");
-    await this.runBesa(["pw", "cp", ...flags, cleanSrc, cleanDst], { signal });
+    await this.runBesa(["pw", "cp", ...flags, "--", cleanSrc, cleanDst], { signal });
   }
 
   async setPasswordLevel(selector: string, level: SecurityLevel, signal?: AbortSignal): Promise<void> {
     const clean = assertPath(selector, "selector");
-    await this.runBesa(["pw", "level", ...this.commonFlags("password"), clean, String(clampLevel(level))], { signal });
+    await this.runBesa(["pw", "level", ...this.commonFlags("password"), "--", clean, String(clampLevel(level))], { signal });
   }
 
   async deletePassword(selector: string, all = false, signal?: AbortSignal): Promise<void> {
     const clean = assertPath(selector, "selector");
     const flags = [...this.commonFlags("password"), "--yes"];
     if (all) flags.push("--all");
-    await this.runBesa(["pw", "delete", ...flags, clean], { signal });
+    await this.runBesa(["pw", "delete", ...flags, "--", clean], { signal });
   }
 
   async movePasskey(selector: string, group: string, signal?: AbortSignal): Promise<void> {
-    const cleanSel = selector.trim();
-    if (!cleanSel) throw new CliError("Passkey selector required", 400, "invalid_input");
+    const cleanSel = assertPasskeySelector(selector);
     const cleanGroup = normalizePath(group);
-    await this.runBesa(["pk", "mv", ...this.commonFlags("passkey"), cleanSel, cleanGroup], { signal });
+    if (cleanGroup && !isValidEntryPath(cleanGroup)) throw new CliError("Invalid passkey group", 400, "invalid_input");
+    await this.runBesa(["pk", "mv", ...this.commonFlags("passkey"), "--", cleanSel, cleanGroup], { signal });
   }
 
   async setPasskeyLevel(selector: string, level: SecurityLevel, signal?: AbortSignal): Promise<void> {
-    const cleanSel = selector.trim();
-    if (!cleanSel) throw new CliError("Passkey selector required", 400, "invalid_input");
-    await this.runBesa(["pk", "level", ...this.commonFlags("passkey"), cleanSel, String(clampLevel(level))], { signal });
+    const cleanSel = assertPasskeySelector(selector);
+    await this.runBesa(["pk", "level", ...this.commonFlags("passkey"), "--", cleanSel, String(clampLevel(level))], { signal });
   }
 
   async deletePasskey(selector: string, signal?: AbortSignal): Promise<void> {
-    const cleanSel = selector.trim();
-    if (!cleanSel) throw new CliError("Passkey selector required", 400, "invalid_input");
-    await this.runBesa(["pk", "delete", ...this.commonFlags("passkey"), "--yes", cleanSel], { signal });
+    const cleanSel = assertPasskeySelector(selector);
+    await this.runBesa(["pk", "delete", ...this.commonFlags("passkey"), "--yes", "--", cleanSel], { signal });
   }
 
   async exportPasskey(id: string, signal?: AbortSignal): Promise<string> {
-    const cleanId = id.trim();
-    if (!cleanId) throw new CliError("Passkey ID required", 400, "invalid_input");
-    const res = await this.runBesa(["pk", "export", ...this.commonFlags("passkey"), cleanId], { signal });
+    const cleanId = assertPasskeySelector(id, "passkey ID");
+    const res = await this.runBesa(["pk", "export", ...this.commonFlags("passkey"), "--", cleanId], { signal });
     return res.stdout;
   }
 
@@ -679,18 +760,17 @@ export class BesaCliBackend implements VaultBackend {
     signal?: AbortSignal,
   ): Promise<void> {
     const sub = kind === "passkey" ? "pk" : "pw";
-    const rec = input.recipient.trim();
-    if (!rec) throw new CliError("Recipient key is required", 400, "invalid_input");
+    const rec = assertRecipientKey(input.recipient);
+    const cleanLabel = input.label.trim() ? assertNonFlagText(input.label, "recipient label") : "";
     const flags = [...this.commonFlags(kind), "--role", input.role];
-    if (input.label.trim()) flags.push("--label", input.label.trim());
-    await this.runBesa([sub, "recipients", ...flags, "add", rec], { signal });
+    if (cleanLabel) flags.push("--label", cleanLabel);
+    await this.runBesa([sub, "recipients", ...flags, "add", "--", rec], { signal });
   }
 
   async removeRecipient(kind: VaultKind, selector: string, signal?: AbortSignal): Promise<void> {
     const sub = kind === "passkey" ? "pk" : "pw";
-    const clean = selector.trim();
-    if (!clean) throw new CliError("Recipient selector required", 400, "invalid_input");
-    await this.runBesa([sub, "recipients", ...this.commonFlags(kind), "remove", clean], { signal });
+    const clean = assertNonFlagText(selector, "recipient selector", true);
+    await this.runBesa([sub, "recipients", ...this.commonFlags(kind), "remove", "--", clean], { signal });
   }
 
   async syncVaults(opts: { dryRun?: boolean; pullOnly?: boolean }, signal?: AbortSignal): Promise<SyncStatus> {
@@ -723,9 +803,8 @@ export class BesaCliBackend implements VaultBackend {
 
   async backupVault(kind: VaultKind, outputPath: string, signal?: AbortSignal): Promise<string> {
     const sub = kind === "passkey" ? "pk" : "pw";
-    const clean = outputPath.trim();
-    if (!clean) throw new CliError("Backup output path is required", 400, "invalid_input");
-    const res = await this.runBesa([sub, "backup", ...this.commonFlags(kind), "--output", clean], { signal });
-    return [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n") || `Backup written to ${clean}`;
+    const target = resolveBackupPath(outputPath);
+    const res = await this.runBesa([sub, "backup", ...this.commonFlags(kind), "--output", target], { signal });
+    return [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n") || `Backup written to ${target}`;
   }
 }

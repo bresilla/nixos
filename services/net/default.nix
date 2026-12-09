@@ -94,6 +94,17 @@ in
         ExecStart = "${server} serve ${net} --no-write-hosts";
         Restart = "always";
         RestartSec = 1;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadWritePaths = [ "/var/lib/innernet-server" "/etc/innernet-server" ];
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
       };
     };
 
@@ -155,13 +166,23 @@ in
         Restart = "on-failure";
         NoNewPrivileges = true;
         PrivateTmp = true;
+        PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         ReadWritePaths = [ "/var/lib/innernet-server" "/etc/innernet-server" ];
         ReadOnlyPaths = [ "-/var/lib/net-backup" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
         RestrictAddressFamilies = [ "AF_UNIX" "AF_NETLINK" "AF_INET" "AF_INET6" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        UMask = "0077";
       };
     };
 
@@ -178,15 +199,15 @@ in
           }
         }''}
         ${import ../headers.nix}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
@@ -220,13 +241,14 @@ in
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_net_login"; secure = true; expire = "24h0m0s"; };
+      cookie = { name = "_net_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = cfg.login.adminClaim;
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

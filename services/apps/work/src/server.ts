@@ -5,9 +5,15 @@ import {
   createCsrfManager,
   createWebHandler,
   DEFAULT_PORT,
+  isAdmin,
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  sanitizeDispositionFilename,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import type { WorkBackend } from "./backend";
@@ -50,18 +56,7 @@ export interface WorkAppDeps {
 function redirect(to: string, flash = ""): Response {
   const sep = to.includes("?") ? "&" : "?";
   const location = flash ? `${to}${sep}m=${encodeURIComponent(flash)}` : to;
-  return new Response(null, { status: 303, headers: { location } });
-}
-
-function htmlReply(html: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(html, { status, headers });
+  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
 }
 
 /* Normalizes /p/<project>/docs[...] and /p/<project>/rules[...] to /docs/<project>[...] and /rules/<project>[...]. */
@@ -80,20 +75,41 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
   return createWebHandler(
     deps.config,
     async ({ req, url, identity, audit }) => {
-      const secure = (deps.origin ?? url.origin).startsWith("https:");
+      const expectedOrigin = deps.origin ?? url.origin;
+      const secure = expectedOrigin.startsWith("https:");
+      const admin = isAdmin(identity, "work_admin");
       const flash = url.searchParams.get("m") || "";
       const path = url.pathname;
       const rawParts = path
         .replace(/^\/+|\/+$/g, "")
         .split("/")
         .filter(Boolean)
-        .map((p) => decodeURIComponent(p));
+        .map((p) => safeDecodeSegment(p));
       const parts = normalizeDocsParts(rawParts);
 
       const replyPage = (html: string, status = 200): Response => {
         const state = identity.user ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };
-        return htmlReply(csrf.injectForms(html, state.token), status, state.setCookie);
+        return secureHtmlResponse(csrf.injectForms(html, state.token), status, state.setCookie);
       };
+
+      const denyAdmin = (action: string): Response => {
+        audit({ action, path, actor: identity.user, outcome: "forbidden" });
+        return secureHtmlResponse(
+          renderWorkPage(deps.assets, { title: "forbidden", body: '<div class="card empty">admin role required</div>', user: identity.user, here: path, active: "projects" }),
+          403,
+        );
+      };
+
+      if (req.method === "GET" && deps.config.mode === "live" && !identity.user) {
+        audit({ action: "get", path, actor: null, outcome: "denied" });
+        if (path.startsWith("/-/api/")) {
+          return jsonResponse({ error: "authentication required" }, 403);
+        }
+        return secureHtmlResponse(
+          renderWorkPage(deps.assets, { title: "sign in", body: '<div class="card empty">sign in required</div>', user: null, here: path, active: "projects" }),
+          403,
+        );
+      }
 
       const projectContextFor = async (kind: BundleKind, bname: string) => {
         if ((kind !== "doc" && kind !== "rule") || bname === GLOBAL_RULES) return undefined;
@@ -118,15 +134,6 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
         return jsonResponse(await deps.backend.listTasks({ project, state }, req.signal));
       }
       if (req.method === "GET" && path === "/-/api/search") return jsonResponse(await deps.backend.search(url.searchParams.get("q") || "", req.signal));
-
-      /* Markdown live preview endpoint used by EDITOR_SCRIPT */
-      if (req.method === "POST" && parts.length === 1 && parts[0] === "render") {
-        const params = new URLSearchParams(await req.text());
-        return new Response(renderMarkdown(params.get("text") || ""), {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
 
       /* GET HTML routes matching services/work/work.py */
       if (req.method === "GET") {
@@ -174,6 +181,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
         }
 
         if (parts.length === 1 && parts[0] === "settings") {
+          if (!admin) return denyAdmin("settings.view");
           const [tokens, giteaLast4, status] = await Promise.all([
             deps.backend.listTokens(req.signal),
             deps.backend.getGiteaTokenLast4(req.signal),
@@ -222,7 +230,9 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
               status: 200,
               headers: {
                 "content-type": "application/json; charset=utf-8",
-                "content-disposition": `attachment; filename="${bname}.json"`,
+                "content-disposition": `attachment; filename="${sanitizeDispositionFilename(`${bname}.json`, "bundle.json")}"`,
+                "x-content-type-options": "nosniff",
+                "cache-control": "no-store",
               },
             });
           }
@@ -248,14 +258,16 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
             const bname = parts[1];
             const fpath = parts.slice(3).join("/");
             const file = await deps.backend.getBundleFile(kind, bname, fpath, req.signal);
-            if (!file) return htmlReply(renderWorkPage(deps.assets, { title: "not found", body: '<div class=empty>File not found.</div>', user: identity.user, here: path, active: "projects" }), 404);
+            if (!file) return secureHtmlResponse(renderWorkPage(deps.assets, { title: "not found", body: '<div class=empty>File not found.</div>', user: identity.user, here: path, active: "projects" }), 404);
             if (url.searchParams.get("raw")) {
               return new Response(new Uint8Array(file.data), {
                 status: 200,
                 headers: {
                   "content-type": "text/plain; charset=utf-8",
-                  "content-disposition": `inline; filename="${fpath.split("/").pop() || "file"}"`,
+                  "content-disposition": `inline; filename="${sanitizeDispositionFilename(fpath, "file")}"`,
                   "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                  "x-content-type-options": "nosniff",
+                  "cache-control": "no-store",
                 },
               });
             }
@@ -344,10 +356,9 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
 
       /* POST mutations — authenticated user + same-origin + HMAC CSRF */
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        if (!checkSameOrigin(req, expectedOrigin)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_origin_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             renderWorkPage(deps.assets, { title: "refused", body: '<div class="card empty">cross-site request refused</div>', user: null, here: path, active: "projects" }),
             403,
           );
@@ -362,8 +373,8 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           const kind = BY_PLURAL[parts[0]];
           const bname = parts[1];
           const formData = await req.formData();
-          if (!csrf.verify(req, identity.user, String(formData.get("csrf") || ""))) {
-            return htmlReply(renderWorkPage(deps.assets, { title: "refused", body: '<div class="card empty">reload this page and try again</div>', user: identity.user, here: path, active: "projects" }), 403);
+          if (!csrf.verify(req, identity.user, String(formData.get("csrf") || ""), secure)) {
+            return secureHtmlResponse(renderWorkPage(deps.assets, { title: "refused", body: '<div class="card empty">reload this page and try again</div>', user: identity.user, here: path, active: "projects" }), 403);
           }
           const folder = String(formData.get("dir") || "").trim().replace(/^\/+|\/+$/g, "");
           for (const entry of formData.getAll("files")) {
@@ -376,19 +387,32 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           return redirect(burl(kind, bname));
         }
 
-        const rawParams = new URLSearchParams(await req.text());
+        const isBundleFileSave = parts[0] in BY_PLURAL && parts.length >= 4 && parts[2] === "f";
+        const bodyText = await readBoundedText(req, isBundleFileSave ? 4_194_304 : 262_144);
+        const rawParams = new URLSearchParams(bodyText);
         const form: Record<string, string> = {};
         for (const [k, v] of rawParams.entries()) form[k] = v;
 
-        if (!csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!csrf.verify(req, identity.user, form.csrf || "", secure)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_token_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             renderWorkPage(deps.assets, { title: "refused", body: '<div class="card empty">reload this page and try again</div>', user: identity.user, here: path, active: "projects" }),
             403,
           );
         }
 
-        const back = form.back || "";
+        if (parts.length === 1 && parts[0] === "render") {
+          return new Response(renderMarkdown(form.text || ""), {
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "x-content-type-options": "nosniff",
+              "cache-control": "no-store",
+            },
+          });
+        }
+
+        const back = form.back ? safeRedirectPath(form.back, "") : "";
 
         if (parts.length === 1 && parts[0] === "projects") {
           const remote = (form.remote || "").trim();
@@ -417,10 +441,11 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           const project = (form.project || "").trim();
           const item = await deps.backend.addTask(project, (form.quick || "").trim(), {}, req.signal);
           audit({ action: "task.add", project, task: item.number, actor: identity.user, outcome: "ok" });
-          return redirect(back || "/tasks", `added #${item.number}`);
+          return redirect(safeRedirectPath(back, "/tasks"), `added #${item.number}`);
         }
 
         if (parts.length === 1 && parts[0] === "settings") {
+          if (!admin) return denyAdmin("settings.update");
           if (form.gitea) {
             await deps.backend.setGiteaToken(form.gitea_token || "", req.signal);
             audit({ action: "settings.gitea_token", actor: identity.user, outcome: "ok" });
@@ -446,6 +471,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
         if (parts[0] in BY_PLURAL) {
           const kind = BY_PLURAL[parts[0]];
           if (kind === "skill" && parts.length === 2 && parts[1] === "import") {
+            if (!admin) return denyAdmin("skill.import");
             const imported = await deps.backend.importSkillFromGit(
               (form.url || "").trim(),
               (form.ref || "").trim(),
@@ -457,6 +483,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
             return redirect(imported.length === 1 ? burl("skill", imported[0]) : "/skills", `imported ${imported.join(", ")}`);
           }
           if (kind === "skill" && parts.length === 3 && parts[2] === "refresh") {
+            if (!admin) return denyAdmin("skill.refresh");
             await deps.backend.refreshSkill(parts[1], req.signal);
             audit({ action: "skill.refresh", resource: parts[1], actor: identity.user, outcome: "ok" });
             return redirect(burl("skill", parts[1]), "refreshed from git");
@@ -490,6 +517,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           }
           if (parts.length === 2) {
             if (form.delete) {
+              if (!admin) return denyAdmin("bundle.delete");
               await deps.backend.deleteBundle(kind, parts[1], req.signal);
               audit({ action: "bundle.delete", kind, resource: parts[1], actor: identity.user, outcome: "ok" });
               return redirect(`/${parts[0]}`);
@@ -511,6 +539,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           if (parts.length >= 4 && parts[2] === "f") {
             const fpath = parts.slice(3).join("/");
             if (form.delete) {
+              if (!admin) return denyAdmin("bundle.file_delete");
               await deps.backend.deleteBundleFile(kind, parts[1], fpath, req.signal);
               audit({ action: "bundle.file_delete", kind, name: parts[1], path: fpath, actor: identity.user, outcome: "ok" });
               return redirect(burl(kind, parts[1]));
@@ -536,6 +565,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
 
           if (rest.length === 0) {
             if (form.delete) {
+              if (!admin) return denyAdmin("project.delete");
               await deps.backend.deleteProject(pname, req.signal);
               audit({ action: "project.delete", resource: pname, actor: identity.user, outcome: "ok" });
               return redirect("/");
@@ -585,12 +615,13 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
             const planNum = form.plan && /^\d+$/.test(form.plan) ? Number(form.plan) : undefined;
             const item = await deps.backend.addTask(pname, (form.quick || "").trim(), { plan: planNum }, req.signal);
             audit({ action: "task.add", project: pname, task: item.number, actor: identity.user, outcome: "ok" });
-            return redirect(back || pbase, `added #${item.number}`);
+            return redirect(safeRedirectPath(back, pbase), `added #${item.number}`);
           }
 
           if (rest.length === 2 && rest[0] === "t" && /^\d+$/.test(rest[1])) {
             const num = Number(rest[1]);
             if (form.delete) {
+              if (!admin) return denyAdmin("task.delete");
               await deps.backend.deleteTask(pname, num, req.signal);
               audit({ action: "task.delete", project: pname, task: num, actor: identity.user, outcome: "ok" });
               return redirect(pbase, `deleted task #${num}`);
@@ -612,7 +643,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
               req.signal,
             );
             audit({ action: "task.save", project: pname, task: num, state, actor: identity.user, outcome: "ok" });
-            return redirect(back || `${pbase}/t/${num}`);
+            return redirect(safeRedirectPath(back, `${pbase}/t/${num}`));
           }
 
           if (rest.length === 1 && rest[0] === "plans") {
@@ -624,6 +655,7 @@ export function createWorkApp(deps: WorkAppDeps): (req: Request) => Promise<Resp
           if (rest.length === 2 && rest[0] === "plans" && /^\d+$/.test(rest[1])) {
             const num = Number(rest[1]);
             if (form.delete) {
+              if (!admin) return denyAdmin("plan.delete");
               await deps.backend.deletePlan(pname, num, req.signal);
               audit({ action: "plan.delete", project: pname, plan: num, actor: identity.user, outcome: "ok" });
               return redirect(`${pbase}/plans`);

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
-import { classifyCliError, CliError, runCommand, streamCommand } from "../../../lib";
+import { classifyCliError, CliError, runCommand, safeHttpUrl, streamCommand } from "../../../lib";
 import type { GitBackend } from "./backend";
 import {
   isValidFolderSubpath,
@@ -89,10 +89,49 @@ interface RepoForgeMeta {
   };
 }
 
-const BRANCH_RE = /^[A-Za-z0-9._/-]{1,120}$/;
+const BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]{1,120}$/;
+const WIKI_SLUG_RE = /^(?!-)[A-Za-z0-9._-]{1,120}$/;
 const HEX_COLOR_RE = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const RADICLE_DID_RE = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,120}$/;
+const HOST_KEY_TYPES = new Set([
+  "ssh-ed25519",
+  "ssh-rsa",
+  "ecdsa-sha2-nistp256",
+  "ecdsa-sha2-nistp384",
+  "ecdsa-sha2-nistp521",
+  "sk-ssh-ed25519@openssh.com",
+  "sk-ecdsa-sha2-nistp256@openssh.com",
+]);
+const HOST_NAME_RE = /^(\[[A-Za-z0-9.-]+\]:\d{1,5}|[A-Za-z0-9][A-Za-z0-9.-]*)$/;
+const HOST_KEY_BODY_RE = /^[A-Za-z0-9+/=:-]{8,4096}$/;
 const FORGE_REF = "refs/forge/meta";
+
+function isValidGitRef(ref: string): boolean {
+  return Boolean(
+    ref &&
+      BRANCH_RE.test(ref) &&
+      !ref.includes("..") &&
+      !ref.includes("@{") &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/"),
+  );
+}
+
+function assertWikiSlug(raw: string): string {
+  const clean = raw.trim();
+  if (!clean || !WIKI_SLUG_RE.test(clean) || clean === "." || clean === ".." || clean.includes("..") || clean.includes("/")) {
+    throw new CliError("Invalid wiki slug", 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertWebsite(raw: string): string {
+  const clean = raw.trim();
+  if (clean && !safeHttpUrl(clean)) {
+    throw new CliError("Website must be a valid http:// or https:// URL", 400, "invalid_input");
+  }
+  return clean;
+}
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 const MAX_TEXT_BLOB_BYTES = 131_072;
 const BINARY_EXTS = new Set([
@@ -431,6 +470,7 @@ export class LiveGitBackend implements GitBackend {
   private sshEnv(): Record<string, string> {
     const kh = this.knownHostsPath();
     return {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
       GIT_TERMINAL_PROMPT: "0",
       GIT_SSH_COMMAND: `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${kh}`,
     };
@@ -521,10 +561,10 @@ export class LiveGitBackend implements GitBackend {
     const oid = hashRes.stdout.trim();
     await this.runGit(["update-ref", FORGE_REF, oid], { gitDir, signal });
     if (meta.description) writeFileSync(join(gitDir, "description"), `${meta.description}\n`, "utf8");
-    await this.runGit(["config", "forge.description", meta.description], { gitDir, signal, allowFail: true });
-    await this.runGit(["config", "forge.private", meta.private ? "true" : "false"], { gitDir, signal, allowFail: true });
+    await this.runGit(["config", "--", "forge.description", meta.description], { gitDir, signal, allowFail: true });
+    await this.runGit(["config", "--", "forge.private", meta.private ? "true" : "false"], { gitDir, signal, allowFail: true });
     if (meta.radicle.rid) {
-      await this.runGit(["config", "forge.radicleRid", meta.radicle.rid], { gitDir, signal, allowFail: true });
+      await this.runGit(["config", "--", "forge.radicleRid", meta.radicle.rid], { gitDir, signal, allowFail: true });
     }
   }
 
@@ -628,7 +668,8 @@ export class LiveGitBackend implements GitBackend {
   }
 
   private async readFiles(gitDir: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]> {
-    const ls = await this.runGit(["ls-tree", "-r", "-l", "--full-tree", ref], {
+    if (!isValidGitRef(ref)) return [];
+    const ls = await this.runGit(["ls-tree", "-r", "-l", "--full-tree", ref, "--"], {
       gitDir,
       maxBytes: 4_194_304,
       signal,
@@ -658,7 +699,7 @@ export class LiveGitBackend implements GitBackend {
             allowFail: true,
           })
         : Promise.resolve({ exitCode: 0, stdout: "", stderr: "" }),
-      this.runGit(["log", "-n", "80", "--name-only", `--format=${commitTag}%x1f%H%x1f%s%x1f%aI%x1f%an`, ref], {
+      this.runGit(["log", "-n", "80", "--name-only", `--format=${commitTag}%x1f%H%x1f%s%x1f%aI%x1f%an`, ref, "--"], {
         gitDir,
         maxBytes: 4_194_304,
         signal,
@@ -711,17 +752,18 @@ export class LiveGitBackend implements GitBackend {
   }
 
   private async readCommits(gitDir: string, defaultBranch: string, signal?: AbortSignal): Promise<GitCommit[]> {
+    if (!isValidGitRef(defaultBranch)) return [];
     const nonce = randomBytes(8).toString("hex");
     const commitTag = `___COMMIT_${nonce}___`;
     const patchTag = `___PATCH_${nonce}___`;
     const [logRes, patchRes] = await Promise.all([
-      this.runGit(["log", "-n", "30", "--numstat", `--format=${commitTag}%x1f%H%x1f%s%x1f%an%x1f%aI`, defaultBranch], {
+      this.runGit(["log", "-n", "30", "--numstat", `--format=${commitTag}%x1f%H%x1f%s%x1f%an%x1f%aI`, defaultBranch, "--"], {
         gitDir,
         maxBytes: 2_097_152,
         signal,
         allowFail: true,
       }),
-      this.runGit(["log", "-n", "12", "--patch", `--format=${patchTag}%H`, defaultBranch], {
+      this.runGit(["log", "-n", "12", "--patch", `--format=${patchTag}%H`, defaultBranch, "--"], {
         gitDir,
         maxBytes: 4_194_304,
         signal,
@@ -959,7 +1001,7 @@ export class LiveGitBackend implements GitBackend {
   async readFilesAtRef(owner: string, name: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanRef = ref.trim();
-    if (!cleanRef || !BRANCH_RE.test(cleanRef)) {
+    if (!isValidGitRef(cleanRef)) {
       throw new CliError("Invalid git ref", 400, "invalid_input");
     }
     return this.readFiles(dir, cleanRef, signal);
@@ -975,12 +1017,13 @@ export class LiveGitBackend implements GitBackend {
   ): ReadableStream<Uint8Array> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanRef = ref.trim();
-    if (!cleanRef || !BRANCH_RE.test(cleanRef)) {
+    if (!isValidGitRef(cleanRef)) {
       throw new CliError("Invalid archive ref", 400, "invalid_input");
     }
+    const safePrefix = prefix.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+/, "") || "archive";
     return streamCommand({
       bin: this.gitBin,
-      args: ["--git-dir", dir, "archive", `--format=${format}`, `--prefix=${prefix}/`, cleanRef],
+      args: ["--git-dir", dir, "archive", `--format=${format}`, `--prefix=${safePrefix}/`, cleanRef, "--"],
       maxBytes: 100 * 1024 * 1024,
       signal,
     });
@@ -1269,7 +1312,7 @@ export class LiveGitBackend implements GitBackend {
     mkdirSync(this.ownerDir(cleanOwner), { recursive: true });
     this.ensureUser(actor);
 
-    await this.runGit(["init", "--bare", "--initial-branch=main", dir], { signal });
+    await this.runGit(["init", "--bare", "--initial-branch=main", "--", dir], { signal });
     const readme = `# ${cleanName}\n\n${description.trim() || "Repository initialized with git + rad."}\n`;
     await this.commitBareTreeMutation(
       dir,
@@ -1313,11 +1356,12 @@ export class LiveGitBackend implements GitBackend {
     const dir = this.ensureRepoExists(owner, name);
     const meta = await this.readRepoMeta(dir, owner, name, signal);
     if (patch.description !== undefined) meta.description = patch.description.trim();
-    if (patch.website !== undefined) meta.website = patch.website.trim();
+    if (patch.website !== undefined) meta.website = assertWebsite(patch.website);
     if (patch.private !== undefined) meta.private = patch.private;
     if (patch.archived !== undefined) meta.archived = patch.archived;
     if (patch.topics !== undefined) meta.topics = patch.topics.map((t) => t.trim().toLowerCase()).filter(Boolean);
-    if (patch.default_branch && BRANCH_RE.test(patch.default_branch)) {
+    if (patch.default_branch) {
+      if (!isValidGitRef(patch.default_branch)) throw new CliError("Invalid default branch", 400, "invalid_input");
       await this.runGit(["symbolic-ref", "HEAD", `refs/heads/${patch.default_branch}`], { gitDir: dir, signal });
     }
     await this.writeRepoMeta(dir, meta, signal);
@@ -1341,7 +1385,7 @@ export class LiveGitBackend implements GitBackend {
     }
     const dstDir = this.repoPath(actor, forkName);
     mkdirSync(join(this.reposDir, actor), { recursive: true });
-    await this.runGit(["clone", "--bare", srcDir, dstDir], { signal });
+    await this.runGit(["clone", "--bare", "--", srcDir, dstDir], { signal });
 
     const srcMeta = await this.readRepoMeta(srcDir, owner, name, signal);
     srcMeta.forks += 1;
@@ -1395,7 +1439,7 @@ export class LiveGitBackend implements GitBackend {
   ): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanPath = filePath.trim().replace(/^\/+/, "");
-    if (!cleanPath || cleanPath.includes("..")) throw new CliError("Invalid file path", 400, "invalid_input");
+    if (!cleanPath || cleanPath.includes("..") || cleanPath.startsWith("-")) throw new CliError("Invalid file path", 400, "invalid_input");
     const branch = await this.defaultBranchOf(dir, signal);
     await this.commitBareTreeMutation(
       dir,
@@ -1403,7 +1447,7 @@ export class LiveGitBackend implements GitBackend {
       actor,
       commitMsg.trim() || `chore: delete ${cleanPath}`,
       async (indexFile, workTree) => {
-        await this.runGit(["update-index", "--force-remove", cleanPath], {
+        await this.runGit(["update-index", "--force-remove", "--", cleanPath], {
           gitDir: dir,
           env: { GIT_INDEX_FILE: indexFile, GIT_WORK_TREE: workTree },
           signal,
@@ -1435,16 +1479,20 @@ export class LiveGitBackend implements GitBackend {
 
   async createBranch(owner: string, name: string, branchName: string, fromRef: string, _actor: string, signal?: AbortSignal): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
-    if (!BRANCH_RE.test(branchName)) throw new CliError("Invalid branch name", 400, "invalid_input");
+    const cleanBranch = branchName.trim();
+    if (!isValidGitRef(cleanBranch)) throw new CliError("Invalid branch name", 400, "invalid_input");
     const base = fromRef.trim() || (await this.defaultBranchOf(dir, signal));
-    await this.runGit(["branch", branchName, base], { gitDir: dir, signal });
+    if (!isValidGitRef(base)) throw new CliError("Invalid base ref", 400, "invalid_input");
+    await this.runGit(["branch", "--", cleanBranch, base], { gitDir: dir, signal });
   }
 
   async deleteBranch(owner: string, name: string, branchName: string, _actor: string, signal?: AbortSignal): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
+    const cleanBranch = branchName.trim();
+    if (!isValidGitRef(cleanBranch)) throw new CliError("Invalid branch name", 400, "invalid_input");
     const def = await this.defaultBranchOf(dir, signal);
-    if (branchName === def) throw new CliError("Cannot delete default branch", 400, "invalid_input");
-    await this.runGit(["branch", "-D", branchName], { gitDir: dir, signal });
+    if (cleanBranch === def) throw new CliError("Cannot delete default branch", 400, "invalid_input");
+    await this.runGit(["branch", "-D", "--", cleanBranch], { gitDir: dir, signal });
   }
 
   async createLabel(
@@ -1550,7 +1598,7 @@ export class LiveGitBackend implements GitBackend {
     const issue = meta.issues.find((i) => i.number === num);
     if (!issue) throw new CliError(`Issue #${num} not found`, 404, "not_found");
     if (meta.radicle.rid && issue.radicle_id) {
-      await this.runRad(["issue", "comment", "--repo", meta.radicle.rid, issue.radicle_id, "--message", body.trim()], {
+      await this.runRad(["issue", "comment", "--repo", meta.radicle.rid, "--message", body.trim(), "--", issue.radicle_id], {
         signal,
       });
     }
@@ -1570,7 +1618,7 @@ export class LiveGitBackend implements GitBackend {
     const issue = meta.issues.find((i) => i.number === num);
     if (!issue) throw new CliError(`Issue #${num} not found`, 404, "not_found");
     if (meta.radicle.rid && issue.radicle_id) {
-      await this.runRad(["issue", "state", "--repo", meta.radicle.rid, state === "closed" ? "--closed" : "--open", issue.radicle_id], {
+      await this.runRad(["issue", "state", "--repo", meta.radicle.rid, state === "closed" ? "--closed" : "--open", "--", issue.radicle_id], {
         signal,
       });
     }
@@ -1597,9 +1645,10 @@ export class LiveGitBackend implements GitBackend {
         const added = patch.labels.filter((l) => !issue.labels.includes(l));
         const removed = issue.labels.filter((l) => !patch.labels!.includes(l));
         if (added.length || removed.length) {
-          const args = ["issue", "label", "--repo", meta.radicle.rid, issue.radicle_id];
+          const args = ["issue", "label", "--repo", meta.radicle.rid];
           for (const l of added) args.push("--add", l);
           for (const l of removed) args.push("--delete", l);
+          args.push("--", issue.radicle_id);
           await this.runRad(args, { signal });
         }
       }
@@ -1626,12 +1675,13 @@ export class LiveGitBackend implements GitBackend {
     if (!cleanTitle) throw new CliError("Patch title is required", 400, "invalid_input");
     const base = baseBranch.trim() || (await this.defaultBranchOf(dir, signal));
     const head = headBranch.trim();
+    if (!isValidGitRef(base) || !isValidGitRef(head)) throw new CliError("Invalid branch name", 400, "invalid_input");
     if (!head || head === base) throw new CliError("Choose distinct head and base branches", 400, "invalid_input");
 
     const [numstatRes, diffRes, mergeCheck] = await Promise.all([
-      this.runGit(["diff", "--numstat", `${base}...${head}`], { gitDir: dir, signal, allowFail: true }),
-      this.runGit(["diff", `${base}...${head}`], { gitDir: dir, signal, allowFail: true }),
-      this.runGit(["merge-tree", "--write-tree", base, head], { gitDir: dir, signal, allowFail: true }),
+      this.runGit(["diff", "--numstat", `${base}...${head}`, "--"], { gitDir: dir, signal, allowFail: true }),
+      this.runGit(["diff", `${base}...${head}`, "--"], { gitDir: dir, signal, allowFail: true }),
+      this.runGit(["merge-tree", "--write-tree", "--", base, head], { gitDir: dir, signal, allowFail: true }),
     ]);
 
     const meta = await this.readRepoMeta(dir, owner, name, signal);
@@ -1675,10 +1725,10 @@ export class LiveGitBackend implements GitBackend {
     const patch = meta.patches.find((p) => p.number === num);
     if (!patch) throw new CliError(`Patch #${num} not found`, 404, "not_found");
     if (meta.radicle.rid && patch.radicle_patch_id) {
-      const args = ["patch", "review", "--repo", meta.radicle.rid, patch.radicle_patch_id];
+      const args = ["patch", "review", "--repo", meta.radicle.rid];
       if (verdict === "approved") args.push("--accept");
       else if (verdict === "changes_requested") args.push("--reject");
-      args.push("--message", body.trim() || verdict);
+      args.push("--message", body.trim() || verdict, "--", patch.radicle_patch_id);
       await this.runRad(args, { signal });
     }
     patch.reviews.push({
@@ -1726,7 +1776,7 @@ export class LiveGitBackend implements GitBackend {
     await this.runGit(["update-ref", `refs/heads/${patch.base_branch}`, newCommit], { gitDir: dir, signal });
 
     if (meta.radicle.rid) {
-      await this.runRad(["sync", meta.radicle.rid, "--announce"], { signal, allowFail: true });
+      await this.runRad(["sync", "--announce", "--", meta.radicle.rid], { signal, allowFail: true });
     }
     patch.state = "merged";
     patch.updated_at = nowIso();
@@ -1739,7 +1789,7 @@ export class LiveGitBackend implements GitBackend {
     const patch = meta.patches.find((p) => p.number === num);
     if (!patch) throw new CliError(`Patch #${num} not found`, 404, "not_found");
     if (meta.radicle.rid && patch.radicle_patch_id) {
-      await this.runRad(["patch", "archive", "--repo", meta.radicle.rid, patch.radicle_patch_id], { signal });
+      await this.runRad(["patch", "archive", "--repo", meta.radicle.rid, "--", patch.radicle_patch_id], { signal });
     }
     patch.state = "closed";
     patch.updated_at = nowIso();
@@ -1752,7 +1802,7 @@ export class LiveGitBackend implements GitBackend {
     const patch = meta.patches.find((p) => p.number === num);
     if (!patch) throw new CliError(`Patch #${num} not found`, 404, "not_found");
     if (meta.radicle.rid && patch.radicle_patch_id) {
-      await this.runRad(["patch", "archive", "--repo", meta.radicle.rid, "--undo", patch.radicle_patch_id], {
+      await this.runRad(["patch", "archive", "--repo", meta.radicle.rid, "--undo", "--", patch.radicle_patch_id], {
         signal,
       });
     }
@@ -1792,13 +1842,13 @@ export class LiveGitBackend implements GitBackend {
   ): Promise<GitRelease> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanTag = tagName.trim();
-    if (!cleanTag || !BRANCH_RE.test(cleanTag)) throw new CliError("Invalid release tag", 400, "invalid_input");
+    if (!isValidGitRef(cleanTag)) throw new CliError("Invalid release tag", 400, "invalid_input");
     const env = {
       GIT_COMMITTER_NAME: actor,
       GIT_COMMITTER_EMAIL: `${actor}@${this.domain}`,
     };
     const msg = `${title.trim() || cleanTag}\n\n${body.trim()}`.trim();
-    await this.runGit(["tag", "-a", cleanTag, "-m", msg, "HEAD"], { gitDir: dir, env, signal });
+    await this.runGit(["tag", "-a", "-m", msg, "--", cleanTag, "HEAD"], { gitDir: dir, env, signal });
 
     const meta = await this.readRepoMeta(dir, owner, name, signal);
     const rel: GitRelease = {
@@ -1828,8 +1878,9 @@ export class LiveGitBackend implements GitBackend {
   async deleteRelease(owner: string, name: string, releaseId: string, _actor: string, signal?: AbortSignal): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
     const meta = await this.readRepoMeta(dir, owner, name, signal);
-    const tag = releaseId.startsWith("rel-") ? releaseId.slice(4) : releaseId;
-    await this.runGit(["tag", "-d", tag], { gitDir: dir, signal, allowFail: true });
+    const tag = (releaseId.startsWith("rel-") ? releaseId.slice(4) : releaseId).trim();
+    if (!isValidGitRef(tag)) throw new CliError("Invalid release tag", 400, "invalid_input");
+    await this.runGit(["tag", "-d", "--", tag], { gitDir: dir, signal, allowFail: true });
     delete meta.releases_meta[tag];
     await this.writeRepoMeta(dir, meta, signal);
   }
@@ -1844,12 +1895,11 @@ export class LiveGitBackend implements GitBackend {
     signal?: AbortSignal,
   ): Promise<WikiPage> {
     this.ensureRepoExists(owner, name);
-    const cleanSlug = slug.trim().replace(/[^A-Za-z0-9._-]/g, "-");
-    if (!cleanSlug) throw new CliError("Wiki slug is required", 400, "invalid_input");
+    const cleanSlug = assertWikiSlug(slug.trim().replace(/[^A-Za-z0-9._-]/g, "-").replace(/^-+/, ""));
     const wdir = this.wikiPath(owner, name);
     if (!existsSync(wdir)) {
       mkdirSync(this.ownerDir(owner), { recursive: true });
-      await this.runGit(["init", "--bare", "--initial-branch=main", wdir], { signal });
+      await this.runGit(["init", "--bare", "--initial-branch=main", "--", wdir], { signal });
     }
     const md = content.trimStart().startsWith("#") ? content : `# ${title.trim() || cleanSlug}\n\n${content}`;
     await this.commitBareTreeMutation(
@@ -1871,15 +1921,16 @@ export class LiveGitBackend implements GitBackend {
   }
 
   async deleteWikiPage(owner: string, name: string, slug: string, actor: string, signal?: AbortSignal): Promise<void> {
+    const cleanSlug = assertWikiSlug(slug);
     const wdir = this.wikiPath(owner, name);
     if (!existsSync(wdir)) return;
     await this.commitBareTreeMutation(
       wdir,
       "main",
       actor,
-      `wiki: delete ${slug}`,
+      `wiki: delete ${cleanSlug}`,
       async (indexFile, workTree) => {
-        await this.runGit(["update-index", "--force-remove", `${slug}.md`], {
+        await this.runGit(["update-index", "--force-remove", "--", `${cleanSlug}.md`], {
           gitDir: wdir,
           env: { GIT_INDEX_FILE: indexFile, GIT_WORK_TREE: workTree },
           signal,
@@ -1893,55 +1944,56 @@ export class LiveGitBackend implements GitBackend {
     const dir = this.ensureRepoExists(owner, name);
     const cleanUrl = url.trim();
     const parsed = parseSshUrl(cleanUrl);
+    if (!parsed) {
+      throw new CliError("Not a valid SSH URL such as git@github.com:owner/repo.git", 400, "invalid_input");
+    }
     const probes = this.readProbes();
     const id = `prb-${randomBytes(6).toString("hex")}`;
 
-    if (parsed) {
-      const known = parseKnownHosts(this.knownHostsPath());
-      const trusted = known.some((k) => k.host.toLowerCase() === parsed.host.toLowerCase());
-      if (!trusted) {
-        const scan = await runCommand({
-          bin: this.sshKeyscanBin,
-          args: ["-p", String(parsed.port), "-t", "ed25519,rsa", parsed.host],
-          timeoutMs: 10_000,
-          signal,
-        });
-        const firstLine = scan.stdout
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .find((l) => l && !l.startsWith("#"));
-        const probe: MirrorProbe = firstLine
-          ? {
-              id,
-              repo_key: `${owner}/${name}`,
-              url: cleanUrl,
-              kind: "hostkey",
-              read: false,
-              write: false,
-              modes: [],
-              reason: `Unverified SSH hostkey for ${parsed.host}. Trust to proceed.`,
-              hostkey_line: firstLine,
-              host_name: parsed.host,
-              at: nowIso(),
-            }
-          : {
-              id,
-              repo_key: `${owner}/${name}`,
-              url: cleanUrl,
-              kind: "error",
-              read: false,
-              write: false,
-              modes: [],
-              reason: scan.stderr.trim() || `Unable to scan SSH hostkey for ${parsed.host}`,
-              at: nowIso(),
-            };
-        probes.unshift(probe);
-        this.writeProbes(probes);
-        return probe;
-      }
+    const known = parseKnownHosts(this.knownHostsPath());
+    const trusted = known.some((k) => k.host.toLowerCase() === parsed.host.toLowerCase());
+    if (!trusted) {
+      const scan = await runCommand({
+        bin: this.sshKeyscanBin,
+        args: ["-p", String(parsed.port), "-t", "ed25519,rsa", "--", parsed.host],
+        timeoutMs: 10_000,
+        signal,
+      });
+      const firstLine = scan.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l && !l.startsWith("#"));
+      const probe: MirrorProbe = firstLine
+        ? {
+            id,
+            repo_key: `${owner}/${name}`,
+            url: cleanUrl,
+            kind: "hostkey",
+            read: false,
+            write: false,
+            modes: [],
+            reason: `Unverified SSH hostkey for ${parsed.host}. Trust to proceed.`,
+            hostkey_line: firstLine,
+            host_name: parsed.host,
+            at: nowIso(),
+          }
+        : {
+            id,
+            repo_key: `${owner}/${name}`,
+            url: cleanUrl,
+            kind: "error",
+            read: false,
+            write: false,
+            modes: [],
+            reason: scan.stderr.trim() || `Unable to scan SSH hostkey for ${parsed.host}`,
+            at: nowIso(),
+          };
+      probes.unshift(probe);
+      this.writeProbes(probes);
+      return probe;
     }
 
-    const ls = await this.runGit(["ls-remote", "--heads", cleanUrl], {
+    const ls = await this.runGit(["ls-remote", "--heads", "--", cleanUrl], {
       gitDir: dir,
       env: this.sshEnv(),
       signal,
@@ -1979,12 +2031,15 @@ export class LiveGitBackend implements GitBackend {
   async saveMirrorLink(owner: string, name: string, url: string, mode: MirrorMode, _actor: string, signal?: AbortSignal): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanUrl = url.trim();
+    if (!parseSshUrl(cleanUrl)) {
+      throw new CliError("Not a valid SSH URL such as git@github.com:owner/repo.git", 400, "invalid_input");
+    }
     const remoteName = remoteNameForUrl(cleanUrl);
-    const exists = await this.runGit(["remote", "get-url", remoteName], { gitDir: dir, signal, allowFail: true });
+    const exists = await this.runGit(["remote", "get-url", "--", remoteName], { gitDir: dir, signal, allowFail: true });
     if (exists.exitCode === 0) {
-      await this.runGit(["remote", "set-url", remoteName, cleanUrl], { gitDir: dir, signal });
+      await this.runGit(["remote", "set-url", "--", remoteName, cleanUrl], { gitDir: dir, signal });
     } else {
-      await this.runGit(["remote", "add", remoteName, cleanUrl], { gitDir: dir, signal });
+      await this.runGit(["remote", "add", "--", remoteName, cleanUrl], { gitDir: dir, signal });
     }
     const meta = await this.readRepoMeta(dir, owner, name, signal);
     const existing = meta.mirror_links.find((l) => l.url === cleanUrl);
@@ -2011,7 +2066,7 @@ export class LiveGitBackend implements GitBackend {
   async removeMirrorLink(owner: string, name: string, url: string, _actor: string, signal?: AbortSignal): Promise<void> {
     const dir = this.ensureRepoExists(owner, name);
     const cleanUrl = url.trim();
-    await this.runGit(["remote", "remove", remoteNameForUrl(cleanUrl)], { gitDir: dir, signal, allowFail: true });
+    await this.runGit(["remote", "remove", "--", remoteNameForUrl(cleanUrl)], { gitDir: dir, signal, allowFail: true });
     const meta = await this.readRepoMeta(dir, owner, name, signal);
     meta.mirror_links = meta.mirror_links.filter((l) => l.url !== cleanUrl);
     await this.writeRepoMeta(dir, meta, signal);
@@ -2026,7 +2081,7 @@ export class LiveGitBackend implements GitBackend {
       let ok = true;
       let errMsg = "";
       if (link.mode === "pull" || link.mode === "two-way") {
-        const fetched = await this.runGit(["fetch", remoteName, "+refs/heads/*:refs/heads/*"], {
+        const fetched = await this.runGit(["fetch", "--", remoteName, "+refs/heads/*:refs/heads/*"], {
           gitDir: dir,
           env,
           signal,
@@ -2038,7 +2093,7 @@ export class LiveGitBackend implements GitBackend {
         }
       }
       if (ok && (link.mode === "push" || link.mode === "two-way")) {
-        const pushed = await this.runGit(["push", remoteName, "--all"], {
+        const pushed = await this.runGit(["push", "--all", "--", remoteName], {
           gitDir: dir,
           env,
           signal,
@@ -2048,7 +2103,7 @@ export class LiveGitBackend implements GitBackend {
           ok = false;
           errMsg = pushed.stderr.trim() || "git push failed";
         } else {
-          await this.runGit(["push", remoteName, "--tags"], { gitDir: dir, env, signal, allowFail: true });
+          await this.runGit(["push", "--tags", "--", remoteName], { gitDir: dir, env, signal, allowFail: true });
         }
       }
       link.status = ok ? "ok" : "unreachable";
@@ -2083,9 +2138,25 @@ export class LiveGitBackend implements GitBackend {
   }
 
   async trustMirrorHostkey(host: string, keyType: string, fingerprint: string): Promise<void> {
+    const cleanHost = host.trim();
+    const cleanType = keyType.trim();
+    const cleanKey = fingerprint.trim();
+    if (!cleanHost || !cleanType || !cleanKey) throw new CliError("Host, key type, and key are required", 400, "invalid_input");
+    if (/[\r\n\s\0]/.test(cleanHost) || /[\r\n\s\0]/.test(cleanType) || /[\r\n\s\0]/.test(cleanKey)) {
+      throw new CliError("Host key fields must not contain whitespace or control characters", 400, "invalid_input");
+    }
+    if (cleanHost.startsWith("@") || !HOST_NAME_RE.test(cleanHost)) {
+      throw new CliError("Invalid SSH host name", 400, "invalid_input");
+    }
+    if (!HOST_KEY_TYPES.has(cleanType)) {
+      throw new CliError("Unsupported SSH host key type", 400, "invalid_input");
+    }
+    if (!HOST_KEY_BODY_RE.test(cleanKey)) {
+      throw new CliError("Invalid SSH host key payload", 400, "invalid_input");
+    }
     const kh = this.knownHostsPath();
     mkdirSync(this.stateDir, { recursive: true });
-    const line = `${host.trim()} ${keyType.trim()} ${fingerprint.trim()}`;
+    const line = `${cleanHost} ${cleanType} ${cleanKey}`;
     const prev = existsSync(kh) ? readFileSync(kh, "utf8").split(/\r?\n/).filter(Boolean) : [];
     if (!prev.includes(line)) prev.push(line);
     writeFileSync(kh, `${prev.join("\n")}\n`, "utf8");
@@ -2100,12 +2171,11 @@ export class LiveGitBackend implements GitBackend {
       const tmp = mkdtempSync(join(tmpdir(), "rad-init-"));
       try {
         const worktree = join(tmp, name);
-        await this.runGit(["clone", dir, worktree], { signal });
+        await this.runGit(["clone", "--", dir, worktree], { signal });
         const branch = await this.defaultBranchOf(dir, signal);
         await this.runRad(
           [
             "init",
-            worktree,
             "--name",
             name,
             "--description",
@@ -2116,6 +2186,8 @@ export class LiveGitBackend implements GitBackend {
             scope,
             "--public",
             "--no-confirm",
+            "--",
+            worktree,
           ],
           { cwd: worktree, signal },
         );
@@ -2128,11 +2200,11 @@ export class LiveGitBackend implements GitBackend {
 
     if (rid) {
       if (publish) {
-        await this.runRad(["seed", rid, "--scope", scope], { signal });
-        await this.runRad(["publish", rid], { signal, allowFail: true });
-        await this.runRad(["sync", rid, "--announce"], { signal, allowFail: true });
+        await this.runRad(["seed", "--scope", scope, "--", rid], { signal });
+        await this.runRad(["publish", "--", rid], { signal, allowFail: true });
+        await this.runRad(["sync", "--announce", "--", rid], { signal, allowFail: true });
       } else {
-        await this.runRad(["unseed", rid], { signal });
+        await this.runRad(["unseed", "--", rid], { signal });
       }
     }
 
@@ -2262,7 +2334,7 @@ export class LiveGitBackend implements GitBackend {
     if (patch.full_name !== undefined) user.full_name = patch.full_name.trim();
     if (patch.bio !== undefined) user.bio = patch.bio.trim();
     if (patch.location !== undefined) user.location = patch.location.trim();
-    if (patch.website !== undefined) user.website = patch.website.trim();
+    if (patch.website !== undefined) user.website = assertWebsite(patch.website);
     if (patch.radicle_did !== undefined) {
       const clean = (patch.radicle_did ?? "").trim();
       if (clean && !RADICLE_DID_RE.test(clean)) throw new CliError("Invalid Radicle DID", 400, "invalid_input");
@@ -2378,7 +2450,7 @@ export class LiveGitBackend implements GitBackend {
     if (!org) throw new CliError(`Organization ${orgName} not found`, 404, "not_found");
     if (patch.full_name !== undefined) org.full_name = patch.full_name.trim();
     if (patch.description !== undefined) org.description = patch.description.trim();
-    if (patch.website !== undefined) org.website = patch.website.trim();
+    if (patch.website !== undefined) org.website = assertWebsite(patch.website);
     if (patch.visibility !== undefined) org.visibility = patch.visibility;
     this.writeOrgs(orgs);
   }

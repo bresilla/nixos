@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import type { AuditFn, BaseConfig, CsrfManager, SiteUiAssets } from "../../../lib";
 import {
+  CliError,
   DEFAULT_PORT,
   checkSameOrigin,
   createCsrfManager,
@@ -9,6 +10,11 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  sanitizeDispositionFilename,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import { BesaCliBackend, FixtureVaultBackend, type VaultBackend } from "./backend";
@@ -41,19 +47,13 @@ export interface VaultAppDeps {
 }
 
 function htmlReply(body: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(body, { status, headers });
+  return secureHtmlResponse(body, status, setCookie);
 }
 
 function redirectTo(to: string, flash = ""): Response {
-  const sep = to.includes("?") ? "&" : "?";
-  const loc = flash ? `${to}${sep}msg=${encodeURIComponent(flash)}` : to;
+  const safeTo = safeRedirectPath(to, "/");
+  const sep = safeTo.includes("?") ? "&" : "?";
+  const loc = flash ? `${safeTo}${sep}msg=${encodeURIComponent(flash)}` : safeTo;
   return new Response(null, {
     status: 303,
     headers: {
@@ -64,8 +64,19 @@ function redirectTo(to: string, flash = ""): Response {
   });
 }
 
+function safeErrorFlash(err: unknown): string {
+  if (err instanceof CliError) {
+    if (err.kind === "invalid_input" || err.kind === "not_found" || err.kind === "unauthorized") {
+      return `Error: ${err.message.replace(/[\r\n]+/g, " ").slice(0, 140)}`;
+    }
+    if (err.kind === "unavailable") return "Error: Vault backend unavailable";
+    return "Error: Vault operation failed";
+  }
+  return "Error: Vault operation failed";
+}
+
 async function readForm(req: Request): Promise<Record<string, string>> {
-  const text = (await req.text()).slice(0, 131_072);
+  const text = await readBoundedText(req, 131_072);
   const params = new URLSearchParams(text);
   const out: Record<string, string> = {};
   for (const [k, v] of params.entries()) out[k] = v;
@@ -77,7 +88,7 @@ function decodeSegments(raw: string): string {
     raw
       .split("/")
       .filter(Boolean)
-      .map((s) => decodeURIComponent(s))
+      .map((s) => safeDecodeSegment(s))
       .join("/"),
   );
 }
@@ -145,21 +156,6 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
           return htmlReply(renderPasskeysPage(ctx, snap, { group, q, level }), 200, csrfState.setCookie);
         }
 
-        const pkExport = /^\/passkeys\/([^/]+)\/export$/.exec(path);
-        if (pkExport) {
-          const id = decodeURIComponent(pkExport[1]!);
-          const payload = await deps.backend.exportPasskey(id, req.signal);
-          logAudit("passkey.export", { id });
-          return new Response(payload, {
-            status: 200,
-            headers: {
-              "content-type": "application/json; charset=utf-8",
-              "content-disposition": `attachment; filename="passkey-${id.slice(0, 12)}.json"`,
-              "cache-control": "no-store",
-            },
-          });
-        }
-
         if (path === "/recipients") {
           const snap = await deps.backend.snapshot(req.signal);
           return htmlReply(renderRecipientsPage(ctx, snap), 200, csrfState.setCookie);
@@ -174,12 +170,12 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
       }
 
       if (req.method === "POST") {
-        const expectedHost = new URL(deps.origin ?? url.origin).host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Cross-origin POST rejected."), 403);
         }
         const form = await readForm(req);
-        if (!csrf.verify(req, identity.user, form.csrf ?? "")) {
+        if (!csrf.verify(req, identity.user, form.csrf ?? "", secure)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Invalid or missing CSRF token."), 403);
         }
 
@@ -196,6 +192,8 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
           }
 
           if (path === "/passwords/add") {
+            const replace = form.replace === "1";
+            if (replace && !admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const name = normalizePath(form.name ?? "");
             const level = clampLevel(form.level);
             await deps.backend.savePassword(
@@ -205,15 +203,17 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
                 username: form.username?.trim(),
                 url: form.url?.trim(),
                 level,
-                replace: form.replace === "1",
+                replace,
               },
               req.signal,
             );
-            logAudit("password.save", { path: name, level, replace: form.replace === "1" });
+            logAudit("password.save", { path: name, level, replace });
             return redirectTo(`/passwords/${encodePathSegments(name)}`, `Saved ${name}`);
           }
 
           if (path === "/passwords/generate") {
+            const replace = form.replace === "1";
+            if (replace && !admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const name = normalizePath(form.name ?? "");
             const level = clampLevel(form.level);
             const length = Number(form.length || 28);
@@ -225,7 +225,7 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
                 username: form.username?.trim(),
                 url: form.url?.trim(),
                 level,
-                replace: form.replace === "1",
+                replace,
               },
               req.signal,
             );
@@ -234,22 +234,27 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
           }
 
           if (path === "/passwords/move") {
+            const replace = form.replace === "1";
+            if (replace && !admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const src = normalizePath(form.src ?? "");
             const dst = normalizePath(form.dst ?? "");
-            await deps.backend.movePassword(src, dst, form.replace === "1", req.signal);
+            await deps.backend.movePassword(src, dst, replace, req.signal);
             logAudit("password.move", { src, dst });
             return redirectTo(`/passwords/${encodePathSegments(dst)}`, `Moved ${src} → ${dst}`);
           }
 
           if (path === "/passwords/copy") {
+            const replace = form.replace === "1";
+            if (replace && !admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const src = normalizePath(form.src ?? "");
             const dst = normalizePath(form.dst ?? "");
-            await deps.backend.copyPassword(src, dst, form.replace === "1", req.signal);
+            await deps.backend.copyPassword(src, dst, replace, req.signal);
             logAudit("password.copy", { src, dst });
             return redirectTo(`/passwords/${encodePathSegments(dst)}`, `Copied ${src} → ${dst}`);
           }
 
           if (path === "/passwords/level") {
+            if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const selector = normalizePath(form.selector ?? "");
             const level = clampLevel(form.level);
             await deps.backend.setPasswordLevel(selector, level, req.signal);
@@ -265,6 +270,25 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
             return redirectTo("/", `Deleted ${selector}`);
           }
 
+          const pkExport = /^\/passkeys\/([^/]+)\/export$/.exec(path);
+          if (pkExport) {
+            if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
+            const id = safeDecodeSegment(pkExport[1]!);
+            const payload = await deps.backend.exportPasskey(id, req.signal);
+            logAudit("passkey.export", { id });
+            const filename = sanitizeDispositionFilename(`passkey-${id.slice(0, 12)}.json`, "passkey.json");
+            return new Response(payload, {
+              status: 200,
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "content-disposition": `attachment; filename="${filename}"`,
+                "x-frame-options": "DENY",
+                "x-content-type-options": "nosniff",
+                "cache-control": "no-store",
+              },
+            });
+          }
+
           if (path === "/passkeys/move") {
             const selector = (form.selector ?? "").trim();
             const group = normalizePath(form.group ?? "");
@@ -274,6 +298,7 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
           }
 
           if (path === "/passkeys/level") {
+            if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", VAULT_ADMINS_ONLY), 403);
             const selector = (form.selector ?? "").trim();
             const level = clampLevel(form.level);
             await deps.backend.setPasskeyLevel(selector, level, req.signal);
@@ -328,7 +353,7 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
               req.signal,
             );
             logAudit("vault.sync", { mode, ok: st.ok });
-            return redirectTo("/ops", st.ok ? `Sync (${mode}) finished` : `Sync failed: ${st.output.slice(0, 120)}`);
+            return redirectTo("/ops", st.ok ? `Sync (${mode}) finished` : "Sync failed (check sync status)");
           }
 
           if (path === "/ops/tpm-selftest") {
@@ -348,7 +373,6 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
 
           return htmlReply(renderMessagePage(ctx, "not found", "Unknown action."), 404);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
           const back = path.startsWith("/passkeys")
             ? "/passkeys"
             : path.startsWith("/recipients")
@@ -356,7 +380,7 @@ export function createVaultApp(deps: VaultAppDeps): (req: Request) => Promise<Re
               : path.startsWith("/ops")
                 ? "/ops"
                 : "/";
-          return redirectTo(back, `Error: ${msg}`);
+          return redirectTo(back, safeErrorFlash(err));
         }
       }
 
@@ -372,6 +396,7 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: VaultBackend =
     config.mode === "live" ? new BesaCliBackend() : new FixtureVaultBackend(config.fixturesDir);
-  const handler = createVaultApp({ config, assets, backend });
+  const origin = process.env.VAULT_ORIGIN || (process.env.VAULT_DOMAIN ? `https://${process.env.VAULT_DOMAIN}` : undefined);
+  const handler = createVaultApp({ config, assets, backend, origin });
   serveWebApp(config, handler);
 }

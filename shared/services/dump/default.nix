@@ -111,9 +111,8 @@ in {
         wantedBy = [ "timers.target" ];
         timerConfig = { OnCalendar = "hourly"; Persistent = true; };
       };
-      # The targets' host keys, for btrbk's SSH too; the manager writes the file.
       programs.ssh.extraConfig = ''
-        Match all
+        Match user root
         Include ${home}/ssh_config
       '';
     })
@@ -156,6 +155,13 @@ in {
           ProtectSystem = "strict";
           ReadWritePaths = [ "/var/lib/dump" "/var/lib/status" ];
           ProtectHome = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          RestrictNamespaces = true;
+          LockPersonality = true;
           NoNewPrivileges = true;
         };
       };

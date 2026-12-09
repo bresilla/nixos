@@ -9,6 +9,11 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  sanitizeDispositionFilename,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import { FixtureNetBackend, InnernetServerBackend, NetCliBackend, type NetBackend } from "./backend";
@@ -36,34 +41,25 @@ export interface NetAppDeps {
   audit?: AuditFn;
 }
 
-function htmlReply(body: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(body, { status, headers });
-}
-
 function textDownload(content: string, filename: string): Response {
   return new Response(content, {
     status: 200,
     headers: {
       "content-type": "text/plain; charset=utf-8",
-      "content-disposition": `attachment; filename="${filename}"`,
+      "content-disposition": `attachment; filename="${sanitizeDispositionFilename(filename, "export.txt")}"`,
+      "x-content-type-options": "nosniff",
       "cache-control": "no-store",
     },
   });
 }
 
 function redirectNet(net: string, to: string, flash = ""): Response {
+  const target = safeRedirectPath(`/${encodeURIComponent(net)}${to}`, "/");
   const qs = flash ? `?msg=${encodeURIComponent(flash)}` : "";
   return new Response(null, {
     status: 303,
     headers: {
-      location: `/${encodeURIComponent(net)}${to}${qs}`,
+      location: `${target}${qs}`,
       "x-frame-options": "DENY",
       "cache-control": "no-store",
     },
@@ -81,7 +77,7 @@ function parseNetPath(pathname: string, nets: readonly string[]): { known: boole
 }
 
 async function readForm(req: Request): Promise<Record<string, string>> {
-  const text = (await req.text()).slice(0, 16_384);
+  const text = await readBoundedText(req, 16_384);
   const params = new URLSearchParams(text);
   const out: Record<string, string> = {};
   for (const [k, v] of params.entries()) out[k] = v.trim();
@@ -95,7 +91,8 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
     deps.config,
     async ({ req, url, identity, audit }) => {
       const admin = isAdmin(identity, "net_admin");
-      const secure = (deps.origin ?? url.origin).startsWith("https:");
+      const expectedOrigin = deps.origin ?? url.origin;
+      const secure = expectedOrigin.startsWith("https:");
       const nets = deps.backend.networks();
       const { known, net, subPath } = parseNetPath(url.pathname, nets);
       const flash = url.searchParams.get("msg") ?? "";
@@ -112,11 +109,11 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
 
       if (req.method === "GET") {
         if (!admin) {
-          return htmlReply(renderMessagePage(ctx, "sign in", ADMINS_ONLY), 403);
+          return secureHtmlResponse(renderMessagePage(ctx, "sign in", ADMINS_ONLY), 403);
         }
         if (!known) {
           if (url.pathname === "/") return redirectNet(net, "/", flash);
-          return htmlReply(renderMessagePage(ctx, "not found", "not found"), 404, csrfState.setCookie);
+          return secureHtmlResponse(renderMessagePage(ctx, "not found", "not found"), 404, csrfState.setCookie);
         }
         try {
           const snap = await deps.backend.snapshot(net, req.signal);
@@ -132,12 +129,12 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
               group: url.searchParams.get("group") || undefined,
               sort: (url.searchParams.get("sort") as PeerFilter["sort"]) || "ip",
             };
-            return htmlReply(renderPeersPage(ctx, snap, filter), 200, csrfState.setCookie);
+            return secureHtmlResponse(renderPeersPage(ctx, snap, filter), 200, csrfState.setCookie);
           }
-          if (subPath === "/-/new") return htmlReply(renderNewPeerPage(ctx, snap), 200, csrfState.setCookie);
-          if (subPath === "/-/groups") return htmlReply(renderGroupsPage(ctx, snap), 200, csrfState.setCookie);
+          if (subPath === "/-/new") return secureHtmlResponse(renderNewPeerPage(ctx, snap), 200, csrfState.setCookie);
+          if (subPath === "/-/groups") return secureHtmlResponse(renderGroupsPage(ctx, snap), 200, csrfState.setCookie);
           if (subPath === "/-/access") {
-            return htmlReply(
+            return secureHtmlResponse(
               renderAccessPage(ctx, snap, {
                 from: url.searchParams.get("from") || undefined,
                 to: url.searchParams.get("to") || undefined,
@@ -146,32 +143,31 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
               csrfState.setCookie,
             );
           }
-          if (subPath === "/-/topology") return htmlReply(renderTopologyPage(ctx, snap), 200, csrfState.setCookie);
-          if (subPath === "/-/ops") return htmlReply(renderOpsPage(ctx, snap), 200, csrfState.setCookie);
+          if (subPath === "/-/topology") return secureHtmlResponse(renderTopologyPage(ctx, snap), 200, csrfState.setCookie);
+          if (subPath === "/-/ops") return secureHtmlResponse(renderOpsPage(ctx, snap), 200, csrfState.setCookie);
 
           const peerMatch = subPath.match(/^\/-\/peer\/([^/]+)$/);
           if (peerMatch) {
-            const name = decodeURIComponent(peerMatch[1]);
+            const name = safeDecodeSegment(peerMatch[1]);
             const peer = snap.peers.find((p) => p.name === name);
-            if (!peer) return htmlReply(renderMessagePage(ctx, "not found", `no peer named ${name}`), 404, csrfState.setCookie);
-            return htmlReply(renderPeerDetailPage(ctx, snap, peer), 200, csrfState.setCookie);
+            if (!peer) return secureHtmlResponse(renderMessagePage(ctx, "not found", `no peer named ${name}`), 404, csrfState.setCookie);
+            return secureHtmlResponse(renderPeerDetailPage(ctx, snap, peer), 200, csrfState.setCookie);
           }
 
-          return htmlReply(renderMessagePage(ctx, "not found", "not found"), 404, csrfState.setCookie);
+          return secureHtmlResponse(renderMessagePage(ctx, "not found", "not found"), 404, csrfState.setCookie);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          return htmlReply(renderMessagePage(ctx, "not ready", `innernet is not ready: ${msg}`), 503, csrfState.setCookie);
+          return secureHtmlResponse(renderMessagePage(ctx, "not ready", `innernet is not ready: ${msg}`), 503, csrfState.setCookie);
         }
       }
 
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        if (!checkSameOrigin(req, expectedOrigin)) {
           return redirectNet(net, "/", "cross-origin request rejected");
         }
 
         const form = await readForm(req);
-        if (!known || !admin || !csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!known || !admin || !csrf.verify(req, identity.user, form.csrf || "", secure)) {
           return redirectNet(net, "/", ADMINS_ONLY);
         }
 
@@ -193,11 +189,11 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
             const invite = await deps.backend.addPeer(net, { name, group, ip, expires, admin: isPeerAdmin }, req.signal);
             audit({ action: "peer.add", resource: `${net}/${name}`, actor: identity.user, group, ip, admin: isPeerAdmin, outcome: "ok" });
             const snap = await deps.backend.snapshot(net, req.signal);
-            return htmlReply(renderNewPeerPage({ ...ctx, flash: `invited ${name}` }, snap, invite, name), 200, csrfState.setCookie);
+            return secureHtmlResponse(renderNewPeerPage({ ...ctx, flash: `invited ${name}` }, snap, invite, name), 200, csrfState.setCookie);
           }
 
           if (segments.length === 3 && segments[0] === "peer") {
-            const peerName = decodeURIComponent(segments[1]);
+            const peerName = safeDecodeSegment(segments[1]);
             const op = segments[2];
             if (op === "rename") {
               const nextName = form.new || "";
@@ -222,7 +218,7 @@ export function createNetApp(deps: NetAppDeps): (req: Request) => Promise<Respon
           }
 
           if (segments.length === 3 && segments[0] === "group") {
-            const groupName = decodeURIComponent(segments[1]);
+            const groupName = safeDecodeSegment(segments[1]);
             const op = segments[2];
             if (op === "rename") {
               const nextName = form.new || "";

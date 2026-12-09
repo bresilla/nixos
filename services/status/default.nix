@@ -54,11 +54,25 @@ in
         ReadWritePaths = [ "/var/lib/dump" ];
         NoNewPrivileges = true;
         PrivateTmp = true;
+        PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
+        UMask = "0077";
       };
     };
 
@@ -75,15 +89,15 @@ in
           }
         }''}
         ${import ../headers.nix}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
@@ -117,13 +131,14 @@ in
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_status_login"; secure = true; expire = "24h0m0s"; };
+      cookie = { name = "_status_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = "status_role";
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

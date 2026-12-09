@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "../../../lib";
-import { RcCliBackend } from "../src/backend";
+import { McCliBackend, RcCliBackend } from "../src/backend";
 
 function makeMockRc() {
   const dir = mkdtempSync(join(tmpdir(), "storage-rc-mock-"));
@@ -242,8 +242,48 @@ describe("apps/storage RcCliBackend", () => {
       expect(calls).toContain("object move storage/backups/copy.txt storage/backups/moved.txt");
       expect(calls).toContain("tag set storage/backups/moved.txt env=prod&tier=hot");
       expect(calls).toContain("object share storage/backups/README.txt --expire 1h --upload --json --no-color --no-progress");
+      expect(calls).toContain("admin user add --json --no-color --no-progress -- storage ci-bot super-secret-value");
+      expect(calls).toContain("admin policy create --json --no-color --no-progress -- storage custom-ro");
     } finally {
       rmSync(mock.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects CLI flag injection, invalid IAM names, and path traversal in RcCliBackend and McCliBackend", async () => {
+    const rc = new RcCliBackend({ bin: "/bin/true", alias: "storage" });
+    const mc = new McCliBackend({ bin: "/bin/true", alias: "storage" });
+
+    const expectBad = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+        throw new Error("expected CliError 400");
+      } catch (err) {
+        expect(err).toBeInstanceOf(CliError);
+        expect((err as CliError).statusCode).toBe(400);
+      }
+    };
+
+    for (const backend of [rc, mc]) {
+      await expectBad(() => backend.removeGroupMembers("devs", ["--force"]));
+      await expectBad(() => backend.addLifecycleRule("backups", { prefix: "--evil", expiryDays: 7 }));
+      await expectBad(() => backend.addLifecycleRule("backups", { prefix: "bad\nprefix", expiryDays: 7 }));
+      await expectBad(() => backend.setObjectTags("backups", "README.txt", { "-flag": "ok" }));
+      await expectBad(() => backend.setObjectTags("backups", "README.txt", { env: "-flag" }));
+      await expectBad(() => backend.addAccessUser("ci-bot", "-leading-dash-secret"));
+      await expectBad(() => backend.createAccessKey({ accessKey: "ci-key-1", secretKey: "-leading-dash-secret" }));
+      await expectBad(() => backend.createPolicy("../escape", '{"Version":"2012-10-17","Statement":[]}'));
+      await expectBad(() => backend.createPolicy("good-name", "not-json"));
+      await expectBad(() => backend.setAccessUserStatus("--evil", false));
+      await expectBad(() => backend.removeAccessUser("--evil"));
+      await expectBad(() => backend.attachPolicy("--evil", { user: "alice" }));
+      await expectBad(() => backend.detachPolicy("readwrite", { user: "--evil" }));
+      await expectBad(() => backend.getPolicy("../etc/passwd"));
+      await expectBad(() => backend.removePolicy("--evil"));
+      await expectBad(() => backend.addGroup("--evil", []));
+      await expectBad(() => backend.setGroupStatus("--evil", true));
+      await expectBad(() => backend.removeGroup("--evil"));
+      await expectBad(() => backend.addGroupMembers("devs", ["--evil"]));
+      await expectBad(() => backend.removeAccessKey("--evil"));
     }
   });
 });

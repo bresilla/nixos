@@ -1,4 +1,4 @@
-import { dot, escapeHtml, pill, type State } from "../../../../lib";
+import { dot, escapeHtml, pill, safeHttpUrl, type State } from "../../../../lib";
 import { parseRepositoryBook } from "../markdown";
 import {
   folderHref,
@@ -545,7 +545,7 @@ function renderNamespaceMain(
     `<form method="get" action="${formAction}" class="inline ghost-selects">` +
     (q ? `<input type="hidden" name="q" value="${e(q)}">` : "") +
     (depth === "direct" ? `<input type="hidden" name="depth" value="direct">` : "") +
-    `<select name="sort" aria-label="Sort repositories" onchange="this.form.submit()">` +
+    `<select name="sort" aria-label="Sort repositories" data-autosubmit="1">` +
     `<option value="updated"${sort === "updated" ? " selected" : ""}>Sort: Updated</option>` +
     `<option value="stars"${sort === "stars" ? " selected" : ""}>Sort: Stars</option>` +
     `<option value="name"${sort === "name" ? " selected" : ""}>Sort: Name</option>` +
@@ -902,7 +902,7 @@ export function renderExplorePage(
     `</form>` +
     `<form method="get" action="/explore/repos" class="inline ghost-selects">` +
     (filter.q ? `<input type="hidden" name="q" value="${e(filter.q)}">` : "") +
-    `<select name="kind" aria-label="Filter repositories" onchange="this.form.submit()">` +
+    `<select name="kind" aria-label="Filter repositories" data-autosubmit="1">` +
     `<option value="all"${filter.kind === "all" ? " selected" : ""}>Filter (${counts.all})</option>` +
     `<option value="mirrored"${filter.kind === "mirrored" ? " selected" : ""}>Mirrored (${counts.mirrored})</option>` +
     `<option value="radicle"${filter.kind === "radicle" ? " selected" : ""}>Radicle (${counts.radicle})</option>` +
@@ -911,7 +911,7 @@ export function renderExplorePage(
       ? `<option value="private"${filter.kind === "private" ? " selected" : ""}>Private (${counts.private})</option>`
       : "") +
     `</select>` +
-    `<select name="sort" aria-label="Sort repositories" onchange="this.form.submit()">` +
+    `<select name="sort" aria-label="Sort repositories" data-autosubmit="1">` +
     `<option value="updated"${filter.sort === "updated" ? " selected" : ""}>Sort: Updated</option>` +
     `<option value="stars"${filter.sort === "stars" ? " selected" : ""}>Sort: Stars</option>` +
     `<option value="name"${filter.sort === "name" ? " selected" : ""}>Sort: Name</option>` +
@@ -1142,7 +1142,7 @@ export function renderOrgsPage(ctx: ViewContext, snap: GitSnapshot): string {
     `</form>` +
     `<form method="get" action="/orgs" class="inline ghost-selects">` +
     (orgQ ? `<input type="hidden" name="q" value="${e(orgQ)}">` : "") +
-    `<select name="sort" aria-label="Sort organizations" onchange="this.form.submit()">` +
+    `<select name="sort" aria-label="Sort organizations" data-autosubmit="1">` +
     `<option value="name"${orgSort === "name" ? " selected" : ""}>Sort: Name</option>` +
     `<option value="repos"${orgSort === "repos" ? " selected" : ""}>Sort: Repositories</option>` +
     `</select>` +
@@ -1210,8 +1210,8 @@ export function renderOrgDetailPage(
     (org.visibility !== "public" ? pill("none", org.visibility) : "") +
     `</div>` +
     (org.description ? `<p class="org-band-desc">${e(org.description)}</p>` : "") +
-    (org.website
-      ? `<div class="flex-item-meta"><span>${gitIcon("link", 13)}<a href="${e(org.website)}" target="_blank" rel="noreferrer noopener">${e(org.website)}</a></span></div>`
+    (safeHttpUrl(org.website)
+      ? `<div class="flex-item-meta"><span>${gitIcon("link", 13)}<a href="${e(safeHttpUrl(org.website))}" target="_blank" rel="noreferrer noopener">${e(safeHttpUrl(org.website))}</a></span></div>`
       : "") +
     `</div>` +
     `</div>` +
@@ -1332,8 +1332,8 @@ export function renderUserProfilePage(
     `</div>` +
     `<div class="profile-divider-list">` +
     (user.location ? `<div class="profile-meta-row">${gitIcon("pin", 14)}<span>${e(user.location)}</span></div>` : "") +
-    (user.website
-      ? `<div class="profile-meta-row">${gitIcon("link", 14)}<a href="${e(user.website)}" target="_blank" rel="noreferrer noopener">${e(user.website)}</a></div>`
+    (safeHttpUrl(user.website)
+      ? `<div class="profile-meta-row">${gitIcon("link", 14)}<a href="${e(safeHttpUrl(user.website))}" target="_blank" rel="noreferrer noopener">${e(safeHttpUrl(user.website))}</a></div>`
       : "") +
     radicleRow +
     `<div class="profile-meta-row">${gitIcon("calendar", 14)}<span>Joined on ${e(fmtWhen(user.created_at).slice(0, 10))}</span></div>` +

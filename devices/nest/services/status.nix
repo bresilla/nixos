@@ -75,5 +75,5 @@ in {
     };
   };
   systemd.tmpfiles.rules = [ "d ${reports} 0755 root root -" ];
-  networking.firewall.interfaces.enp1s0.allowedTCPPorts = [ 9101 ];
+  networking.firewall.extraInputRules = ''iifname "enp1s0" ip saddr ${link.hive} tcp dport 9101 accept'';
 }

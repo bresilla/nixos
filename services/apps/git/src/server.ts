@@ -10,6 +10,11 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  sanitizeDispositionFilename,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import { buildTarGz, buildZip } from "./archive";
@@ -20,7 +25,10 @@ import {
   normalizeNamespace,
   repoActionHref,
   repoHref,
+  rootOwnerOf,
   splitNamespace,
+  type GitOrg,
+  type GitRepo,
   type GitSnapshot,
   type IssuedTokenResult,
   type MirrorMode,
@@ -60,19 +68,75 @@ export interface GitAppDeps {
 }
 
 function htmlReply(body: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(body, { status, headers });
+  return secureHtmlResponse(body, status, setCookie);
 }
 
 function safeBack(raw: string | undefined, fallback: string): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return fallback;
-  return raw;
+  return safeRedirectPath(raw, fallback);
+}
+
+export function canAdminOrg(_snap: GitSnapshot, org: GitOrg, user: string | null, admin: boolean): boolean {
+  if (!user) return false;
+  if (admin) return true;
+  const u = user.toLowerCase();
+  return org.teams.some(
+    (t) =>
+      (t.permission === "admin" || t.name.toLowerCase() === "owners") &&
+      t.members.some((m) => m.toLowerCase() === u),
+  );
+}
+
+export function canReadRepo(snap: GitSnapshot, repo: GitRepo, user: string | null, admin: boolean): boolean {
+  if (!repo.private) return true;
+  if (!user) return false;
+  if (admin) return true;
+  const u = user.toLowerCase();
+  const rootOwner = rootOwnerOf(repo.owner).toLowerCase();
+  if (rootOwner === u || repo.owner.toLowerCase() === u) return true;
+  if (repo.collaborators.some((c) => c.username.toLowerCase() === u)) return true;
+  const org = snap.orgs.find((o) => o.name.toLowerCase() === rootOwner);
+  if (
+    org &&
+    (org.members.some((m) => m.toLowerCase() === u) ||
+      org.teams.some((t) => t.members.some((m) => m.toLowerCase() === u)))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function canAdminRepo(snap: GitSnapshot, repo: GitRepo, user: string | null, admin: boolean): boolean {
+  if (!user) return false;
+  if (admin) return true;
+  const u = user.toLowerCase();
+  const rootOwner = rootOwnerOf(repo.owner).toLowerCase();
+  if (rootOwner === u || repo.owner.toLowerCase() === u) return true;
+  if (repo.collaborators.some((c) => c.username.toLowerCase() === u && c.permission === "admin")) return true;
+  const org = snap.orgs.find((o) => o.name.toLowerCase() === rootOwner);
+  if (org && canAdminOrg(snap, org, user, admin)) return true;
+  return false;
+}
+
+function filterSnapshotForCaller(rawSnap: GitSnapshot, user: string | null, admin: boolean): GitSnapshot {
+  if (admin) return rawSnap;
+  const u = user?.toLowerCase() ?? "";
+  const visibleRepos = rawSnap.repos
+    .filter((r) => canReadRepo(rawSnap, r, user, false))
+    .map((r) => (canAdminRepo(rawSnap, r, user, false) ? r : { ...r, webhooks: [], deploy_keys: [] }));
+  const visibleRepoKeys = new Set(visibleRepos.map((r) => `${r.owner.toLowerCase()}/${r.name.toLowerCase()}`));
+  return {
+    ...rawSnap,
+    users: rawSnap.users.map((entry) =>
+      u && entry.username.toLowerCase() === u
+        ? entry
+        : { ...entry, email: "", ssh_keys: [], gpg_keys: [], tokens: [] },
+    ),
+    repos: visibleRepos,
+    activity: (rawSnap.activity ?? []).filter((a) =>
+      visibleRepoKeys.has(`${a.repo_owner.toLowerCase()}/${a.repo_name.toLowerCase()}`),
+    ),
+    probes: [],
+  };
 }
 
 const LEGACY_REPO_SEGMENTS = new Set([
@@ -104,7 +168,7 @@ function splitRepoActionPath(path: string): { owner: string; repoName: string; r
   if (sepIdx <= 0) return null;
   const prefix = path.slice(1, sepIdx);
   const rest = path.slice(sepIdx + 3);
-  const segs = prefix.split("/").filter(Boolean).map(decodeURIComponent);
+  const segs = prefix.split("/").filter(Boolean).map(safeDecodeSegment);
   if (segs.length < 2) return null;
   const repoName = segs[segs.length - 1]!;
   const owner = segs.slice(0, -1).join("/");
@@ -131,7 +195,7 @@ function redirectTo(path: string, flash = "", issuedId = ""): Response {
 }
 
 async function readForm(req: Request): Promise<Record<string, string>> {
-  const text = (await req.text()).slice(0, 65_536);
+  const text = await readBoundedText(req, 65_536);
   const params = new URLSearchParams(text);
   const out: Record<string, string> = {};
   for (const [k, v] of params.entries()) out[k] = v.trim();
@@ -147,20 +211,25 @@ function splitCsv(raw: string | undefined): string[] {
 
 export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("git-ui");
-  const issuedStore = new Map<string, { value: IssuedTokenResult; expiresAt: number }>();
+  const issuedStore = new Map<string, { user: string; value: IssuedTokenResult; expiresAt: number }>();
 
-  function stashIssued(value: IssuedTokenResult): string {
+  function stashIssued(user: string, value: IssuedTokenResult): string {
     const id = randomBytes(12).toString("hex");
-    issuedStore.set(id, { value, expiresAt: Date.now() + 120_000 });
+    issuedStore.set(id, { user: user.toLowerCase(), value, expiresAt: Date.now() + 120_000 });
     return id;
   }
 
-  function consumeIssued(id: string | null): IssuedTokenResult | null {
-    if (!id) return null;
+  function consumeIssued(id: string | null, user: string | null): IssuedTokenResult | null {
+    if (!id || !user) return null;
     const entry = issuedStore.get(id);
     if (!entry) return null;
+    if (entry.expiresAt < Date.now()) {
+      issuedStore.delete(id);
+      return null;
+    }
+    if (entry.user !== user.toLowerCase()) return null;
     issuedStore.delete(id);
-    return entry.expiresAt >= Date.now() ? entry.value : null;
+    return entry.value;
   }
 
   return createWebHandler(
@@ -179,37 +248,14 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         csrfToken: csrfState.token,
         here: url.pathname + url.search,
         flash,
-        issued: signedIn ? consumeIssued(url.searchParams.get("issued")) : null,
+        issued: signedIn ? consumeIssued(url.searchParams.get("issued"), identity.user) : null,
       };
 
       const path = url.pathname.replace(/\/+$/, "") || "/";
 
       if (req.method === "GET") {
         const rawSnap = await deps.backend.snapshot(req.signal);
-        const snap: GitSnapshot = signedIn
-          ? rawSnap
-          : (() => {
-              const publicRepoKeys = new Set(
-                rawSnap.repos
-                  .filter((r) => !r.private)
-                  .map((r) => `${r.owner.toLowerCase()}/${r.name.toLowerCase()}`),
-              );
-              return {
-                ...rawSnap,
-                users: rawSnap.users.map((u) => ({
-                  ...u,
-                  email: "",
-                  ssh_keys: [],
-                  gpg_keys: [],
-                  tokens: [],
-                })),
-                repos: rawSnap.repos
-                  .filter((r) => !r.private)
-                  .map((r) => ({ ...r, webhooks: [], deploy_keys: [] })),
-                activity: rawSnap.activity.filter((a) => !a.repo || publicRepoKeys.has(a.repo.toLowerCase())),
-                mirror_probes: [],
-              };
-            })();
+        const snap = filterSnapshotForCaller(rawSnap, identity.user, admin);
 
         if (path === "/") {
           if (!signedIn) {
@@ -268,16 +314,19 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         const orgSettingsMatch = /^\/orgs\/([^/]+)\/settings(?:\/(mirrors|members))?$/.exec(path);
         if (orgSettingsMatch) {
           if (!signedIn) return htmlReply(renderMessagePage(ctx, "sign in", "Sign in to manage organization settings."), 403);
-          const name = decodeURIComponent(orgSettingsMatch[1]!);
+          const name = safeDecodeSegment(orgSettingsMatch[1]!);
           const org = snap.orgs.find((o) => o.name.toLowerCase() === name.toLowerCase());
           if (!org) return htmlReply(renderMessagePage(ctx, "not found", "Organization not found."), 404, csrfState.setCookie);
+          if (!canAdminOrg(rawSnap, org, identity.user, admin)) {
+            return htmlReply(renderMessagePage(ctx, "forbidden", "Organization administrator access required."), 403, csrfState.setCookie);
+          }
           const sub = (orgSettingsMatch[2] as "mirrors" | "members" | undefined) ?? "options";
           return htmlReply(renderOrgSettingsPage(ctx, snap, org, sub), 200, csrfState.setCookie);
         }
 
         const orgMatch = /^\/orgs\/([^/]+)$/.exec(path);
         if (orgMatch) {
-          const name = decodeURIComponent(orgMatch[1]!);
+          const name = safeDecodeSegment(orgMatch[1]!);
           const org = snap.orgs.find((o) => o.name.toLowerCase() === name.toLowerCase());
           if (!org) return htmlReply(renderMessagePage(ctx, "not found", "Organization not found."), 404, csrfState.setCookie);
           const rawTab = url.searchParams.get("tab");
@@ -288,7 +337,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
         const userMatch = /^\/u\/([^/]+)$/.exec(path);
         if (userMatch) {
-          const uname = decodeURIComponent(userMatch[1]!);
+          const uname = safeDecodeSegment(userMatch[1]!);
           const activeFolder = normalizeNamespace(url.searchParams.get("folder") ?? "");
           const org = snap.orgs.find((o) => o.name.toLowerCase() === uname.toLowerCase());
           if (org) {
@@ -313,7 +362,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         const userSettingsMatch = /^\/(?:-|user)\/settings(?:\/(mirrors|keys|tokens))?$/.exec(path);
         if (userSettingsMatch) {
           if (!signedIn) return htmlReply(renderMessagePage(ctx, "sign in", "Sign in to manage user settings."), 403);
-          const user = snap.users.find((u) => u.username.toLowerCase() === identity.user!.toLowerCase()) ?? snap.users[0];
+          const user = snap.users.find((u) => u.username.toLowerCase() === identity.user!.toLowerCase());
           if (!user) return htmlReply(renderMessagePage(ctx, "not found", "User record not found."), 404, csrfState.setCookie);
           const sub = (userSettingsMatch[1] as "mirrors" | "keys" | "tokens" | undefined) ?? "profile";
           return htmlReply(renderUserSettingsPage(ctx, snap, user, sub), 200, csrfState.setCookie);
@@ -343,7 +392,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             return htmlReply(renderMessagePage(ctx, "not found", "Repository not found."), 404, csrfState.setCookie);
           }
         } else if (path !== "/" && !path.startsWith("/-/")) {
-          const segs = path.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
+          const segs = path.slice(1).split("/").filter(Boolean).map(safeDecodeSegment);
           if (segs.length >= 2) {
             const directOwner = segs.slice(0, -1).join("/");
             const directName = segs[segs.length - 1]!;
@@ -357,8 +406,8 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
               const candName = segs[i - 1]!;
               const legacyRepo = findRepoByPath(candOwner, candName);
               if (legacyRepo) {
-                if (legacyRepo.private && !signedIn) {
-                  return htmlReply(renderMessagePage(ctx, "sign in", "This repository is private."), 403);
+                if (!canReadRepo(rawSnap, legacyRepo, identity.user, admin)) {
+                  return htmlReply(renderMessagePage(ctx, signedIn ? "forbidden" : "sign in", "This repository is private."), 403, csrfState.setCookie);
                 }
                 const legacyRest = segs.slice(i).map(encodeURIComponent).join("/");
                 return redirect302(`${repoActionHref(legacyRepo.owner, legacyRepo.name, legacyRest)}${url.search}`);
@@ -368,10 +417,13 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         }
 
         if (matchedRepo) {
-          if (matchedRepo.private && !signedIn) {
-            return htmlReply(renderMessagePage(ctx, "sign in", "This repository is private."), 403);
+          if (!canReadRepo(rawSnap, matchedRepo, identity.user, admin)) {
+            return htmlReply(renderMessagePage(ctx, signedIn ? "forbidden" : "sign in", "This repository is private."), 403, csrfState.setCookie);
           }
-          const repo = deps.backend.hydrateRepo ? await deps.backend.hydrateRepo(matchedRepo, req.signal) : matchedRepo;
+          const hydrated = deps.backend.hydrateRepo ? await deps.backend.hydrateRepo(matchedRepo, req.signal) : matchedRepo;
+          const repo = canAdminRepo(rawSnap, matchedRepo, identity.user, admin)
+            ? hydrated
+            : { ...hydrated, webhooks: [], deploy_keys: [] };
 
           const ref = (url.searchParams.get("ref") ?? "").trim() || repo.default_branch;
           const showTree = url.searchParams.get("tree") === "1";
@@ -404,11 +456,11 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const archiveMatch = /^archive\/([^/]+)\.(tar\.gz|zip)$/.exec(rest);
           if (archiveMatch) {
-            const archiveRef = decodeURIComponent(archiveMatch[1]!);
+            const archiveRef = safeDecodeSegment(archiveMatch[1]!);
             const ext = archiveMatch[2] as "tar.gz" | "zip";
             const safeRef = archiveRef.replace(/[^A-Za-z0-9._-]+/g, "-") || repo.default_branch;
             const rootName = safeRef.startsWith(`${repo.name}-`) ? safeRef : `${repo.name}-${safeRef}`;
-            const fileName = `${rootName}.${ext}`;
+            const fileName = sanitizeDispositionFilename(`${rootName}.${ext}`, `archive.${ext}`);
             const headers = {
               "content-type": ext === "zip" ? "application/zip" : "application/gzip",
               "content-disposition": `attachment; filename="${fileName}"`,
@@ -447,7 +499,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const srcMatch = /^src\/(?:(?:branch|tag|commit)\/)?([^/]+)(?:\/(.*))?$/.exec(rest);
           if (srcMatch) {
-            const srcRef = decodeURIComponent(srcMatch[1]!);
+            const srcRef = safeDecodeSegment(srcMatch[1]!);
             const srcPath = (srcMatch[2] ?? "").replace(/^\/+|\/+$/g, "");
             const viewRepo = await repoForRef(srcRef);
             const exactFile = srcPath ? viewRepo.files.find((f) => f.path === srcPath) : undefined;
@@ -478,7 +530,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const blobMatch = /^(blob|blame)\/(?:(?:branch|tag|commit)\/)?([^/]+)\/(.+)$/.exec(rest);
           if (blobMatch) {
-            const blobRef = decodeURIComponent(blobMatch[2]!);
+            const blobRef = safeDecodeSegment(blobMatch[2]!);
             const viewRepo = await repoForRef(blobRef);
             const file = viewRepo.files.find((f) => f.path === blobMatch[3]);
             if (!file) return htmlReply(renderMessagePage(ctx, "not found", "File not found."), 404, csrfState.setCookie);
@@ -498,7 +550,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const rawMatch = /^raw\/(?:(?:branch|tag|commit)\/)?([^/]+)\/(.+)$/.exec(rest);
           if (rawMatch) {
-            const rawRef = decodeURIComponent(rawMatch[1]!);
+            const rawRef = safeDecodeSegment(rawMatch[1]!);
             const viewRepo = await repoForRef(rawRef);
             const file = viewRepo.files.find((f) => f.path === rawMatch[2]);
             if (!file) return new Response("Not found", { status: 404 });
@@ -512,7 +564,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           if (commitsMatch) {
             return htmlReply(
               renderRepoCodePage(ctx, snap, repo, {
-                ref: commitsMatch[1] ? decodeURIComponent(commitsMatch[1]) : repo.default_branch,
+                ref: commitsMatch[1] ? safeDecodeSegment(commitsMatch[1]) : repo.default_branch,
                 dirPath: "",
                 commitsView: true,
               }),
@@ -523,7 +575,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const commitMatch = /^commit\/([^/]+)$/.exec(rest);
           if (commitMatch) {
-            const sha = decodeURIComponent(commitMatch[1]!);
+            const sha = safeDecodeSegment(commitMatch[1]!);
             const commit = repo.commits.find((c) => c.sha.startsWith(sha));
             if (!commit) return htmlReply(renderMessagePage(ctx, "not found", "Commit not found."), 404, csrfState.setCookie);
             return htmlReply(
@@ -543,7 +595,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           if (compareSpecMatch) {
             let baseBranch = (url.searchParams.get("base") ?? "").trim();
             let headBranch = (url.searchParams.get("head") ?? "").trim();
-            const spec = compareSpecMatch[1] ? decodeURIComponent(compareSpecMatch[1]) : "";
+            const spec = compareSpecMatch[1] ? safeDecodeSegment(compareSpecMatch[1]) : "";
             if (spec && !baseBranch && !headBranch) {
               const sep = spec.includes("...") ? "..." : spec.includes("..") ? ".." : "";
               if (sep) {
@@ -605,7 +657,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           }
 
           if (rest === "wiki" || rest.startsWith("wiki/") || rest === "book" || rest.startsWith("book/")) {
-            const chapterSlug = rest.includes("/") ? decodeURIComponent(rest.slice(rest.indexOf("/") + 1)) : "";
+            const chapterSlug = rest.includes("/") ? safeDecodeSegment(rest.slice(rest.indexOf("/") + 1)) : "";
             const forceWiki = url.searchParams.get("view") === "pages";
             const wikiSlug = (url.searchParams.get("page") ?? "").trim();
             return htmlReply(renderBookOrWikiPage(ctx, snap, repo, { chapterSlug, forceWiki, wikiSlug }), 200, csrfState.setCookie);
@@ -614,6 +666,9 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           const settingsMatch = /^settings(?:\/(mirrors|radicle|branches|collaborators|hooks|labels))?$/.exec(rest);
           if (settingsMatch) {
             if (!signedIn) return htmlReply(renderMessagePage(ctx, "sign in", "Sign in to manage repository settings."), 403);
+            if (!canAdminRepo(rawSnap, matchedRepo, identity.user, admin)) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "Repository administrator access required."), 403, csrfState.setCookie);
+            }
             const sub = (settingsMatch[1] as "mirrors" | "radicle" | "branches" | "collaborators" | "hooks" | "labels" | undefined) ?? "options";
             return htmlReply(renderRepoSettingsPage(ctx, snap, repo, sub), 200, csrfState.setCookie);
           }
@@ -621,7 +676,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
         // Direct owner, org, or nested folder routes: /:root[/folder/sub...]
         if (path !== "/" && !path.startsWith("/-/")) {
-          const segs = path.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
+          const segs = path.slice(1).split("/").filter(Boolean).map(safeDecodeSegment);
           const root = segs[0]!;
           const subFolder = segs.slice(1).join("/");
           const folderFull = subFolder ? `${root}/${subFolder}` : root;
@@ -654,18 +709,24 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
       if (req.method === "POST") {
         if (!signedIn) return htmlReply(renderMessagePage(ctx, "forbidden", "Sign in required."), 403);
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Cross-origin POST rejected."), 403);
         }
         const form = await readForm(req);
-        if (!csrf.verify(req, identity.user, form.csrf ?? "")) {
+        if (!csrf.verify(req, identity.user, form.csrf ?? "", secure)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Invalid CSRF token."), 403);
         }
 
         const actor = identity.user!;
         const logAudit = (action: string, extra: Record<string, unknown> = {}) =>
           audit({ service: "git", user: actor, action, ...extra });
+
+        let cachedPostSnap: GitSnapshot | null = null;
+        const getPostSnap = async (): Promise<GitSnapshot> => {
+          if (!cachedPostSnap) cachedPostSnap = await deps.backend.snapshot(req.signal);
+          return cachedPostSnap;
+        };
 
         try {
           if (path === "/-/repos/create") {
@@ -718,7 +779,13 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
           const orgOptPost = /^\/orgs\/([^/]+)\/settings\/options$/.exec(path);
           if (orgOptPost) {
-            const orgName = decodeURIComponent(orgOptPost[1]!);
+            const orgName = safeDecodeSegment(orgOptPost[1]!);
+            const postSnap = await getPostSnap();
+            const org = postSnap.orgs.find((o) => o.name.toLowerCase() === orgName.toLowerCase());
+            if (!org) return htmlReply(renderMessagePage(ctx, "not found", "Organization not found."), 404);
+            if (!canAdminOrg(postSnap, org, actor, admin)) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "Organization administrator access required."), 403);
+            }
             const vis = form.visibility === "limited" || form.visibility === "private" ? form.visibility : "public";
             await deps.backend.updateOrg(
               orgName,
@@ -731,21 +798,43 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           }
           const orgMemAdd = /^\/orgs\/([^/]+)\/settings\/members\/add$/.exec(path);
           if (orgMemAdd) {
-            const orgName = decodeURIComponent(orgMemAdd[1]!);
+            const orgName = safeDecodeSegment(orgMemAdd[1]!);
+            const postSnap = await getPostSnap();
+            const org = postSnap.orgs.find((o) => o.name.toLowerCase() === orgName.toLowerCase());
+            if (!org) return htmlReply(renderMessagePage(ctx, "not found", "Organization not found."), 404);
+            if (!canAdminOrg(postSnap, org, actor, admin)) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "Organization administrator access required."), 403);
+            }
             await deps.backend.addOrgMember(orgName, form.username ?? "", actor, req.signal);
             logAudit("org.member.add", { org: orgName, username: form.username });
             return redirectTo(`/orgs/${encodeURIComponent(orgName)}/settings/members`, `Added ${form.username}`);
           }
           const orgMemRm = /^\/orgs\/([^/]+)\/settings\/members\/([^/]+)\/remove$/.exec(path);
           if (orgMemRm) {
-            const orgName = decodeURIComponent(orgMemRm[1]!);
-            await deps.backend.removeOrgMember(orgName, decodeURIComponent(orgMemRm[2]!), actor, req.signal);
+            const orgName = safeDecodeSegment(orgMemRm[1]!);
+            const postSnap = await getPostSnap();
+            const org = postSnap.orgs.find((o) => o.name.toLowerCase() === orgName.toLowerCase());
+            if (!org) return htmlReply(renderMessagePage(ctx, "not found", "Organization not found."), 404);
+            if (!canAdminOrg(postSnap, org, actor, admin)) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "Organization administrator access required."), 403);
+            }
+            await deps.backend.removeOrgMember(orgName, safeDecodeSegment(orgMemRm[2]!), actor, req.signal);
             return redirectTo(`/orgs/${encodeURIComponent(orgName)}/settings/members`, "Removed member");
           }
 
           if (path === "/-/mirrors/namespace") {
-            await deps.backend.setOwnerMirrorNamespace(form.owner || actor, form.namespace ?? "", req.signal);
-            logAudit("mirror.namespace", { owner: form.owner || actor, namespace: form.namespace });
+            const targetOwner = (form.owner || actor).trim();
+            let allowed = admin || targetOwner.toLowerCase() === actor.toLowerCase();
+            if (!allowed) {
+              const postSnap = await getPostSnap();
+              const org = postSnap.orgs.find((o) => o.name.toLowerCase() === targetOwner.toLowerCase());
+              allowed = Boolean(org && canAdminOrg(postSnap, org, actor, admin));
+            }
+            if (!allowed) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "Not authorized to configure mirror namespace for this owner."), 403);
+            }
+            await deps.backend.setOwnerMirrorNamespace(targetOwner, form.namespace ?? "", req.signal);
+            logAudit("mirror.namespace", { owner: targetOwner, namespace: form.namespace });
             return redirectTo(safeBack(form.back, "/-/settings/mirrors"), "Updated default mirror namespace");
           }
 
@@ -797,7 +886,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           if (path === "/-/settings/tokens/create") {
             const issued = await deps.backend.createAccessToken(actor, form.name ?? "", splitCsv(form.scopes), req.signal);
             logAudit("user.token.create", { name: form.name });
-            return redirectTo("/-/settings/tokens", `Generated token ${form.name}`, stashIssued(issued));
+            return redirectTo("/-/settings/tokens", `Generated token ${form.name}`, stashIssued(actor, issued));
           }
           const tokRev = /^\/-\/settings\/tokens\/([^/]+)\/revoke$/.exec(path);
           if (tokRev) {
@@ -813,14 +902,28 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             const legacyPost = /^\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
             if (legacyPost) {
               repoPostMatch = {
-                owner: decodeURIComponent(legacyPost[1]!),
-                repoName: decodeURIComponent(legacyPost[2]!),
+                owner: safeDecodeSegment(legacyPost[1]!),
+                repoName: safeDecodeSegment(legacyPost[2]!),
                 rest: legacyPost[3]!,
               };
             }
           }
           if (repoPostMatch) {
             const { owner, repoName, rest } = repoPostMatch;
+            const postSnap = await getPostSnap();
+            const targetRepo = postSnap.repos.find(
+              (r) => r.owner.toLowerCase() === owner.toLowerCase() && r.name.toLowerCase() === repoName.toLowerCase(),
+            );
+            if (rest === "settings" || rest.startsWith("settings/")) {
+              if (!targetRepo) {
+                return htmlReply(renderMessagePage(ctx, "not found", "Repository not found."), 404);
+              }
+              if (!canAdminRepo(postSnap, targetRepo, actor, admin)) {
+                return htmlReply(renderMessagePage(ctx, "forbidden", "Repository administrator access required."), 403);
+              }
+            } else if (targetRepo && !canReadRepo(postSnap, targetRepo, actor, admin)) {
+              return htmlReply(renderMessagePage(ctx, "forbidden", "This repository is private."), 403);
+            }
             const base = repoHref(owner, repoName);
             const sub = `${base}/-`;
 
@@ -1179,6 +1282,7 @@ if (import.meta.main) {
         ? new GiteaServerBackend()
         : new LiveGitBackend()
       : new FixtureGitBackend(config.fixturesDir);
-  const handler = createGitApp({ config, assets, backend });
+  const origin = process.env.GIT_ORIGIN || (process.env.GIT_DOMAIN ? `https://${process.env.GIT_DOMAIN}` : undefined);
+  const handler = createGitApp({ config, assets, backend, origin });
   serveWebApp(config, handler);
 }

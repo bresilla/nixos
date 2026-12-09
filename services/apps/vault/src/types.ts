@@ -109,9 +109,9 @@ export function normalizePath(raw: string): string {
 
 export function isValidEntryPath(raw: string): boolean {
   const clean = normalizePath(raw);
-  if (!clean || clean.length > 240) return false;
+  if (!clean || clean.length > 240 || clean.startsWith("-")) return false;
   const segs = clean.split("/");
-  return segs.every((s) => s.length > 0 && s !== "." && s !== ".." && !/[\x00-\x1f\x7f]/.test(s));
+  return segs.every((s) => s.length > 0 && s !== "." && s !== ".." && !s.startsWith("-") && !/[\x00-\x1f\x7f]/.test(s));
 }
 
 export function folderOf(path: string): string {

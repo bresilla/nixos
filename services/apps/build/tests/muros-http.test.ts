@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CliError } from "../../../lib";
 import { MurosHttpBackend } from "../src/backend";
 
 describe("apps/build MurosHttpBackend", () => {
@@ -151,9 +152,73 @@ describe("apps/build MurosHttpBackend", () => {
       const adminCalls = calls.filter((c) => c.path.includes("/settings") || c.path.includes("/trigger"));
       expect(adminCalls.every((c) => c.csrf === "csrf-123" && c.user === "bresilla")).toBe(true);
       expect(loggedOut).toBeGreaterThan(0);
+
+      expect(() => backend.saveSecrets({ "../evil": "nope" })).toThrow(CliError);
+
+      const noActorBackend = new MurosHttpBackend({
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        origin: "https://build.bresilla.com",
+      });
+      try {
+        await noActorBackend.triggerRepo("bresilla/eva");
+        throw new Error("expected 403 without actor");
+      } catch (err) {
+        expect(err).toBeInstanceOf(CliError);
+        expect((err as CliError).statusCode).toBe(403);
+      }
     } finally {
       server.stop(true);
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("caps log stream bytes and aborts upstream fetch on cancel", async () => {
+    let upstreamCancelled = false;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/api/v1/jobs/big-job/log") {
+          return new Response("x".repeat(500), { status: 200, headers: { "content-type": "text/plain" } });
+        }
+        if (u.pathname === "/api/v1/jobs/hang-job/log") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("first-chunk\n"));
+            },
+            cancel() {
+              upstreamCancelled = true;
+            },
+          });
+          req.signal.addEventListener("abort", () => {
+            upstreamCancelled = true;
+          });
+          return new Response(stream, { status: 200, headers: { "content-type": "text/plain" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const backend = new MurosHttpBackend({
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        origin: "https://build.bresilla.com",
+        streamMaxBytes: 128,
+        streamTimeoutMs: 5_000,
+      });
+
+      const capped = await new Response(backend.streamJobLog("big-job")).text();
+      expect(capped.length).toBe(128);
+
+      const reader = backend.streamJobLog("hang-job").getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain("first-chunk");
+      await reader.cancel();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(upstreamCancelled).toBe(true);
+    } finally {
+      server.stop(true);
     }
   });
 });

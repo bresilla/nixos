@@ -102,7 +102,7 @@ export function runSlug(run: Pick<RunSummary, "id" | "number">): string {
 
 function postButton(action: string, label: string, cls = "ghost small", confirmMsg = ""): string {
   const e = escapeHtml;
-  const check = confirmMsg ? ` onsubmit="return confirm('${e(confirmMsg)}')"` : "";
+  const check = confirmMsg ? ` data-confirm="${e(confirmMsg)}"` : "";
   return `<form class=inline method=post action="${e(action)}"${check}><button class="${cls}">${e(label)}</button></form>`;
 }
 
@@ -542,7 +542,7 @@ export function renderLogPage(
   });
 
   const followScript = job
-    ? `<script>
+    ? `<script data-site-csp>
       (() => {
         const btn = document.getElementById("follow-btn");
         const pre = document.getElementById("build-log");
@@ -783,7 +783,7 @@ export function renderBuildersPage(
     const foot =
       `<form method=post action="/-/builders/check" class=inline>${hidden}<button class="ghost small">Check</button></form>` +
       `<form method=post action="/-/builders/hostkey" class=inline>${hidden}<button class="ghost small">Fetch host key</button></form>` +
-      `<form method=post action="/-/builders/remove" class=inline onsubmit="return confirm('Remove ${e(name)}?')">${hidden}<button class="danger small">Remove</button></form>${edit}`;
+      `<form method=post action="/-/builders/remove" class=inline data-confirm="Remove ${e(name)}?">${hidden}<button class="danger small">Remove</button></form>${edit}`;
 
     tiles += tile(
       name,

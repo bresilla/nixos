@@ -1,17 +1,18 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { loadBaseConfig, loadSiteUi } from "../../../lib";
 import { FixtureBuildBackend } from "../src/backend";
 import { createLegacyRunMap } from "../src/legacy";
 import { createBuildApp } from "../src/server";
+import { GIT_URL_RE } from "../src/types";
 
 const appRoot = resolve(dirname(import.meta.path), "..");
 
-function makeApp(opts: { auditLog?: Record<string, unknown>[]; legacyDb?: string } = {}) {
-  const config = loadBaseConfig("build", 8091, resolve(appRoot, "fixtures"), {
+function makeApp(opts: { auditLog?: Record<string, unknown>[]; legacyDb?: string; fixturesDir?: string; origin?: string } = {}) {
+  const config = loadBaseConfig("build", 8091, opts.fixturesDir ?? resolve(appRoot, "fixtures"), {
     WEB_MODE: "fixture",
     SITE_UI: process.env.SITE_UI,
   });
@@ -23,6 +24,7 @@ function makeApp(opts: { auditLog?: Record<string, unknown>[]; legacyDb?: string
     assets,
     backend,
     legacyMap,
+    origin: opts.origin,
     audit: (entry) => opts.auditLog?.push(entry),
   });
 }
@@ -234,5 +236,171 @@ describe("apps/build routes", () => {
       "repo.rules_save:ok",
       "builder.test:ok",
     ]);
+  });
+
+  test("fixes GIT_URL_RE precedence and validates caches and builder mutation inputs", async () => {
+    expect(GIT_URL_RE.test("https://git.bresilla.com/bresilla/demo")).toBe(true);
+    expect(GIT_URL_RE.test("ssh://git@git.bresilla.com/bresilla/demo.git")).toBe(true);
+    expect(GIT_URL_RE.test("git@git.bresilla.com:bresilla/demo.git")).toBe(true);
+    expect(GIT_URL_RE.test("https://git.bresilla.com/bresilla/demo;rm -rf /")).toBe(false);
+    expect(GIT_URL_RE.test("https://git.bresilla.com/a/b --evil")).toBe(false);
+    expect(GIT_URL_RE.test("prefix git@git.bresilla.com:bresilla/demo.git")).toBe(false);
+
+    const app = makeApp();
+    const { cookie, token } = await getAdminCsrf(app);
+    const adminHeaders = {
+      "x-forwarded-preferred-username": "bresilla",
+      "x-forwarded-groups": "admin",
+      origin: "http://127.0.0.1:8091",
+      cookie,
+      "content-type": "application/x-www-form-urlencoded",
+    };
+
+    const badCache = await app(
+      new Request("http://127.0.0.1:8091/-/repo/pull_based/termworks/work/caches", {
+        method: "POST",
+        headers: adminHeaders,
+        body: `csrf=${token}&caches=--bad-flag`,
+      }),
+    );
+    expect(badCache.status).toBe(303);
+    expect(badCache.headers.get("location")).toContain("cache%20names");
+
+    const badMachine = await app(
+      new Request("http://127.0.0.1:8091/-/builders/system", {
+        method: "POST",
+        headers: adminHeaders,
+        body: `csrf=${token}&system=x86_64-linux&machine=--evil`,
+      }),
+    );
+    expect(badMachine.status).toBe(303);
+    expect(badMachine.headers.get("location")).toContain("names");
+
+    for (const action of ["remove", "check", "hostkey"]) {
+      const res = await app(
+        new Request(`http://127.0.0.1:8091/-/builders/${action}`, {
+          method: "POST",
+          headers: adminHeaders,
+          body: `csrf=${token}&name=--evil`,
+        }),
+      );
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toContain("names");
+    }
+  });
+
+  test("hides private repos and streams from anonymous users and blocks cross-repo IDOR", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "build-priv-"));
+    try {
+      cpSync(resolve(appRoot, "fixtures"), dir, { recursive: true });
+      const repos = JSON.parse(readFileSync(join(dir, "repos.json"), "utf8")) as Record<string, unknown>[];
+      repos.push({
+        id: "priv-repo-1",
+        owner: "secretorg",
+        name: "vault-ops",
+        url: "https://git.bresilla.com/secretorg/vault-ops",
+        default_branch: "main",
+        enabled: true,
+        private: true,
+        poll_interval: 60,
+        created_at: 1796200943973,
+      });
+      writeFileSync(join(dir, "repos.json"), JSON.stringify(repos, null, 2));
+
+      const runs = JSON.parse(readFileSync(join(dir, "runs.json"), "utf8")) as Record<string, unknown>[];
+      runs.push({
+        id: "priv-run-1",
+        repo_id: "priv-repo-1",
+        branch: "main",
+        commit: "deadbeef01",
+        status: "succeeded",
+        created_at: 1796592145280,
+      });
+      writeFileSync(join(dir, "runs.json"), JSON.stringify(runs, null, 2));
+      writeFileSync(
+        join(dir, "run-priv-run-1.json"),
+        JSON.stringify({
+          run: { id: "priv-run-1", repo_id: "priv-repo-1", branch: "main", commit: "deadbeef01", status: "succeeded", created_at: 1796592145280 },
+          jobs: [{ id: "priv-job-1", run_id: "priv-run-1", attr: "checks.x86_64-linux.secret", system: "x86_64-linux", status: "succeeded" }],
+        }),
+      );
+      writeFileSync(join(dir, "job-priv-job-1.log"), "super-secret-job-log\n");
+      writeFileSync(join(dir, "eval-priv-run-1.log"), "super-secret-eval-log\n");
+
+      const app = makeApp({ fixturesDir: dir });
+
+      const rootAnon = await (await app(new Request("http://127.0.0.1:8091/"))).text();
+      expect(rootAnon).not.toContain("secretorg");
+      expect(rootAnon).not.toContain("vault-ops");
+      expect(rootAnon).not.toContain("priv-run-1");
+
+      const ownerAnon = await (await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/secretorg"))).text();
+      expect(ownerAnon).not.toContain("vault-ops");
+
+      expect((await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/secretorg/vault-ops"))).status).toBe(403);
+      expect((await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/secretorg/vault-ops/priv-run-1"))).status).toBe(403);
+      expect(
+        (await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/secretorg/vault-ops/priv-run-1/log/checks.x86_64-linux.secret"))).status,
+      ).toBe(403);
+      expect((await app(new Request("http://127.0.0.1:8091/-/stream/job/priv-job-1"))).status).toBe(403);
+      expect((await app(new Request("http://127.0.0.1:8091/-/stream/eval/priv-run-1"))).status).toBe(403);
+
+      /* Cross-repo IDOR: run belongs to termworks/work, not bresilla/nixos. */
+      expect((await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/bresilla/nixos/14aad5d7-1505-4b2e-9400-334aae62f27a"))).status).toBe(404);
+      expect(
+        (await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/bresilla/nixos/14aad5d7-1505-4b2e-9400-334aae62f27a/log/release%3A%3Ax86_64-linux.work")))
+          .status,
+      ).toBe(404);
+
+      /* Signed-in user can view private repo and streams. */
+      const userHeaders = { "x-forwarded-preferred-username": "alice", "x-forwarded-groups": "build_users" };
+      expect((await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/secretorg/vault-ops", { headers: userHeaders }))).status).toBe(200);
+      expect((await app(new Request("http://127.0.0.1:8091/-/stream/job/priv-job-1", { headers: userHeaders }))).status).toBe(200);
+      expect((await app(new Request("http://127.0.0.1:8091/-/stream/eval/priv-run-1", { headers: userHeaders }))).status).toBe(200);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("attaches CSP nonce, uses data-confirm instead of inline onsubmit, and bounds POST bodies", async () => {
+    const app = makeApp();
+    const adminHeaders = { "x-forwarded-preferred-username": "bresilla", "x-forwarded-groups": "admin" };
+
+    const logRes = await app(
+      new Request(
+        "http://127.0.0.1:8091/-/repo/pull_based/termworks/work/14aad5d7-1505-4b2e-9400-334aae62f27a/log/release%3A%3Ax86_64-linux.work",
+      ),
+    );
+    const csp = logRes.headers.get("content-security-policy") || "";
+    const nonce = csp.match(/'nonce-([^']+)'/)?.[1] || "";
+    expect(nonce.length).toBeGreaterThan(10);
+    const logHtml = await logRes.text();
+    expect(logHtml).toContain(`<script nonce="${nonce}">`);
+    expect(logHtml).not.toContain("<script>");
+
+    const buildersHtml = await (await app(new Request("http://127.0.0.1:8091/-/builders", { headers: adminHeaders }))).text();
+    expect(buildersHtml).toContain('data-confirm="Remove ');
+    expect(buildersHtml).not.toContain("onsubmit=");
+
+    const repoHtml = await (
+      await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/termworks/work", { headers: adminHeaders }))
+    ).text();
+    expect(repoHtml).toContain('data-confirm="Remove termworks/work?"');
+    expect(repoHtml).not.toContain("onsubmit=");
+
+    const { cookie, token } = await getAdminCsrf(app);
+    const tooBig = await app(
+      new Request("http://127.0.0.1:8091/-/repos/add", {
+        method: "POST",
+        headers: {
+          ...adminHeaders,
+          origin: "http://127.0.0.1:8091",
+          cookie,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `csrf=${token}&url=${"a".repeat(70_000)}`,
+      }),
+    );
+    expect(tooBig.status).toBe(413);
   });
 });

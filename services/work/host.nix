@@ -14,6 +14,8 @@ in {
   config = lib.mkIf cfg.enable {
 
     bresilla.server.containers = [ "work" ];
+    bresilla.server.keep.work = [ "/var/lib/nixos-containers/work/var/lib/work/secrets.json" ];
+    bresilla.server.keepTo.work = "${mnt}/work/config";
     bresilla.server.overlay.sites.${domain} = "${address}:443";
     networking.nat = { enable = true; internalInterfaces = [ "ve-work" ]; };
     bresilla.server.containerNet.work = { host = hostAddress; local = address; };
@@ -36,10 +38,6 @@ in {
         git clone --quiet --mirror "$dst/vault.bundle.new" "$restore"
         git -C "$restore" rev-parse --verify --quiet 'HEAD^{commit}' > /dev/null
         git -C "$restore" fsck --full --no-dangling
-        if [ -f "$state/secrets.json" ]; then
-          install -m 0600 "$state/secrets.json" "$dst/secrets.json.new"
-          mv "$dst/secrets.json.new" "$dst/secrets.json"
-        fi
         mv "$dst/vault.bundle.new" "$dst/vault.bundle"
         find ${mnt}/work/data -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
       '';

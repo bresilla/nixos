@@ -28,7 +28,23 @@ in {
     systemd.services.ca-overlay = {
       requires = [ "container@ca.service" ];
       after = [ "container@ca.service" ];
-      serviceConfig.ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:${toString port}";
+      serviceConfig = {
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:${toString port}";
+        DynamicUser = true;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        CapabilityBoundingSet = "";
+      };
     };
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-ca" ]; };
@@ -42,7 +58,7 @@ in {
         imports = [ ./. ];
         bresilla.services.ca = {
           inherit domain port;
-          allow = [ "*.bresilla.com" ];
+          allow = [ "vault.bresilla.com" "net.bresilla.com" "status.bresilla.com" "work.bresilla.com" ];
           # Before signing for the vault, it checks the vault's own port.
           hosts."vault.bresilla.com" = "10.231.5.2";
           hosts."net.bresilla.com" = "10.20.0.1";

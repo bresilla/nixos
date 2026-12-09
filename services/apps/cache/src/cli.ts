@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PinSource, RawPinRecord } from "./types";
@@ -29,20 +30,27 @@ function strFlag(flags: Record<string, string | boolean>, key: string): string {
 }
 
 function readPins(file: string): Record<string, RawPinRecord> {
-  if (!existsSync(file)) return {};
+  const out: Record<string, RawPinRecord> = Object.create(null);
+  if (!existsSync(file)) return out;
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, RawPinRecord>) : {};
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed as Record<string, RawPinRecord>)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        out[k] = v;
+      }
+    }
+    return out;
   } catch {
-    return {};
+    return out;
   }
 }
 
 function writePins(file: string, pins: Record<string, RawPinRecord>): void {
   mkdirSync(dirname(file), { recursive: true });
-  const sorted: Record<string, RawPinRecord> = {};
+  const sorted: Record<string, RawPinRecord> = Object.create(null);
   for (const k of Object.keys(pins).sort()) sorted[k] = pins[k];
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
   renameSync(tmp, file);
 }

@@ -57,7 +57,7 @@ export const WORK_LINKS: readonly NavLink[] = [
   ["search", "/search", "Search"],
 ];
 
-const EDITOR_SCRIPT = `<script>
+const EDITOR_SCRIPT = `<script data-site-csp>
 (() => {
   document.querySelectorAll('textarea.editor').forEach(t => {
     t.addEventListener('keydown', ev => {
@@ -72,7 +72,10 @@ const EDITOR_SCRIPT = `<script>
     const render = () => {
       if (text.value === last) return;
       last = text.value;
-      fetch('/render', { method: 'POST', body: new URLSearchParams({ text: text.value }), credentials: 'same-origin' })
+      const params = new URLSearchParams({ text: text.value });
+      const csrfInput = text.form && text.form.querySelector('input[name=csrf]');
+      if (csrfInput && csrfInput.value) params.set('csrf', csrfInput.value);
+      fetch('/render', { method: 'POST', body: params, credentials: 'same-origin' })
         .then(r => r.text()).then(h => { out.innerHTML = h; });
     };
     const mode = m => {
@@ -143,7 +146,7 @@ function optionsHtml(items: readonly (readonly [string, string])[], chosen: stri
 function formWrap(action: string, fields: string, save = "Save", deleteConfirm?: string): string {
   const e = escapeHtml;
   const del = deleteConfirm
-    ? `<button type=submit name=delete value=1 class="danger" onclick="return confirm('${e(deleteConfirm)}')">Delete</button>`
+    ? `<button type=submit name=delete value=1 class="danger" data-confirm="${e(deleteConfirm)}">Delete</button>`
     : "<span></span>";
   return `<form method=post action="${e(action)}" class=form>${fields}<div class=foot>${del}<button class=primary>${e(save)}</button></div></form>`;
 }
@@ -864,7 +867,7 @@ export function renderBundlePage(
       const folder = segs.slice(0, depth).join("/");
       if (!seenDirs.has(folder)) {
         seenDirs.add(folder);
-        const del = `<form method=post action="${burl(kind, bname, `/f/${encodeURIComponent(folder)}`)}"><button class="ghost small" name=delete value=1 onclick="return confirm('Delete ${e(folder)}/?')">Delete</button></form>`;
+        const del = `<form method=post action="${burl(kind, bname, `/f/${encodeURIComponent(folder)}`)}"><button class="ghost small" name=delete value=1 data-confirm="Delete ${e(folder)}/?">Delete</button></form>`;
         rows.push(`<div class="it dir" data-dir="${e(folder)}" style="padding-left:calc(var(--s4) + ${(depth - 1) * 18}px)"><span class=ic>${FOLDER_ICON}</span><div class=main><span class=ttl>${e(segs[depth - 1])}/</span></div><div class="aside reveal-hover">${del}</div></div>`);
       }
     }

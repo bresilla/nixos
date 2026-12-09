@@ -231,6 +231,28 @@ export function isValidIamName(name: string): boolean {
   return IAM_NAME_RE.test(name);
 }
 
+export function isValidSecretKey(secret: string): boolean {
+  return secret.length >= 8 && !secret.startsWith("-") && !/[\x00-\x1f\x7f]/.test(secret);
+}
+
+export function isValidLifecyclePrefix(prefix: string): boolean {
+  if (!prefix) return true;
+  if (prefix.startsWith("-") || /[\x00-\x1f\x7f]/.test(prefix)) return false;
+  return isValidPrefix(prefix);
+}
+
+export function isValidTagKey(key: string): boolean {
+  return key.length > 0 && key.length <= 128 && !key.startsWith("-") && !/[&=\x00-\x1f\x7f]/.test(key);
+}
+
+export function isValidTagValue(value: string): boolean {
+  return value.length <= 256 && !value.startsWith("-") && !/[&=\x00-\x1f\x7f]/.test(value);
+}
+
+export function isValidCliValue(value: string): boolean {
+  return !value.startsWith("-") && !/[\x00-\x1f\x7f]/.test(value);
+}
+
 export function parseQuotaBytes(text: string): number {
   const m = text.trim().match(/^(\d+)(b|k|kib|m|mib|g|gib|t|tib)?$/i);
   if (!m) return 0;

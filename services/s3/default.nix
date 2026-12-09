@@ -7,7 +7,7 @@ let
     libDir = ../lib;
   };
   rootEnv = "/var/lib/s3/root.env";
-  rcDir = "/var/lib/rustfs/rc";
+  rcDir = "/var/lib/s3/rc";
 in {
   options.bresilla.services.s3 = {
     domain = lib.mkOption { type = lib.types.str; };
@@ -26,6 +26,8 @@ in {
   config = {
     users.users.rustfs = { isSystemUser = true; uid = cfg.uid; group = "rustfs"; };
     users.groups.rustfs.gid = cfg.uid;
+    users.users.storage-ui = { isSystemUser = true; group = "storage-ui"; };
+    users.groups.storage-ui = { };
 
     systemd.services.s3-root = {
       description = "RustFS's root key";
@@ -34,7 +36,7 @@ in {
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ pkgs.openssl pkgs.coreutils ];
       script = ''
-        install -d -m 0700 /var/lib/s3
+        install -d -m 0710 -o root -g storage-ui /var/lib/s3
         [ -s ${rootEnv} ] && exit 0
         (umask 077; printf 'RUSTFS_ACCESS_KEY=root\nRUSTFS_SECRET_KEY=%s\n' "$(openssl rand -hex 24)" > ${rootEnv})
       '';
@@ -78,6 +80,7 @@ in {
         ProtectControlGroups = true;
         RestrictSUIDSGID = true;
         RestrictRealtime = true;
+        MemoryDenyWriteExecute = true;
         UMask = "0077";
       };
     };
@@ -96,8 +99,8 @@ in {
         UMask = "0077";
       };
       script = ''
-        install -d -m 0755 -o rustfs -g rustfs /var/lib/rustfs
-        install -d -m 0700 -o rustfs -g rustfs ${rcDir}
+        install -d -m 0710 -o root -g storage-ui /var/lib/s3
+        install -d -m 0750 -o root -g storage-ui ${rcDir}
         ak=$(printf '%s' "$RUSTFS_ACCESS_KEY" | jq -Rs .)
         sk=$(printf '%s' "$RUSTFS_SECRET_KEY" | jq -Rs .)
         pub=$(printf '%s' "https://${cfg.domain}" | jq -Rs .)
@@ -131,8 +134,8 @@ in {
         bucket_lookup = "path"
         insecure = false
         EOF
-        chown rustfs:rustfs ${rcDir}/config.toml.tmp
-        chmod 0600 ${rcDir}/config.toml.tmp
+        chown root:storage-ui ${rcDir}/config.toml.tmp
+        chmod 0640 ${rcDir}/config.toml.tmp
         mv -f ${rcDir}/config.toml.tmp ${rcDir}/config.toml
       '';
     };
@@ -154,18 +157,30 @@ in {
       serviceConfig = {
         ExecStart = "${storageWeb}/bin/bresilla-storage-web";
         Restart = "on-failure";
-        User = "rustfs";
-        Group = "rustfs";
-        StateDirectory = "rustfs";
-        ReadWritePaths = [ rcDir ];
+        User = "storage-ui";
+        Group = "storage-ui";
+        ReadOnlyPaths = [ rcDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
+        UMask = "0077";
       };
     };
 
@@ -188,13 +203,14 @@ in {
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_s3_login"; secure = true; expire = "24h0m0s"; };
+      cookie = { name = "_s3_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = cfg.login.policyClaim;
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;
@@ -210,6 +226,10 @@ in {
       '';
       virtualHosts."http://:80".extraConfig = ''
         ${import ../headers.nix}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         ${lib.optionalString (cfg.consoleAlias != null) ''
         @oldConsole {
           host ${cfg.consoleAlias}
@@ -224,7 +244,11 @@ in {
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
-        handle /healthz {
+        @health {
+          method GET HEAD
+          path /healthz
+        }
+        handle @health {
           reverse_proxy 127.0.0.1:8094
         }
         handle /rustfs/console* {
@@ -238,10 +262,6 @@ in {
         }
         handle @ui {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
@@ -254,6 +274,8 @@ in {
           }
         }
         handle {
+          header Content-Security-Policy "sandbox; default-src 'none'"
+          header X-Content-Type-Options "nosniff"
           reverse_proxy 127.0.0.1:9000
         }
       '';

@@ -12,7 +12,7 @@ in {
   options.bresilla.server.vault.enable = lib.mkEnableOption "the Besa vault, vault.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "vault" ];
-    bresilla.server.keep.vault = [ "/var/lib/nixos-containers/vault/var/lib/besa/identity.txt" ];
+    bresilla.server.keep.vault = [ "/var/lib/nixos-containers/vault/var/lib/besa-key/identity.txt" ];
     bresilla.server.keepTo.vault = "${mnt}/vault/config";
     bresilla.server.overlay.sites.${domain} = "${address}:443";
 
@@ -31,7 +31,7 @@ in {
         [ -d "$src" ] || exit 0
         install -d -m 0700 "$dst"
         for f in "$src"/vault.pkv.password "$src"/vault.pkv.passkey; do
-          [ -f "$f" ] && cp --preserve=timestamps "$f" "$dst/"
+          [ -f "$f" ] && [ ! -L "$f" ] && cp -P --preserve=timestamps "$f" "$dst/"
         done
         find ${mnt}/vault/data -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';

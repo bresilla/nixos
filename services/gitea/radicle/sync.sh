@@ -41,9 +41,13 @@ node_of() {
     if [ -n "${home_of[$1]:-}" ]; then
       node_for[$1]=$1
     else
-      owners=$(sqlite3 -cmd '.timeout 5000' "file:$DATABASE?mode=ro" "select m.lower_name from user o
-        join team t on t.org_id = o.id and t.lower_name = 'owners' join team_user tu on tu.team_id = t.id
-        join user m on m.id = tu.uid where o.lower_name = '$1' and o.type = 1")
+      if [[ "$1" =~ ^[a-z0-9._-]+$ ]]; then
+        owners=$(sqlite3 -cmd '.timeout 5000' -cmd ".param set :owner '$1'" "file:$DATABASE?mode=ro" "select m.lower_name from user o
+          join team t on t.org_id = o.id and t.lower_name = 'owners' join team_user tu on tu.team_id = t.id
+          join user m on m.id = tu.uid where o.lower_name = :owner and o.type = 1")
+      else
+        owners=""
+      fi
       for u in "${order[@]}"; do
         if grep -qx "$u" <<< "$owners"; then node_for[$1]=$u; break; fi
       done
@@ -71,11 +75,9 @@ listing=$(sqlite3 -json -cmd '.timeout 5000' "file:$DATABASE?mode=ro" "$query")
 publish() {
   local tmp
   tmp=$(mktemp -d)
-  git clone -q --no-checkout "$repo" "$tmp/work" || return 1
-  git -C "$tmp/work" show-ref -q --verify "refs/heads/$branch" \
-    || git -C "$tmp/work" branch -q "$branch" "origin/$branch" || return 1
-  # The ID hashes the first identity, so a fork's would equal its parent's: the first
-  # description is the gitea address and id, the real one follows right after.
+  git clone -q --no-checkout -- "$repo" "$tmp/work" || return 1
+  git -C "$tmp/work" show-ref -q --verify -- "refs/heads/$branch" \
+    || git -C "$tmp/work" branch -q -- "$branch" "origin/$branch" || return 1
   r rad init "$tmp/work" --name "$name" --description "$ORIGIN/$owner/$lower #$id" \
     --default-branch "$branch" --public --no-confirm >/dev/null || return 1
   (cd "$tmp/work" && r rad .) > "$dir/rid.new" || return 1

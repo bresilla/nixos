@@ -12,7 +12,7 @@ export interface CsrfState {
 
 export interface CsrfManager {
   forRequest(req: Request, user: string | null, secure: boolean): CsrfState;
-  verify(req: Request, user: string | null, submittedToken: string): boolean;
+  verify(req: Request, user: string | null, submittedToken: string, secure?: boolean): boolean;
   injectForms(html: string, token: string): string;
 }
 
@@ -24,7 +24,7 @@ function parseCookies(header: string | null): Record<string, string> {
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
-    if (key) out[key] = val;
+    if (key && !(key in out)) out[key] = val;
   }
   return out;
 }
@@ -49,10 +49,12 @@ export function createCsrfManager(cookieBaseName: string, secretKey: Buffer = ra
       }
       return { token: sign(user, nonce), setCookie };
     },
-    verify(req, user, submittedToken) {
+    verify(req, user, submittedToken, secure = false) {
       if (!user || !submittedToken) return false;
       const cookies = parseCookies(req.headers.get("cookie"));
-      const nonce = cookies[`__Host-${cookieBaseName}`] || cookies[cookieBaseName] || "";
+      const nonce = secure
+        ? cookies[`__Host-${cookieBaseName}`] || ""
+        : cookies[`__Host-${cookieBaseName}`] || cookies[cookieBaseName] || "";
       if (!/^[a-f0-9]{64}$/.test(nonce)) return false;
       const expected = Buffer.from(sign(user, nonce), "utf8");
       const actual = Buffer.from(submittedToken, "utf8");
@@ -104,22 +106,20 @@ export function isAdmin(identity: Identity, role = "admin"): boolean {
 }
 
 /* Enforces same-origin on mutating requests to guard cookie-authenticated writes. */
-export function checkSameOrigin(req: Request, expectedHost: string): boolean {
+export function checkSameOrigin(req: Request, expectedHostOrOrigin: string): boolean {
+  const hasScheme = /^https?:\/\//i.test(expectedHostOrOrigin);
+  const expectedOrigin = hasScheme ? expectedHostOrOrigin.replace(/\/+$/, "").toLowerCase() : "";
+  const matches = (raw: string): boolean => {
+    try {
+      const parsed = new URL(raw);
+      return hasScheme ? parsed.origin.toLowerCase() === expectedOrigin : parsed.host === expectedHostOrOrigin;
+    } catch {
+      return false;
+    }
+  };
   const origin = req.headers.get("origin");
-  if (origin) {
-    try {
-      return new URL(origin).host === expectedHost;
-    } catch {
-      return false;
-    }
-  }
+  if (origin) return matches(origin);
   const referer = req.headers.get("referer");
-  if (referer) {
-    try {
-      return new URL(referer).host === expectedHost;
-    } catch {
-      return false;
-    }
-  }
+  if (referer) return matches(referer);
   return req.headers.get("sec-fetch-site") === "same-origin";
 }

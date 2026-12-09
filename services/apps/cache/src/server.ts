@@ -10,6 +10,10 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import type { CacheBackend } from "./backend";
@@ -40,20 +44,15 @@ export interface CacheAppDeps {
 }
 
 function redirect(to: string, flash = ""): Response {
-  const sep = to.includes("?") ? "&" : "?";
-  const location = flash ? `${to}${sep}msg=${encodeURIComponent(flash)}` : to;
+  const safeTo = safeRedirectPath(to, "/");
+  const sep = safeTo.includes("?") ? "&" : "?";
+  const location = flash ? `${safeTo}${sep}msg=${encodeURIComponent(flash)}` : safeTo;
   return new Response(null, { status: 303, headers: { location } });
 }
 
-function htmlReply(html: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(html, { status, headers });
+function maskSecret(secret: string): string {
+  if (!secret) return "";
+  return secret.length <= 4 ? "••••" : `••••••••${secret.slice(-4)}`;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -74,11 +73,11 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
       const secure = (deps.origin ?? url.origin).startsWith("https:");
       const flash = url.searchParams.get("msg") || url.searchParams.get("m") || "";
       const path = url.pathname;
-      const parts = path.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+      const parts = path.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean).map((p) => safeDecodeSegment(p));
 
       const replyPage = (html: string, status = 200): Response => {
         const state = admin ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };
-        return htmlReply(csrf.injectForms(html, state.token), status, state.setCookie);
+        return secureHtmlResponse(csrf.injectForms(html, state.token), status, state.setCookie);
       };
 
       const needAdmin = () =>
@@ -86,16 +85,17 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
 
       /* Machine & CI pin API contract (preserved verbatim for NixOS hosts & CI). */
       if (req.method === "GET" && path === "/-/pins") {
-        return jsonResponse(await deps.backend.exportCachixPins(req.signal));
+        return jsonResponse(await deps.backend.exportCachixPins(false, req.signal));
       }
 
       if (req.method === "PUT" && parts.length === 3 && parts[0] === "-" && parts[1] === "pins") {
         const pinName = parts[2];
         if (!PIN_NAME_RE.test(pinName)) return new Response("not found\n", { status: 404 });
         const expected = deps.backend.getPinToken();
-        const given = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-        if (!expected || !safeEqual(given, expected)) return new Response("bad pin token\n", { status: 401 });
-        const storePath = (await req.text()).slice(0, 512).trim();
+        const authMatch = /^Bearer\s+(.+)$/.exec(req.headers.get("authorization") || "");
+        const given = authMatch ? authMatch[1] : "";
+        if (!expected || !given || !safeEqual(given, expected)) return new Response("bad pin token\n", { status: 401 });
+        const storePath = (await readBoundedText(req, 4096)).slice(0, 512).trim();
         if (!STORE_PATH_RE.test(storePath)) return new Response("body must be one store path\n", { status: 400 });
         if (!(await deps.backend.hasStorePath(storePath, undefined, req.signal))) {
           return new Response("path is not in the cache; push it first\n", { status: 409 });
@@ -109,7 +109,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
         if (path === "/" || path === "/-/") {
           const [{ caches, storage }, pins] = await Promise.all([
             deps.backend.overview(admin, req.signal),
-            deps.backend.listPins({}, req.signal),
+            deps.backend.listPins({ includePrivate: admin }, req.signal),
           ]);
           return replyPage(
             renderCachesHome(
@@ -125,7 +125,11 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
           const [{ caches }, pins] = await Promise.all([
             deps.backend.overview(admin, req.signal),
             deps.backend.listPins(
-              { cache: url.searchParams.get("cache") || undefined, source: url.searchParams.get("source") || undefined },
+              {
+                cache: url.searchParams.get("cache") || undefined,
+                source: url.searchParams.get("source") || undefined,
+                includePrivate: admin,
+              },
               req.signal,
             ),
           ]);
@@ -150,7 +154,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
           return replyPage(
             renderGlobalTokensPage(
               deps.assets,
-              { tokens, cacheNames: caches.map((c) => c.name), freshToken: "", pinToken: deps.backend.getPinToken() },
+              { tokens, cacheNames: caches.map((c) => c.name), freshToken: "", pinTokenMasked: maskSecret(deps.backend.getPinToken()) },
               { user: identity.user, isAdmin: admin, here: path, flash },
             ),
           );
@@ -170,7 +174,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
           const name = parts[2];
           const tab = parts[3] || "paths";
           const cache = await deps.backend.getCache(name, admin, req.signal);
-          if (!cache) return htmlReply('<div class="card empty">Cache not found.</div>', 404);
+          if (!cache) return secureHtmlResponse('<div class="card empty">Cache not found.</div>', 404);
 
           if (tab === "paths" || parts.length === 3) {
             const stateParam = (url.searchParams.get("state") || "all") as PathRetentionState | "all";
@@ -181,7 +185,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
             return replyPage(renderCachePathsPage(deps.assets, cache, list, filter, { user: identity.user, isAdmin: admin, here: path + url.search, flash }));
           }
           if (tab === "pins") {
-            const pins = await deps.backend.listPins({ cache: name }, req.signal);
+            const pins = await deps.backend.listPins({ cache: name, includePrivate: admin }, req.signal);
             return replyPage(renderCachePinsPage(deps.assets, cache, pins, publicUrl, { user: identity.user, isAdmin: admin, here: path, flash }));
           }
           if (tab === "connect" || tab === "push") {
@@ -196,16 +200,20 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
       }
 
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_origin_rejected" });
           return new Response("cross-site request refused", { status: 403 });
         }
-        const params = new URLSearchParams(await req.text());
+        if (!admin) {
+          audit({ action: "post", path, actor: identity.user, outcome: "denied" });
+          return redirect("/", ADMINS_ONLY);
+        }
+        const params = new URLSearchParams(await readBoundedText(req, 65_536));
         const form: Record<string, string> = {};
         for (const [k, v] of params.entries()) form[k] = v.trim();
 
-        if (!admin || !csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!csrf.verify(req, identity.user, form.csrf || "", secure)) {
           audit({ action: "post", path, actor: identity.user, outcome: "denied" });
           return redirect("/", ADMINS_ONLY);
         }
@@ -215,7 +223,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
             ? `/-/cache/${encodeURIComponent(parts[2])}${parts[3] === "pin" || parts[3] === "unpin" ? "/pins" : parts[3] === "delete-path" ? "" : "/settings"}`
             : path === "/-/pins-unpin"
               ? "/-/pins-view"
-              : path === "/-/token"
+              : path === "/-/token" || path === "/-/tokens/reveal-pin"
                 ? "/-/tokens"
                 : path === "/-/clean" || path === "/-/gc" || path === "/-/gc-all"
                   ? "/-/maintenance"
@@ -234,6 +242,22 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
             return redirect("/-/pins-view", `unpinned ${form.pin}`);
           }
 
+          if (path === "/-/tokens/reveal-pin") {
+            const pinToken = deps.backend.getPinToken();
+            audit({ action: "token.reveal_pin", actor: identity.user, outcome: "ok" });
+            const [{ caches }, tokens] = await Promise.all([
+              deps.backend.overview(true, req.signal),
+              deps.backend.listTokens(undefined, req.signal),
+            ]);
+            return replyPage(
+              renderGlobalTokensPage(
+                deps.assets,
+                { tokens, cacheNames: caches.map((c) => c.name), freshToken: "", pinTokenMasked: maskSecret(pinToken), revealedPinToken: pinToken },
+                { user: identity.user, isAdmin: admin, here: "/-/tokens" },
+              ),
+            );
+          }
+
           if (path === "/-/token") {
             const scope = form.cache || "*";
             const access = form.access === "push" ? "push" : "pull";
@@ -246,7 +270,7 @@ export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Re
             return replyPage(
               renderGlobalTokensPage(
                 deps.assets,
-                { tokens, cacheNames: caches.map((c) => c.name), freshToken: fresh, pinToken: deps.backend.getPinToken() },
+                { tokens, cacheNames: caches.map((c) => c.name), freshToken: fresh, pinTokenMasked: maskSecret(deps.backend.getPinToken()) },
                 { user: identity.user, isAdmin: admin, here: "/-/tokens", flash: `minted token for ${form.sub}` },
               ),
             );

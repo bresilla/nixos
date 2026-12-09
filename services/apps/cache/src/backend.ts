@@ -28,8 +28,8 @@ export interface CacheBackend {
   overview(includePrivate: boolean, signal?: AbortSignal): Promise<{ caches: CacheSummary[]; storage: CacheStorageOverview }>;
   getCache(name: string, includePrivate: boolean, signal?: AbortSignal): Promise<CacheSummary | null>;
   listPaths(cache: string, filter: PathFilter, signal?: AbortSignal): Promise<PathListResult>;
-  listPins(opts?: { cache?: string; source?: string }, signal?: AbortSignal): Promise<PinEntry[]>;
-  exportCachixPins(signal?: AbortSignal): Promise<CachixPin[]>;
+  listPins(opts?: { cache?: string; source?: string; includePrivate?: boolean }, signal?: AbortSignal): Promise<PinEntry[]>;
+  exportCachixPins(includePrivate?: boolean, signal?: AbortSignal): Promise<CachixPin[]>;
   hasStorePath(storePath: string, cache?: string, signal?: AbortSignal): Promise<boolean>;
   setPin(name: string, storePath: string, cache?: string, signal?: AbortSignal): Promise<void>;
   unpin(name: string, signal?: AbortSignal): Promise<void>;
@@ -249,14 +249,17 @@ export class FixtureCacheBackend implements CacheBackend {
     return { items, total: filtered.length, page, totalPages, counts, systems: [...systems].sort() };
   }
 
-  async listPins(opts?: { cache?: string; source?: string }): Promise<PinEntry[]> {
+  async listPins(opts?: { cache?: string; source?: string; includePrivate?: boolean }): Promise<PinEntry[]> {
+    const includePrivate = opts?.includePrivate ?? false;
+    const visibleCaches = this.caches.filter((c) => includePrivate || c.isPublic);
     const entries: PinEntry[] = [];
     for (const [name, rec] of Object.entries(this.pins).sort(([a], [b]) => a.localeCompare(b))) {
-      const caches = this.caches.filter((c) => c.objects.some((o) => o.storePath === rec.storePath)).map((c) => c.name);
+      const caches = visibleCaches.filter((c) => c.objects.some((o) => o.storePath === rec.storePath)).map((c) => c.name);
+      if (!includePrivate && caches.length === 0) continue;
       if (opts?.cache && !caches.includes(opts.cache)) continue;
       if (opts?.source && rec.source !== opts.source) continue;
       let closureCount = 1;
-      for (const c of this.caches) {
+      for (const c of visibleCaches) {
         if (!c.objects.some((o) => o.storePath === rec.storePath)) continue;
         const { neededBy } = this.resolveClosure(c);
         const deps = [...neededBy.values()].filter((holders) => holders.includes(name)).length;
@@ -267,14 +270,16 @@ export class FixtureCacheBackend implements CacheBackend {
     return entries;
   }
 
-  async exportCachixPins(): Promise<CachixPin[]> {
+  async exportCachixPins(includePrivate = false): Promise<CachixPin[]> {
+    const visibleCaches = this.caches.filter((c) => includePrivate || c.isPublic);
     return Object.entries(this.pins)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, rec]) => ({
         name,
         lastRevision: { storePath: rec.storePath },
-        caches: this.caches.filter((c) => c.objects.some((o) => o.storePath === rec.storePath)).map((c) => c.name).sort(),
-      }));
+        caches: visibleCaches.filter((c) => c.objects.some((o) => o.storePath === rec.storePath)).map((c) => c.name).sort(),
+      }))
+      .filter((p) => includePrivate || p.caches.length > 0);
   }
 
   async hasStorePath(storePath: string, cacheName?: string): Promise<boolean> {
@@ -358,6 +363,9 @@ export class FixtureCacheBackend implements CacheBackend {
   }
 
   async mintToken(cache: string, sub: string, access: "pull" | "push", validity: string, by: string): Promise<string> {
+    if (cache !== "*" && !CACHE_NAME_RE.test(cache)) {
+      throw new CliError("cache names are a-z, 0-9 and -, up to 50", 400, "invalid_input");
+    }
     if (!USER_NAME_RE.test(sub) || !VALIDITIES.includes(validity as (typeof VALIDITIES)[number])) {
       throw new CliError("token names are a-z, 0-9, _ and -", 400, "invalid_input");
     }
@@ -380,6 +388,7 @@ export interface AtticServerOptions {
   gcCmd: string;
   pinToken?: string;
   checkUpstream?: boolean;
+  legacyPinSources?: ReadonlyArray<{ url: string; groups: string[]; suffix: boolean }>;
 }
 
 interface RawObjectRow {
@@ -430,12 +439,19 @@ export class AtticServerBackend implements CacheBackend {
   }
 
   private readPins(): Record<string, RawPinRecord> {
-    if (!existsSync(this.opts.pinsFile)) return {};
+    const out: Record<string, RawPinRecord> = Object.create(null);
+    if (!existsSync(this.opts.pinsFile)) return out;
     try {
       const parsed = JSON.parse(readFileSync(this.opts.pinsFile, "utf8"));
-      return parsed && typeof parsed === "object" ? (parsed as Record<string, RawPinRecord>) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, RawPinRecord>)) {
+          if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+          out[k] = v;
+        }
+      }
+      return out;
     } catch {
-      return {};
+      return out;
     }
   }
 
@@ -444,9 +460,9 @@ export class AtticServerBackend implements CacheBackend {
       const pins = this.readPins();
       change(pins);
       mkdirSync(dirname(this.opts.pinsFile), { recursive: true });
-      const sorted: Record<string, RawPinRecord> = {};
+      const sorted: Record<string, RawPinRecord> = Object.create(null);
       for (const k of Object.keys(pins).sort()) sorted[k] = pins[k];
-      const tmp = `${this.opts.pinsFile}.tmp`;
+      const tmp = `${this.opts.pinsFile}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
       writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
       renameSync(tmp, this.opts.pinsFile);
     });
@@ -473,16 +489,21 @@ export class AtticServerBackend implements CacheBackend {
   }
 
   async mirrorLegacyPins(): Promise<void> {
-    const found: Record<string, string> = {};
-    for (const src of LEGACY_PIN_SOURCES) {
+    const found: Record<string, string> = Object.create(null);
+    const sources = this.opts.legacyPinSources ?? LEGACY_PIN_SOURCES;
+    for (const src of sources) {
       const res = await fetch(src.url, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) continue;
       const doc = (await res.json()) as Record<string, Record<string, string>>;
+      if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
       for (const [group, entries] of Object.entries(doc)) {
-        if (!src.groups.includes(group) || !entries || typeof entries !== "object") continue;
-        for (const [name, storePath] of Object.entries(entries)) {
+        if (!src.groups.includes(group) || !entries || typeof entries !== "object" || Array.isArray(entries)) continue;
+        for (const [rawName, storePath] of Object.entries(entries)) {
           if (typeof storePath !== "string") continue;
-          found[src.suffix ? `${name}-${group}` : name] = storePath;
+          const name = src.suffix ? `${rawName}-${group}` : rawName;
+          if (!PIN_NAME_RE.test(name) || !STORE_PATH_RE.test(storePath)) continue;
+          if (!(await this.hasStorePath(storePath))) continue;
+          found[name] = storePath;
         }
       }
     }
@@ -763,7 +784,8 @@ export class AtticServerBackend implements CacheBackend {
     }
   }
 
-  async listPins(opts?: { cache?: string; source?: string }): Promise<PinEntry[]> {
+  async listPins(opts?: { cache?: string; source?: string; includePrivate?: boolean }): Promise<PinEntry[]> {
+    const includePrivate = opts?.includePrivate ?? false;
     const pins = this.readPins();
     const db = this.openServerDb(true);
     try {
@@ -773,7 +795,7 @@ export class AtticServerBackend implements CacheBackend {
                   o.system, 0 AS nar_size, o.created_at
            FROM object o
            JOIN cache c ON c.id = o.cache_id
-           WHERE c.deleted_at IS NULL`,
+           WHERE c.deleted_at IS NULL ${includePrivate ? "" : "AND c.is_public = 1"}`,
         )
         .all() as (RawObjectRow & { cache_name: string })[];
 
@@ -798,6 +820,7 @@ export class AtticServerBackend implements CacheBackend {
       const entries: PinEntry[] = [];
       for (const [name, rec] of Object.entries(pins).sort(([a], [b]) => a.localeCompare(b))) {
         const caches = [...(cachesByPath.get(rec.storePath) ?? [])].sort();
+        if (!includePrivate && caches.length === 0) continue;
         if (opts?.cache && !caches.includes(opts.cache)) continue;
         if (opts?.source && rec.source !== opts.source) continue;
         let closureCount = 1;
@@ -819,7 +842,7 @@ export class AtticServerBackend implements CacheBackend {
     }
   }
 
-  async exportCachixPins(): Promise<CachixPin[]> {
+  async exportCachixPins(includePrivate = false): Promise<CachixPin[]> {
     const pins = this.readPins();
     const paths = [...new Set(Object.values(pins).map((p) => p.storePath))];
     const held = new Map<string, string[]>();
@@ -832,7 +855,7 @@ export class AtticServerBackend implements CacheBackend {
             `SELECT c.name AS cache_name, o.store_path
              FROM object o
              JOIN cache c ON c.id = o.cache_id
-             WHERE c.deleted_at IS NULL AND o.store_path IN (${placeholders})`,
+             WHERE c.deleted_at IS NULL ${includePrivate ? "" : "AND c.is_public = 1"} AND o.store_path IN (${placeholders})`,
           )
           .all(...paths) as { cache_name: string; store_path: string }[];
         for (const r of rows) {
@@ -850,7 +873,8 @@ export class AtticServerBackend implements CacheBackend {
         name,
         lastRevision: { storePath: rec.storePath },
         caches: (held.get(rec.storePath) ?? []).slice().sort(),
-      }));
+      }))
+      .filter((p) => includePrivate || p.caches.length > 0);
   }
 
   async hasStorePath(storePath: string, cacheName?: string): Promise<boolean> {
@@ -1089,6 +1113,9 @@ export class AtticServerBackend implements CacheBackend {
   }
 
   async mintToken(cache: string, sub: string, access: "pull" | "push", validity: string, by: string, signal?: AbortSignal): Promise<string> {
+    if (cache !== "*" && !CACHE_NAME_RE.test(cache)) {
+      throw new CliError("cache names are a-z, 0-9 and -, up to 50", 400, "invalid_input");
+    }
     if (!USER_NAME_RE.test(sub) || !VALIDITIES.includes(validity as (typeof VALIDITIES)[number])) {
       throw new CliError("token names are a-z, 0-9, _ and -", 400, "invalid_input");
     }

@@ -9,10 +9,14 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import { FixtureIdBackend, KanidmCliBackend, type IdBackend } from "./backend";
-import { ID_ADMINS_ONLY, ID_SIGN_IN_REQUIRED, type CredentialMinimum } from "./types";
+import { ID_ADMINS_ONLY, ID_SIGN_IN_REQUIRED, type CredentialMinimum, type IdSnapshot } from "./types";
 import {
   renderAppsPortalPage,
   renderGroupDetailPage,
@@ -37,19 +41,13 @@ export interface IdAppDeps {
 }
 
 function htmlReply(body: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(body, { status, headers });
+  return secureHtmlResponse(body, status, setCookie);
 }
 
 function redirectTo(to: string, flash = ""): Response {
-  const sep = to.includes("?") ? "&" : "?";
-  const loc = flash ? `${to}${sep}msg=${encodeURIComponent(flash)}` : to;
+  const safeTo = safeRedirectPath(to, "/");
+  const sep = safeTo.includes("?") ? "&" : "?";
+  const loc = flash ? `${safeTo}${sep}msg=${encodeURIComponent(flash)}` : safeTo;
   return new Response(null, {
     status: 303,
     headers: {
@@ -61,7 +59,7 @@ function redirectTo(to: string, flash = ""): Response {
 }
 
 async function readForm(req: Request): Promise<Record<string, string>> {
-  const text = (await req.text()).slice(0, 65_536);
+  const text = await readBoundedText(req, 65_536);
   const params = new URLSearchParams(text);
   const out: Record<string, string> = {};
   for (const [k, v] of params.entries()) out[k] = v.trim();
@@ -75,8 +73,23 @@ function splitList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
+const PORTAL_CACHE_TTL_MS = 5_000;
+
 export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("id-ui");
+  let portalCache: { snap: IdSnapshot; expiresAt: number } | null = null;
+
+  async function getNonAdminPortalSnapshot(signal?: AbortSignal): Promise<IdSnapshot> {
+    const now = Date.now();
+    if (portalCache && portalCache.expiresAt > now) {
+      return portalCache.snap;
+    }
+    const snap = deps.backend.portalSnapshot
+      ? await deps.backend.portalSnapshot(signal)
+      : await deps.backend.snapshot(signal);
+    portalCache = { snap, expiresAt: now + PORTAL_CACHE_TTL_MS };
+    return snap;
+  }
 
   return createWebHandler(
     deps.config,
@@ -108,7 +121,9 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
       if (req.method === "GET") {
         if (path === "/") {
-          const snap = await deps.backend.snapshot(req.signal);
+          const snap = admin
+            ? await deps.backend.snapshot(req.signal)
+            : await getNonAdminPortalSnapshot(req.signal);
           return htmlReply(renderAppsPortalPage(ctx, snap), 200, csrfState.setCookie);
         }
 
@@ -127,7 +142,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
         const personMatch = /^\/people\/([^/]+)$/.exec(path);
         if (personMatch) {
-          const name = decodeURIComponent(personMatch[1]!);
+          const name = safeDecodeSegment(personMatch[1]!);
           const snap = await deps.backend.snapshot(req.signal);
           const person = snap.persons.find((p) => p.name.toLowerCase() === name.toLowerCase());
           if (!person) return htmlReply(renderMessagePage(ctx, "not found", `Person "${name}" not found.`), 404);
@@ -145,7 +160,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
         const groupMatch = /^\/groups\/([^/]+)$/.exec(path);
         if (groupMatch) {
-          const name = decodeURIComponent(groupMatch[1]!);
+          const name = safeDecodeSegment(groupMatch[1]!);
           const snap = await deps.backend.snapshot(req.signal);
           const group = snap.groups.find((g) => g.name.toLowerCase() === name.toLowerCase());
           if (!group) return htmlReply(renderMessagePage(ctx, "not found", `Group "${name}" not found.`), 404);
@@ -159,7 +174,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
         const oaMatch = /^\/clients\/([^/]+)$/.exec(path);
         if (oaMatch) {
-          const name = decodeURIComponent(oaMatch[1]!);
+          const name = safeDecodeSegment(oaMatch[1]!);
           const snap = await deps.backend.snapshot(req.signal);
           const client = snap.oauth2_clients.find((c) => c.name.toLowerCase() === name.toLowerCase());
           if (!client) return htmlReply(renderMessagePage(ctx, "not found", `OAuth2 client "${name}" not found.`), 404);
@@ -181,14 +196,15 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
       if (req.method === "POST") {
         if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", ID_ADMINS_ONLY), 403);
-        const expectedHost = new URL(deps.origin ?? url.origin).host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Cross-origin POST rejected."), 403);
         }
         const form = await readForm(req);
-        if (!csrf.verify(req, identity.user, form.csrf ?? "")) {
+        if (!csrf.verify(req, identity.user, form.csrf ?? "", secure)) {
           return htmlReply(renderMessagePage(ctx, "forbidden", "Invalid or missing CSRF token."), 403);
         }
+        portalCache = null;
 
         try {
           if (path === "/people/create") {
@@ -199,7 +215,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
           const pAct = /^\/people\/([^/]+)\/(.+)$/.exec(path);
           if (pAct) {
-            const name = decodeURIComponent(pAct[1]!);
+            const name = safeDecodeSegment(pAct[1]!);
             const act = pAct[2]!;
             const enc = encodeURIComponent(name);
 
@@ -266,9 +282,9 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
           const gAct = /^\/groups\/([^/]+)\/(.+)$/.exec(path);
           if (gAct) {
-            const group = decodeURIComponent(gAct[1]!);
+            const group = safeDecodeSegment(gAct[1]!);
             const act = gAct[2]!;
-            const back = form.back?.startsWith("/") ? form.back : `/groups/${encodeURIComponent(group)}`;
+            const back = safeRedirectPath(form.back, `/groups/${encodeURIComponent(group)}`);
             if (act === "members/add") {
               await deps.backend.addGroupMembers(group, [form.member ?? ""], req.signal);
               logAudit("group.member.add", { group, member: form.member });
@@ -307,7 +323,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
           const oaAct = /^\/clients\/([^/]+)\/(.+)$/.exec(path);
           if (oaAct) {
-            const clientName = decodeURIComponent(oaAct[1]!);
+            const clientName = safeDecodeSegment(oaAct[1]!);
             const act = oaAct[2]!;
             const enc = encodeURIComponent(clientName);
 
@@ -380,7 +396,7 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
 
           const saAct = /^\/service-accounts\/([^/]+)\/(.+)$/.exec(path);
           if (saAct) {
-            const saName = decodeURIComponent(saAct[1]!);
+            const saName = safeDecodeSegment(saAct[1]!);
             const act = saAct[2]!;
             if (act === "tokens/generate") {
               const issued = await deps.backend.generateApiToken(
@@ -448,6 +464,7 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: IdBackend =
     config.mode === "live" ? new KanidmCliBackend() : new FixtureIdBackend(config.fixturesDir);
-  const handler = createIdApp({ config, assets, backend });
+  const origin = process.env.KANIDM_PUBLIC_ORIGIN || undefined;
+  const handler = createIdApp({ config, assets, backend, origin });
   serveWebApp(config, handler);
 }

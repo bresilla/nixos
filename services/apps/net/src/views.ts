@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import NET_CSS from "./net.css" with { type: "text" };
 import {
   band,
@@ -142,21 +143,35 @@ function renderHead(
   return band(ctx.assets, title, "globe", { crumbs, summary });
 }
 
+const SAFE_HOST_RE = /^[A-Za-z0-9._-]+$/;
+
+function isSafeHost(raw: string): boolean {
+  return SAFE_HOST_RE.test(raw) && !raw.startsWith("-");
+}
+
 export function buildHostsExport(snap: NetSnapshot): string {
-  const lines = [`# ${snap.net} (${snap.range}) overlay hosts`];
-  if (snap.serverIp) lines.push(`${snap.serverIp}\tinnernet-server.${snap.net} innernet-server`);
+  const safeNet = isSafeHost(snap.net) ? snap.net : "net";
+  const safeRange = snap.range.replace(/[\r\n]/g, "");
+  const lines = [`# ${safeNet} (${safeRange}) overlay hosts`];
+  if (snap.serverIp && isIP(snap.serverIp) !== 0) {
+    lines.push(`${snap.serverIp}\tinnernet-server.${safeNet} innernet-server`);
+  }
   for (const p of [...snap.peers].sort((a, b) => compareIps(a.ip, b.ip))) {
     if (p.disabled) continue;
-    lines.push(`${p.ip}\t${p.name}.${snap.net} ${p.name}`);
+    if (!isSafeHost(p.name) || isIP(p.ip) === 0) continue;
+    lines.push(`${p.ip}\t${p.name}.${safeNet} ${p.name}`);
   }
   return `${lines.join("\n")}\n`;
 }
 
 export function buildSshExport(snap: NetSnapshot): string {
-  const blocks = [`# ${snap.net} (${snap.range}) SSH overlay hosts`];
+  const safeNet = isSafeHost(snap.net) ? snap.net : "net";
+  const safeRange = snap.range.replace(/[\r\n]/g, "");
+  const blocks = [`# ${safeNet} (${safeRange}) SSH overlay hosts`];
   for (const p of [...snap.peers].sort((a, b) => compareIps(a.ip, b.ip))) {
     if (p.disabled) continue;
-    blocks.push(`Host ${p.name} ${p.name}.${snap.net}\n  HostName ${p.ip}`);
+    if (!isSafeHost(p.name) || isIP(p.ip) === 0) continue;
+    blocks.push(`Host ${p.name} ${p.name}.${safeNet}\n  HostName ${p.ip}`);
   }
   return `${blocks.join("\n\n")}\n`;
 }

@@ -6,12 +6,13 @@ host=${2:-bresilla@gate.bresilla.com}
 store=$(gopass config mounts.path 2>/dev/null || echo "$HOME/.local/share/pass")
 dir="$store/services/gate/innernet/$net"
 [[ "$net" =~ ^skynet[0-9]+$ ]]
+[[ "$host" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
 
-mkdir -p "$dir"
+mkdir -p -- "$dir"
 stage=$(mktemp -d "$(git -C "$store" rev-parse --absolute-git-dir)/net-import.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 for name in server db oidc; do
-  scp -q "$host:/var/lib/nixos-containers/innernet/var/lib/net-export/$net/$name.age" "$stage/$name.age"
+  scp -q -- "$host:/var/lib/nixos-containers/innernet/var/lib/net-export/$net/$name.age" "$stage/$name.age"
 done
 bash "$(dirname "$0")/../keep/check-exports.sh" "$store/.age-recipients" "$stage"/*.age
 for name in server db oidc; do
@@ -19,7 +20,7 @@ for name in server db oidc; do
 done
 
 path="services/gate/innernet/$net"
-git -C "$store" add "$path"
+git -C "$store" add -- "$path"
 if git -C "$store" diff --cached --quiet -- "$path"; then
   echo "gopass holds Gate's latest copies of $net"
 else

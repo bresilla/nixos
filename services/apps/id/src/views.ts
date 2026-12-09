@@ -1,5 +1,5 @@
 import ID_CSS from "./id.css" with { type: "text" };
-import { dot, escapeHtml, pill, renderPage, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
+import { dot, escapeHtml, pill, renderPage, safeHttpUrl, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
 import {
   groupCategory,
   userRoleForApp,
@@ -171,7 +171,9 @@ export function renderAppsPortalPage(ctx: ViewContext, snap: IdSnapshot): string
       `<span>· ${me.sessions.length} active ${me.sessions.length === 1 ? "session" : "sessions"}</span></div>` +
       `</div></div>` +
       `<div class="id-actions">` +
-      `<a class="id-btn" href="${e(snap.domain.public_origin)}/ui/profile" target="_blank" rel="noreferrer noopener">${ico("key")}<span>Manage passkeys</span></a>` +
+      (safeHttpUrl(snap.domain.public_origin)
+        ? `<a class="id-btn" href="${e(safeHttpUrl(snap.domain.public_origin).replace(/\/$/, ""))}/ui/profile" target="_blank" rel="noreferrer noopener">${ico("key")}<span>Manage passkeys</span></a>`
+        : "") +
       (ctx.isAdmin ? `<a class="id-btn primary" href="/people/${encodeURIComponent(me.name)}">${ico("user")}<span>Account details</span></a>` : "") +
       `</div></div>`
     : "";
@@ -185,16 +187,17 @@ export function renderAppsPortalPage(ctx: ViewContext, snap: IdSnapshot): string
       apps
         .map(({ client, role }) => {
           const badge = role === "admin" ? pill("ok", "admin") : role === "member" ? pill("none", "member") : pill("none", "client");
-          return (
-            `<a class="id-app-card" href="${e(client.origin_landing)}" target="_blank" rel="noreferrer noopener">` +
+          const safeLanding = safeHttpUrl(client.origin_landing);
+          const inner =
             `<div class="id-app-top">` +
             `<span class="id-app-name"><span class="id-app-ico">${e(client.display_name.slice(0, 2))}</span><span>${e(client.display_name)}</span></span>` +
             badge +
             `</div>` +
-            `<div class="id-app-host">${e(hostOf(client.origin_landing))}</div>` +
-            `<div class="id-app-foot"><span>${client.pkce_enabled ? "PKCE" : "Legacy OIDC"}</span>${ico("external")}</div>` +
-            `</a>`
-          );
+            `<div class="id-app-host">${e(hostOf(safeLanding || client.origin_landing))}</div>` +
+            `<div class="id-app-foot"><span>${client.pkce_enabled ? "PKCE" : "Legacy OIDC"}</span>${ico("external")}</div>`;
+          return safeLanding
+            ? `<a class="id-app-card" href="${e(safeLanding)}" target="_blank" rel="noreferrer noopener">${inner}</a>`
+            : `<div class="id-app-card">${inner}</div>`;
         })
         .join("") +
       `</div>`
@@ -578,13 +581,14 @@ export function renderOAuth2DetailPage(
       `</div>`
     : "";
 
+  const safeLanding = safeHttpUrl(client.origin_landing);
   const metaBox =
     `<div class="id-box">` +
     `<div class="id-box-head"><span>${ico("globe")} Endpoints &amp; Security</span></div>` +
     `<div class="id-box-body">` +
     `<dl class="id-kv">` +
     `<dt>Client ID</dt><dd class="id-mono">${e(client.name)}</dd>` +
-    `<dt>Landing URL</dt><dd class="id-mono"><a href="${e(client.origin_landing)}" target="_blank" rel="noreferrer noopener">${e(client.origin_landing)}</a></dd>` +
+    `<dt>Landing URL</dt><dd class="id-mono">${safeLanding ? `<a href="${e(safeLanding)}" target="_blank" rel="noreferrer noopener">${e(safeLanding)}</a>` : e(client.origin_landing)}</dd>` +
     `<dt>Callback URL</dt><dd class="id-mono">${e(client.origin_url)}</dd>` +
     `<dt>Discovery URL</dt><dd class="id-mono">${e(snap.domain.public_origin)}/oauth2/openid/${e(client.name)}/.well-known/openid-configuration</dd>` +
     `</dl>` +

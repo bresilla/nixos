@@ -1,4 +1,21 @@
 document.addEventListener("DOMContentLoaded", () => {
+  const safeHttpUrl = (raw) => {
+    try {
+      const u = new URL(String(raw || ""), location.origin);
+      return u.protocol === "http:" || u.protocol === "https:" ? u.href : "";
+    } catch {
+      return "";
+    }
+  };
+  const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
+  const postJson = (path, payload) =>
+    fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    });
+
   const box = document.querySelector("form.q input[type=search]");
   const list = document.querySelector("form.q .suggest");
   let timer, chosen = -1;
@@ -54,8 +71,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const tell = async (site, act) => {
-    const r = await fetch("/sites", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({site, act})});
+    const r = await postJson("/sites", {site, act});
     if (!r.ok) throw new Error(r.status);
     return (await r.json()).act;
   };
@@ -104,8 +120,12 @@ document.addEventListener("DOMContentLoaded", () => {
     full.src = a.dataset.full;
     panel.querySelector("h3").textContent = a.title;
     panel.querySelector(".facts").textContent = [a.querySelector("span:last-child").textContent, a.dataset.facts].filter(Boolean).join(" · ");
-    panel.querySelector(".go").href = a.href;
-    panel.querySelector(".raw").href = a.dataset.raw;
+    const goUrl = safeHttpUrl(a.href);
+    const rawUrl = safeHttpUrl(a.dataset.raw);
+    const goEl = panel.querySelector(".go");
+    const rawEl = panel.querySelector(".raw");
+    if (goUrl) goEl.href = goUrl; else goEl.remove();
+    if (rawUrl) rawEl.href = rawUrl; else rawEl.remove();
     panel.querySelector(".sim").href = similar;
     const more = panel.querySelector(".more");
     tiles.slice(i + 1, i + 9).forEach((t, k) => {
@@ -140,9 +160,10 @@ document.addEventListener("DOMContentLoaded", () => {
       said.textContent = "";
       for (const part of text.split(/(\[\d+\])/)) {
         const n = part.match(/^\[(\d+)\]$/);
-        if (n && urls[n[1]]) {
+        const citeUrl = n && safeHttpUrl(urls[n[1]]);
+        if (citeUrl) {
           const a = document.createElement("a");
-          a.href = urls[n[1]]; a.textContent = `[${n[1]}]`; a.rel = "noreferrer noopener";
+          a.href = citeUrl; a.textContent = `[${n[1]}]`; a.rel = "noreferrer noopener";
           said.append(a);
         } else said.append(part);
       }
@@ -150,9 +171,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const es = new EventSource("/answer?q=" + encodeURIComponent(ai.dataset.q));
     es.addEventListener("sources", (m) => {
       for (const s of JSON.parse(m.data)) {
-        urls[s.n] = s.url;
+        const srcUrl = safeHttpUrl(s.url);
+        if (!srcUrl) continue;
+        urls[s.n] = srcUrl;
         const li = document.createElement("li"), a = document.createElement("a");
-        a.href = s.url; a.textContent = s.title; a.rel = "noreferrer noopener";
+        a.href = srcUrl; a.textContent = s.title; a.rel = "noreferrer noopener";
         li.append(a); cites.append(li);
       }
     });
@@ -182,7 +205,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (got.error) { line("div", "Could not read it: " + got.error, "mute"); }
       else {
         line("div", got.site, "where"); line("h2", got.title);
-        const o = line("a", "open the original →", "orig"); o.href = got.url; o.rel = "noreferrer noopener";
+        const origUrl = safeHttpUrl(got.url);
+        if (origUrl) { const o = line("a", "open the original →", "orig"); o.href = origUrl; o.rel = "noreferrer noopener"; }
         const tags = {h: "h3", li: "li", pre: "pre", q: "blockquote", p: "p"};
         for (const [t, s] of got.blocks) line(tags[t] || "p", s);
         if (!got.blocks.length) line("div", "No readable text on this page.", "mute");
@@ -197,8 +221,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }));
 
   document.querySelectorAll("[data-hist]").forEach((b) => b.addEventListener("click", async () => {
-    const r = await fetch("/history", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({act: b.dataset.hist, q: b.dataset.q || ""})});
+    const r = await postJson("/history", {act: b.dataset.hist, q: b.dataset.q || ""});
     if (!r.ok) return;
     if (b.dataset.hist === "forget") b.closest(".chip").remove(); else location.reload();
   }));
@@ -292,7 +315,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const save = async (changes) => {
-    const r = await fetch("/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(changes)});
+    const r = await postJson("/settings", changes);
     const got = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(got.error || r.status);
     return got;
@@ -341,13 +364,16 @@ document.addEventListener("DOMContentLoaded", () => {
     h.addEventListener("click", (e) => {
       const moved = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4;
       if (away(e) || moved || e.detail > 1) return;
-      if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(go.href, "_blank", "noopener");
-      else location.href = go.href;
+      const target = safeHttpUrl(go.href);
+      if (!target) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(target, "_blank", "noopener");
+      else location.href = target;
     });
     h.addEventListener("auxclick", (e) => {
       if (e.button !== 1 || away(e)) return;
       e.preventDefault();
-      window.open(go.href, "_blank", "noopener");
+      const target = safeHttpUrl(go.href);
+      if (target) window.open(target, "_blank", "noopener");
     });
   });
 
@@ -358,11 +384,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.key === "/") { e.preventDefault(); box && (box.focus(), box.select()); return; }
     if (e.key === "Escape" && reading) { closeRead(); return; }
     if (e.key === "a" && ai) { askAI(); return; }
-    if (/^[1-9]$/.test(e.key) && hits[+e.key - 1]) { const a = hits[+e.key - 1].querySelector("h3 a"); if (a) location.href = a.href; return; }
+    if (/^[1-9]$/.test(e.key) && hits[+e.key - 1]) { const a = hits[+e.key - 1].querySelector("h3 a"); const u = a && safeHttpUrl(a.href); if (u) location.href = u; return; }
     if (e.key === "r" && hits[at]) { const t = hits[at].querySelector("a.tool[data-read]"); if (t) read(t.dataset.read); return; }
     if (e.key === "b" && hits[at]) { hits[at].querySelector('.rank button[data-act=block]')?.click(); return; }
     if (!hits.length || !["j", "k", "Enter", "o"].includes(e.key)) return;
-    if (e.key === "Enter" || e.key === "o") { const a = hits[at]?.querySelector("h3 a"); if (a) location.href = a.href; return; }
+    if (e.key === "Enter" || e.key === "o") { const a = hits[at]?.querySelector("h3 a"); const u = a && safeHttpUrl(a.href); if (u) location.href = u; return; }
     hits[at]?.classList.remove("focus");
     at = Math.max(0, Math.min(hits.length - 1, at + (e.key === "j" ? 1 : -1)));
     hits[at].classList.add("focus");

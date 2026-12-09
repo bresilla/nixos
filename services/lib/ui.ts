@@ -119,6 +119,19 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+/* Returns the URL only when it uses http: or https:, blocking javascript:/data: links. */
+export function safeHttpUrl(raw: string | null | undefined): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 /* Loads built bresilla-site-ui assets from SITE_UI. */
 export function loadSiteUi(dir: string): SiteUiAssets {
   if (!dir || !existsSync(join(dir, "tokens.css"))) {
@@ -280,7 +293,7 @@ export function renderPage(
 
   return `<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1"><title>${e(titleText)}</title>${opts.extraHead || ""}
-<script>${assets.script}${opts.extraScript || ""}</script><style>${assets.style}${ACCOUNT_MENU_CSS}${opts.extraCss || ""}</style></head><body>
+<script data-site-csp>${assets.script}${opts.extraScript || ""}</script><style>${assets.style}${ACCOUNT_MENU_CSS}${opts.extraCss || ""}</style></head><body>
 ${header}
 <main>${note}${opts.body}</main></body></html>`;
 }

@@ -9,6 +9,7 @@ in {
     bresilla.server.containers = [ "ci" ];
     bresilla.server.keep.ci = [
       "/var/lib/nixos-containers/ci/var/lib/ci/secrets"
+      "/var/lib/nixos-containers/ci/var/lib/muros-forge-secrets"
       "/var/lib/nixos-containers/ci/var/lib/murosd-secrets"
     ];
     bresilla.server.keepTo.ci = "${mnt}/build/config";
@@ -22,14 +23,22 @@ in {
       description = "Copy build.bresilla.com's databases to nest";
       unitConfig.RequiresMountsFor = [ "${mnt}/build" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
-      path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils ];
+      path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils pkgs.util-linux ];
       script = ''
         root=/var/lib/nixos-containers/ci/var/lib
         dst=${mnt}/build/data/$(date -u +%F)
         install -d -m 0700 "$dst"
         for db in "$root"/murosd/*.db "$root"/muros-ui/*.db; do
-          [ -f "$db" ] || continue
-          sqlite3 "$db" ".backup '$dst/$(basename "$(dirname "$db")")-$(basename "$db")'"
+          [ -f "$db" ] && [ ! -L "$db" ] || continue
+          out="$dst/$(basename "$(dirname "$db")")-$(basename "$db")"
+          u=$(stat -c %u "$db")
+          g=$(stat -c %g "$db")
+          tmp=$(mktemp)
+          chown "$u:$g" "$tmp"
+          setpriv --reuid="$u" --regid="$g" --clear-groups --no-new-privs \
+            sqlite3 "$db" ".backup '$tmp'"
+          install -m 0600 "$tmp" "$out"
+          rm -f "$tmp"
         done
         find ${mnt}/build/data -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';

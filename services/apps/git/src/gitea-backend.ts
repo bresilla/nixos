@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
-import { classifyCliError, CliError, runCommand, streamCommand } from "../../../lib";
+import { extname, join, resolve } from "node:path";
+import { classifyCliError, CliError, runCommand, safeHttpUrl, streamCommand } from "../../../lib";
 import type { GitBackend } from "./backend";
 import {
   isValidNamespace,
@@ -67,8 +67,39 @@ export interface GiteaServerOptions {
   ciUrl?: string;
 }
 
-const BRANCH_RE = /^[A-Za-z0-9._/-]{1,120}$/;
+const BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]{1,120}$/;
+const RADICLE_DID_RE = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,120}$/;
+const HOST_KEY_TYPES = new Set([
+  "ssh-ed25519",
+  "ssh-rsa",
+  "ecdsa-sha2-nistp256",
+  "ecdsa-sha2-nistp384",
+  "ecdsa-sha2-nistp521",
+  "sk-ssh-ed25519@openssh.com",
+  "sk-ecdsa-sha2-nistp256@openssh.com",
+]);
+const HOST_NAME_RE = /^(\[[A-Za-z0-9.-]+\]:\d{1,5}|[A-Za-z0-9][A-Za-z0-9.-]*)$/;
+const HOST_KEY_BODY_RE = /^[A-Za-z0-9+/=:-]{8,4096}$/;
 const MAX_TEXT_BLOB_BYTES = 131_072;
+
+function isValidGitRef(ref: string): boolean {
+  return Boolean(
+    ref &&
+      BRANCH_RE.test(ref) &&
+      !ref.includes("..") &&
+      !ref.includes("@{") &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/"),
+  );
+}
+
+function assertWebsite(raw: string): string {
+  const clean = raw.trim();
+  if (clean && !safeHttpUrl(clean)) {
+    throw new CliError("Website must be a valid http:// or https:// URL", 400, "invalid_input");
+  }
+  return clean;
+}
 const BINARY_EXTS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff", ".avif",
   ".pdf", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar",
@@ -279,6 +310,11 @@ export class GiteaServerBackend implements GitBackend {
     if (this.staticToken) return this.staticToken;
     if (this.tokenFile && existsSync(this.tokenFile)) {
       return readFileSync(this.tokenFile, "utf8").trim();
+    }
+    const credDir = process.env.CREDENTIALS_DIRECTORY;
+    if (credDir) {
+      const credToken = join(credDir, "token");
+      if (existsSync(credToken)) return readFileSync(credToken, "utf8").trim();
     }
     return "";
   }
@@ -1050,7 +1086,8 @@ export class GiteaServerBackend implements GitBackend {
   }
 
   private async readFiles(gitDir: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]> {
-    const ls = await this.runGit(["ls-tree", "-r", "-l", "--full-tree", ref], {
+    if (!isValidGitRef(ref)) return [];
+    const ls = await this.runGit(["ls-tree", "-r", "-l", "--full-tree", ref, "--"], {
       gitDir,
       maxBytes: 4_194_304,
       signal,
@@ -1081,7 +1118,7 @@ export class GiteaServerBackend implements GitBackend {
             allowFail: true,
           })
         : Promise.resolve({ exitCode: 0, stdout: "", stderr: "" }),
-      this.runGit(["log", "-n", "80", "--name-only", `--format=${commitTag}%x1f%H%x1f%s%x1f%aI%x1f%an`, ref], {
+      this.runGit(["log", "-n", "80", "--name-only", `--format=${commitTag}%x1f%H%x1f%s%x1f%aI%x1f%an`, ref, "--"], {
         gitDir,
         maxBytes: 4_194_304,
         signal,
@@ -1134,17 +1171,18 @@ export class GiteaServerBackend implements GitBackend {
   }
 
   private async readCommits(gitDir: string, ref: string, signal?: AbortSignal): Promise<GitCommit[]> {
+    if (!isValidGitRef(ref)) return [];
     const nonce = randomBytes(8).toString("hex");
     const commitTag = `___COMMIT_${nonce}___`;
     const patchTag = `___PATCH_${nonce}___`;
     const [logRes, patchRes] = await Promise.all([
-      this.runGit(["log", "-n", "30", "--numstat", `--format=${commitTag}%x1f%H%x1f%s%x1f%an%x1f%aI`, ref], {
+      this.runGit(["log", "-n", "30", "--numstat", `--format=${commitTag}%x1f%H%x1f%s%x1f%an%x1f%aI`, ref, "--"], {
         gitDir,
         maxBytes: 2_097_152,
         signal,
         allowFail: true,
       }),
-      this.runGit(["log", "-n", "12", "--patch", `--format=${patchTag}%H`, ref], {
+      this.runGit(["log", "-n", "12", "--patch", `--format=${patchTag}%H`, ref, "--"], {
         gitDir,
         maxBytes: 4_194_304,
         signal,
@@ -1251,9 +1289,10 @@ export class GiteaServerBackend implements GitBackend {
       repo.patches.map(async (p) => {
         if (p.files.length || !data!.branches.includes(p.base_branch)) return p;
         const headRef = data!.branches.includes(p.head_branch) ? p.head_branch : `refs/pull/${p.number}/head`;
+        if (!isValidGitRef(p.base_branch) || !isValidGitRef(headRef)) return p;
         const [numstat, fullDiff] = await Promise.all([
-          this.runGit(["diff", "--numstat", `${p.base_branch}...${headRef}`], { gitDir, signal, allowFail: true }),
-          this.runGit(["diff", `${p.base_branch}...${headRef}`], { gitDir, maxBytes: 2_097_152, signal, allowFail: true }),
+          this.runGit(["diff", "--numstat", `${p.base_branch}...${headRef}`, "--"], { gitDir, signal, allowFail: true }),
+          this.runGit(["diff", `${p.base_branch}...${headRef}`, "--"], { gitDir, maxBytes: 2_097_152, signal, allowFail: true }),
         ]);
         const checks = this.readCommitChecks(repo.id, headRef, gitDir);
         return {
@@ -1300,7 +1339,7 @@ export class GiteaServerBackend implements GitBackend {
     const gitDir = this.bareRepoPath(owner, name);
     if (!existsSync(gitDir)) throw new CliError(`Repository ${owner}/${name} not found`, 404, "not_found");
     const cleanRef = ref.trim();
-    if (!cleanRef || !BRANCH_RE.test(cleanRef)) throw new CliError("Invalid git ref", 400, "invalid_input");
+    if (!isValidGitRef(cleanRef)) throw new CliError("Invalid git ref", 400, "invalid_input");
     return this.readFiles(gitDir, cleanRef, signal);
   }
 
@@ -1315,10 +1354,11 @@ export class GiteaServerBackend implements GitBackend {
     const gitDir = this.bareRepoPath(owner, name);
     if (!existsSync(gitDir)) throw new CliError(`Repository ${owner}/${name} not found`, 404, "not_found");
     const cleanRef = ref.trim();
-    if (!cleanRef || !BRANCH_RE.test(cleanRef)) throw new CliError("Invalid archive ref", 400, "invalid_input");
+    if (!isValidGitRef(cleanRef)) throw new CliError("Invalid archive ref", 400, "invalid_input");
+    const safePrefix = prefix.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+/, "") || "archive";
     return streamCommand({
       bin: this.gitBin,
-      args: ["--git-dir", gitDir, "archive", `--format=${format}`, `--prefix=${prefix}/`, cleanRef],
+      args: ["--git-dir", gitDir, "archive", `--format=${format}`, `--prefix=${safePrefix}/`, cleanRef, "--"],
       maxBytes: 100 * 1024 * 1024,
       signal,
     });
@@ -1382,7 +1422,7 @@ export class GiteaServerBackend implements GitBackend {
   ): Promise<void> {
     const body: Record<string, unknown> = {};
     if (patch.description !== undefined) body.description = patch.description;
-    if (patch.website !== undefined) body.website = patch.website;
+    if (patch.website !== undefined) body.website = assertWebsite(patch.website);
     if (patch.default_branch !== undefined) body.default_branch = patch.default_branch;
     if (patch.private !== undefined) body.private = patch.private;
     if (patch.archived !== undefined) body.archived = patch.archived;
@@ -1814,8 +1854,16 @@ export class GiteaServerBackend implements GitBackend {
   }
 
   async setOwnerMirrorNamespace(owner: string, namespace: string): Promise<void> {
+    const cleanOwner = owner.trim();
+    if (!isValidSegment(cleanOwner)) {
+      throw new CliError("Invalid owner name", 400, "invalid_input");
+    }
+    const ownersDir = resolve(this.mirrorConfigDir, "owners");
+    const path = resolve(ownersDir, `${cleanOwner.toLowerCase()}.json`);
+    if (!path.startsWith(`${ownersDir}/`)) {
+      throw new CliError("Invalid owner path", 400, "invalid_input");
+    }
     const clean = namespace.trim().replace(/\/+$/, "");
-    const path = join(this.mirrorConfigDir, "owners", `${owner.toLowerCase()}.json`);
     if (!clean) {
       if (existsSync(path)) unlinkSync(path);
       return;
@@ -1831,13 +1879,25 @@ export class GiteaServerBackend implements GitBackend {
     const cleanType = keyType.trim();
     const cleanKey = keyBody.trim();
     if (!cleanHost || !cleanType || !cleanKey) throw new CliError("Host, key type, and key are required", 400, "invalid_input");
+    if (/[\r\n\s\0]/.test(cleanHost) || /[\r\n\s\0]/.test(cleanType) || /[\r\n\s\0]/.test(cleanKey)) {
+      throw new CliError("Host key fields must not contain whitespace or control characters", 400, "invalid_input");
+    }
+    if (cleanHost.startsWith("@") || !HOST_NAME_RE.test(cleanHost)) {
+      throw new CliError("Invalid SSH host name", 400, "invalid_input");
+    }
+    if (!HOST_KEY_TYPES.has(cleanType)) {
+      throw new CliError("Unsupported SSH host key type", 400, "invalid_input");
+    }
+    if (!HOST_KEY_BODY_RE.test(cleanKey)) {
+      throw new CliError("Invalid SSH host key payload", 400, "invalid_input");
+    }
     const khPath = join(this.mirrorConfigDir, "known_hosts");
     const lines = existsSync(khPath) ? readFileSync(khPath, "utf8").split(/\r?\n/).filter(Boolean) : [];
     const line = `${cleanHost} ${cleanType} ${cleanKey}`;
     if (!lines.includes(line)) {
       lines.push(line);
       mkdirSync(this.mirrorConfigDir, { recursive: true });
-      const tmp = `${khPath}.tmp`;
+      const tmp = `${khPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
       writeFileSync(tmp, `${lines.join("\n")}\n`, { mode: 0o664 });
       renameSync(tmp, khPath);
     }
@@ -1922,17 +1982,25 @@ export class GiteaServerBackend implements GitBackend {
     patch: { full_name?: string; bio?: string; location?: string; website?: string; radicle_did?: string | null },
     signal?: AbortSignal,
   ): Promise<void> {
+    const cleanUser = username.trim();
+    if (!isValidSegment(cleanUser)) throw new CliError("Invalid username", 400, "invalid_input");
     const body: Record<string, unknown> = {};
     if (patch.full_name !== undefined) body.full_name = patch.full_name;
     if (patch.bio !== undefined) body.description = patch.bio;
     if (patch.location !== undefined) body.location = patch.location;
-    if (patch.website !== undefined) body.website = patch.website;
+    if (patch.website !== undefined) body.website = assertWebsite(patch.website);
     if (Object.keys(body).length) {
-      await this.api("PATCH", `/admin/users/${encodeURIComponent(username)}`, { body, signal });
+      await this.api("PATCH", `/admin/users/${encodeURIComponent(cleanUser)}`, { body, signal });
     }
     if (patch.radicle_did !== undefined) {
-      const path = join(this.radicleSyncDir, "users", `${username.toLowerCase()}.json`);
-      if (patch.radicle_did) writeJsonAtomic(path, { did: patch.radicle_did });
+      const cleanDid = (patch.radicle_did ?? "").trim();
+      if (cleanDid && !RADICLE_DID_RE.test(cleanDid)) {
+        throw new CliError("Invalid Radicle DID", 400, "invalid_input");
+      }
+      const usersDir = resolve(this.radicleSyncDir, "users");
+      const path = resolve(usersDir, `${cleanUser.toLowerCase()}.json`);
+      if (!path.startsWith(`${usersDir}/`)) throw new CliError("Invalid user path", 400, "invalid_input");
+      if (cleanDid) writeJsonAtomic(path, { did: cleanDid });
       else if (existsSync(path)) unlinkSync(path);
     }
   }
@@ -1970,12 +2038,21 @@ export class GiteaServerBackend implements GitBackend {
   }
 
   async createAccessToken(username: string, name: string, scopes: string[], signal?: AbortSignal): Promise<IssuedTokenResult> {
+    const cleanUser = username.trim();
+    if (!isValidSegment(cleanUser)) throw new CliError("Invalid username", 400, "invalid_input");
     const cleanName = name.trim() || `token-${Date.now()}`;
+    if (cleanName.startsWith("-") || /[\r\n\0]/.test(cleanName)) {
+      throw new CliError("Invalid token name", 400, "invalid_input");
+    }
+    const cleanScopes = scopes.map((s) => s.trim()).filter(Boolean);
+    if (cleanScopes.some((s) => !/^[a-z0-9:._-]+$/i.test(s))) {
+      throw new CliError("Invalid token scope", 400, "invalid_input");
+    }
     if (!this.giteaBin) {
       throw new CliError("GITEA_BIN is not configured for token generation", 503, "unavailable");
     }
-    const args = ["--config", this.giteaConfig, "admin", "user", "generate-access-token", "--username", username, "--raw", "--token-name", cleanName];
-    if (scopes.length) args.push("--scopes", scopes.join(","));
+    const args = ["--config", this.giteaConfig, "admin", "user", "generate-access-token", "--username", cleanUser, "--raw", "--token-name", cleanName];
+    if (cleanScopes.length) args.push("--scopes", cleanScopes.join(","));
     const res = await runCommand({
       bin: this.giteaBin,
       args,
@@ -2008,7 +2085,9 @@ export class GiteaServerBackend implements GitBackend {
   }
 
   async updateOrg(orgName: string, patch: { full_name?: string; description?: string; website?: string; visibility?: "public" | "limited" | "private" }, actor: string, signal?: AbortSignal): Promise<void> {
-    await this.api("PATCH", `/orgs/${encodeURIComponent(orgName)}`, { body: patch, actor, signal });
+    const body = { ...patch };
+    if (body.website !== undefined) body.website = assertWebsite(body.website);
+    await this.api("PATCH", `/orgs/${encodeURIComponent(orgName)}`, { body, actor, signal });
   }
 
   async addOrgMember(orgName: string, username: string, actor: string, signal?: AbortSignal): Promise<void> {

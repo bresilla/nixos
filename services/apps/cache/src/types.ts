@@ -4,7 +4,7 @@ export const SYSTEMS = ["x86_64-linux", "aarch64-linux", "riscv64-linux"] as con
 
 export const PIN_NAME_RE = /^[A-Za-z0-9._+-]{1,100}$/;
 export const CACHE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,49}$/;
-export const USER_NAME_RE = /^[a-z0-9_-]{1,32}$/;
+export const USER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const STORE_PATH_RE = /^\/nix\/store\/[a-z0-9]{32}-[A-Za-z0-9._+?=-]+$/;
 
 export type PathRetentionState = "pinned" | "needed" | "kept" | "unpinned" | "new";

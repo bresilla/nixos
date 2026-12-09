@@ -72,6 +72,8 @@ describe("apps/id KanidmCliBackend", () => {
         publicOrigin: "https://id.bresilla.com",
         adminName: "idm_admin",
         password: "super-secret-env-only",
+        sysAdminName: "admin",
+        sysAdminPassword: "sys-secret-env-only",
         acceptInvalidCerts: true,
       });
 
@@ -103,11 +105,12 @@ describe("apps/id KanidmCliBackend", () => {
 
       const calls = readFileSync(logFile, "utf8");
       expect(calls).not.toContain("super-secret-env-only");
-      expect(calls).toContain("-o json person create alice Alice");
-      expect(calls).toContain("-o json group account-policy credential-type-minimum idm_all_persons attested_passkey");
-      expect(calls).toContain("-o json system oauth2 update-claim-map git git_role git_admins admin");
-      expect(calls).toContain("service-account api-token generate -w ci_bot deploy");
-      expect(calls).toContain("-o json recycle-bin revive old_user");
+      expect(calls).not.toContain("sys-secret-env-only");
+      expect(calls).toContain("-o json person create -- alice Alice");
+      expect(calls).toContain("-o json group account-policy credential-type-minimum -- idm_all_persons attested_passkey");
+      expect(calls).toContain("-o json system oauth2 update-claim-map -- git git_role git_admins admin");
+      expect(calls).toContain("service-account api-token generate -w -- ci_bot deploy");
+      expect(calls).toContain("-o json recycle-bin revive -- old_user");
     } finally {
       backend?.dispose();
       rmSync(dir, { recursive: true, force: true });

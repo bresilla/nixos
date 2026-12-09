@@ -71,8 +71,11 @@ nix_store() {
 
 # The binary cache's own numbers, read from attic's database, and its cleanup runs.
 cache_stats() {
+  [ -f "$CACHE_DB" ] && [ ! -L "$CACHE_DB" ] || { echo '{}'; return 0; }
   db="file:$CACHE_DB?mode=ro"
-  q() { sqlite3 -cmd ".timeout 10000" -json "$db" "$1"; }
+  db_uid=$(stat -c %u "$CACHE_DB")
+  db_gid=$(stat -c %g "$CACHE_DB")
+  q() { setpriv --reuid="$db_uid" --regid="$db_gid" --clear-groups --no-new-privs sqlite3 -cmd ".timeout 10000" -json "$db" "$1"; }
   jq -n --argjson caches "$(q "SELECT c.name, COUNT(o.id) AS objects, COALESCE(SUM(n.nar_size), 0) AS size,
         MAX(o.created_at) AS newest FROM cache c LEFT JOIN object o ON o.cache_id = c.id
         LEFT JOIN nar n ON n.id = o.nar_id WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.name")" \

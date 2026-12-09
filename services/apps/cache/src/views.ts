@@ -92,7 +92,7 @@ function tokenForm(action: string, example: string, cacheSelect = false, cacheNa
     `<form class=stack method=post action="${e(action)}">` +
     `<div class=fields>` +
     scopeField +
-    `<label>subject</label><input name=sub required pattern="[a-z0-9_-]{1,32}" placeholder="e.g. ${e(example)}">` +
+    `<label>subject</label><input name=sub required pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="e.g. ${e(example)}">` +
     `<label>access</label><select name=access><option value=pull>pull only</option><option value=push>pull and push</option></select>` +
     `<label>validity</label><select name=validity><option value=30d>30 days</option><option value=1y selected>1 year</option><option value=5y>5 years</option></select>` +
     `</div><div class=actions><button>Mint token</button></div></form>`
@@ -485,15 +485,18 @@ export function renderGlobalPinsPage(
 /* Global Tokens page (/-/tokens, admin). */
 export function renderGlobalTokensPage(
   assets: SiteUiAssets,
-  data: { tokens: IssuedToken[]; cacheNames: string[]; freshToken: string; pinToken: string },
+  data: { tokens: IssuedToken[]; cacheNames: string[]; freshToken: string; pinTokenMasked: string; revealedPinToken?: string },
   ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
 ): string {
+  const e = escapeHtml;
   const banner = data.freshToken
     ? `<div class=token-banner><b>New token — copy now, it is never shown again</b>${copyBlock(assets, "global-fresh", data.freshToken)}</div>`
     : "";
-  const pinBox = data.pinToken
-    ? reveal(assets, "Reveal CI pin token", copyBlock(assets, "pin-tok", data.pinToken), { ico: "key", kind: "ghost" })
-    : '<p class=mute>CACHE_PIN_TOKEN is not set on this server.</p>';
+  const pinBox = data.revealedPinToken
+    ? copyBlock(assets, "pin-tok", data.revealedPinToken)
+    : data.pinTokenMasked
+      ? `<div class=toolbar><code>${e(data.pinTokenMasked)}</code><form class=inline method=post action="/-/tokens/reveal-pin"><button class="ghost small">Reveal CI pin token</button></form></div>`
+      : '<p class=mute>CACHE_PIN_TOKEN is not set on this server.</p>';
 
   const bandHtml = band(assets, "Tokens", "key", { summary: `<span>${data.tokens.length} issued tokens</span>` });
   const body =

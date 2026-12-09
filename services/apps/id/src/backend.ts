@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { classifyCliError, CliError, runCommand } from "../../../lib";
+import { classifyCliError, CliError, runCommand, safeHttpUrl } from "../../../lib";
 import {
   isValidSlug,
   type CredentialMinimum,
@@ -22,6 +22,7 @@ import {
 
 export interface IdBackend {
   snapshot(signal?: AbortSignal): Promise<IdSnapshot>;
+  portalSnapshot?(signal?: AbortSignal): Promise<IdSnapshot>;
 
   // People
   createPerson(name: string, displayName: string, mail?: string, signal?: AbortSignal): Promise<void>;
@@ -79,12 +80,57 @@ function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPENSSH_PUBKEY_RE =
+  /^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+[A-Za-z0-9+/=]{16,}(?:\s+[^\r\n]*)?$/;
+const EXPIRY_RE = /^(?:now|never|clear|any|epoch|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?)$/i;
+const CREDENTIAL_MIN_SET = new Set<CredentialMinimum>(["any", "mfa", "passkey", "attested_passkey"]);
+
 function assertSlug(raw: string, label = "name"): string {
   const clean = raw.trim().toLowerCase();
   if (!isValidSlug(clean)) {
     throw new CliError(`Invalid ${label}: ${raw}`, 400, "invalid_input");
   }
   return clean;
+}
+
+function assertUuid(raw: string, label = "ID"): string {
+  const clean = raw.trim();
+  if (!UUID_RE.test(clean)) {
+    throw new CliError(`Invalid ${label}: ${raw}`, 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertPubkey(raw: string): string {
+  const clean = raw.trim();
+  if (/[\r\n\0]/.test(clean) || !OPENSSH_PUBKEY_RE.test(clean)) {
+    throw new CliError("Invalid SSH public key", 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertExpiry(raw: string): string {
+  const clean = raw.trim();
+  if (!EXPIRY_RE.test(clean)) {
+    throw new CliError(`Invalid expiry value: ${raw}`, 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertNonFlag(raw: string, label: string, required = false): string {
+  const clean = raw.trim();
+  if (required && !clean) throw new CliError(`${label} is required`, 400, "invalid_input");
+  if (clean.startsWith("-") || /[\r\n\0]/.test(clean)) {
+    throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  }
+  return clean;
+}
+
+function assertOriginUrl(raw: string): string {
+  const safe = safeHttpUrl(raw);
+  if (!safe) throw new CliError("Origin must be a valid http:// or https:// URL", 400, "invalid_input");
+  return safe;
 }
 
 /* In-memory fixture backend modeling bresilla.com's Kanidm directory and OAuth2 clients. */
@@ -284,8 +330,7 @@ export class FixtureIdBackend implements IdBackend {
     if (this.state.oauth2_clients.some((c) => c.name.toLowerCase() === clean)) {
       throw new CliError(`OAuth2 client already exists: ${clean}`, 409, "invalid_input");
     }
-    const cleanOrigin = origin.trim();
-    if (!/^https?:\/\//.test(cleanOrigin)) throw new CliError("Origin must be an http:// or https:// URL", 400, "invalid_input");
+    const cleanOrigin = assertOriginUrl(origin);
     this.state.oauth2_clients.push({
       uuid: randomUUID(),
       name: clean,
@@ -598,6 +643,10 @@ export class KanidmCliBackend implements IdBackend {
   private readonly caPath: string;
   private sessionHome: string | null = null;
   private loggedInAt: Record<KanidmRole, number> = { idm: 0, sys: 0 };
+  private loginInFlight: Partial<Record<KanidmRole, Promise<string>>> = {};
+  private readonly onSignal = () => {
+    this.dispose();
+  };
 
   constructor(opts: KanidmCliOptions = {}) {
     this.kanidmBin = opts.kanidmBin ?? process.env.KANIDM_BIN ?? Bun.which("kanidm") ?? "/run/current-system/sw/bin/kanidm";
@@ -611,18 +660,34 @@ export class KanidmCliBackend implements IdBackend {
     this.sysAdminPassword = opts.sysAdminPassword ?? process.env.KANIDM_SYSADMIN_PASSWORD ?? "";
     this.acceptInvalidCerts = opts.acceptInvalidCerts ?? process.env.KANIDM_ACCEPT_INVALID_CERTS === "true";
     this.caPath = opts.caPath ?? process.env.KANIDM_CA_PATH ?? "";
+    process.once("SIGTERM", this.onSignal);
+    process.once("SIGINT", this.onSignal);
   }
 
   private resolveCreds(role: KanidmRole): { name: string; password: string } {
+    const credDir = process.env.CREDENTIALS_DIRECTORY ?? "";
     if (role === "sys") {
       if (this.sysAdminPassword) return { name: this.sysAdminName, password: this.sysAdminPassword };
       if (this.sysAdminPasswordFile && existsSync(this.sysAdminPasswordFile)) {
         return { name: this.sysAdminName, password: readFileSync(this.sysAdminPasswordFile, "utf8").trim() };
       }
+      if (credDir) {
+        for (const candidate of [this.sysAdminName, "admin"]) {
+          const file = join(credDir, candidate);
+          if (existsSync(file)) return { name: this.sysAdminName, password: readFileSync(file, "utf8").trim() };
+        }
+      }
+      throw new CliError("Kanidm sysadmin credentials not configured", 503, "unavailable");
     }
     if (this.password) return { name: this.adminName, password: this.password };
     if (this.passwordFile && existsSync(this.passwordFile)) {
       return { name: this.adminName, password: readFileSync(this.passwordFile, "utf8").trim() };
+    }
+    if (credDir) {
+      for (const candidate of [this.adminName, "idm_admin"]) {
+        const file = join(credDir, candidate);
+        if (existsSync(file)) return { name: this.adminName, password: readFileSync(file, "utf8").trim() };
+      }
     }
     return { name: this.adminName, password: "" };
   }
@@ -645,18 +710,27 @@ export class KanidmCliBackend implements IdBackend {
 
   private async ensureSession(role: KanidmRole, signal?: AbortSignal): Promise<string> {
     const creds = this.resolveCreds(role);
-    const effectiveRole: KanidmRole = creds.name === this.sysAdminName ? "sys" : "idm";
     if (!creds.password) return creds.name;
-    if (Date.now() - this.loggedInAt[effectiveRole] < 10 * 60_000) return creds.name;
-    const res = await runCommand({
-      bin: this.kanidmBin,
-      args: ["login"],
-      env: this.baseEnv(creds.name, { KANIDM_PASSWORD: creds.password }),
-      timeoutMs: 15_000,
-      signal,
-    });
-    if (res.exitCode === 0) this.loggedInAt[effectiveRole] = Date.now();
-    return creds.name;
+    if (Date.now() - this.loggedInAt[role] < 10 * 60_000) return creds.name;
+    const inflight = this.loginInFlight[role];
+    if (inflight) return inflight;
+    const job = (async () => {
+      try {
+        const res = await runCommand({
+          bin: this.kanidmBin,
+          args: ["login"],
+          env: this.baseEnv(creds.name, { KANIDM_PASSWORD: creds.password }),
+          timeoutMs: 15_000,
+          signal,
+        });
+        if (res.exitCode === 0) this.loggedInAt[role] = Date.now();
+        return creds.name;
+      } finally {
+        delete this.loginInFlight[role];
+      }
+    })();
+    this.loginInFlight[role] = job;
+    return job;
   }
 
   private async runKanidm(
@@ -667,7 +741,15 @@ export class KanidmCliBackend implements IdBackend {
     const fullArgs = opts.json === false ? args : ["-o", "json", ...args];
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const name = await this.ensureSession(role, opts.signal);
+      let name: string;
+      try {
+        name = await this.ensureSession(role, opts.signal);
+      } catch (err) {
+        if (opts.allowFail) {
+          return { exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+        }
+        throw err;
+      }
       const res = await runCommand({
         bin: this.kanidmBin,
         args: fullArgs,
@@ -681,8 +763,7 @@ export class KanidmCliBackend implements IdBackend {
         attempt === 0 &&
         /no valid authentication tokens|sessionexpired|401 unauthorized/i.test(res.stderr + res.stdout);
       if (authExpired) {
-        this.loggedInAt.idm = 0;
-        this.loggedInAt.sys = 0;
+        this.loggedInAt[role] = 0;
         continue;
       }
       if (!opts.allowFail && res.exitCode !== 0) {
@@ -694,10 +775,93 @@ export class KanidmCliBackend implements IdBackend {
   }
 
   dispose(): void {
+    process.off("SIGTERM", this.onSignal);
+    process.off("SIGINT", this.onSignal);
     if (this.sessionHome) {
       rmSync(this.sessionHome, { recursive: true, force: true });
       this.sessionHome = null;
     }
+  }
+
+  private mapPersons(stdout: string, domainName: string): IdPerson[] {
+    return parseJsonRecords(stdout).map((e) => {
+      const name = attrFirst(e, "name");
+      const expired = attrFirst(e, "account_expire") || null;
+      const attestedCount =
+        attrStrs(e, "attested_passkeys").length + attrStrs(e, "attested_passkey_credential").length;
+      const pkCount =
+        attrStrs(e, "passkeys").length + attrStrs(e, "passkey_credential").length + attestedCount;
+      const credType: IdPerson["credential_type"] = attestedCount
+        ? "attested_passkey"
+        : pkCount > 0
+          ? "passkey"
+          : attrStrs(e, "primary_credential").length
+            ? "password"
+            : "none";
+      const rawSessions = Array.isArray(e.sessions)
+        ? (e.sessions as PersonSession[])
+        : parseSessions(attrStrs(e, "user_auth_token_session"));
+      return {
+        uuid: attrFirst(e, "uuid"),
+        name,
+        spn: attrFirst(e, "spn", `${name}@${domainName}`),
+        display_name: attrFirst(e, "displayname", name),
+        legal_name: attrFirst(e, "legalname") || undefined,
+        mail: attrStrs(e, "mail"),
+        groups: attrStrs(e, "memberof").map(stripSpn),
+        ssh_keys: parseSshKeys(attrStrs(e, "ssh_publickey")),
+        credential_type: credType,
+        passkey_count: pkCount,
+        expired_at: expired,
+        locked: Boolean(expired && Date.parse(expired) <= Date.now()),
+        sessions: rawSessions,
+      };
+    });
+  }
+
+  private mapOAuth2Clients(stdout: string): OAuth2Client[] {
+    return parseJsonRecords(stdout).map((e) => {
+      const name = attrFirst(e, "name");
+      return {
+        uuid: attrFirst(e, "uuid"),
+        name,
+        display_name: attrFirst(e, "displayname", name),
+        origin_landing: attrFirst(e, "oauth2_rs_origin_landing", attrFirst(e, "oauth2_rs_origin")),
+        origin_url: attrFirst(e, "oauth2_rs_origin"),
+        redirect_urls: attrStrs(e, "oauth2_rs_sup_redirect_url"),
+        pkce_enabled: attrFirst(e, "oauth2_allow_insecure_client_disable_pkce") !== "true",
+        legacy_crypto: attrFirst(e, "oauth2_jwt_legacy_crypto_enable") === "true",
+        prefer_short_username: attrFirst(e, "oauth2_prefer_short_username") === "true",
+        scope_maps: parseScopeMaps(attrStrs(e, "oauth2_rs_scope_map")),
+        claim_maps: parseClaimMaps(attrStrs(e, "oauth2_rs_claim_map")),
+      };
+    });
+  }
+
+  /* Lightweight snapshot for non-admin portal cards (persons + OAuth2 clients only). */
+  async portalSnapshot(signal?: AbortSignal): Promise<IdSnapshot> {
+    const [persRes, oaRes] = await Promise.all([
+      this.runKanidm(["person", "list"], { signal, allowFail: true, role: "idm" }),
+      this.runKanidm(["system", "oauth2", "list"], { signal, allowFail: true, role: "idm" }),
+    ]);
+    const host = new URL(this.publicOrigin).host;
+    const domain: IdDomainInfo = {
+      domain: host,
+      display_name: "bresilla",
+      uuid: "",
+      level: 0,
+      kanidm_url: this.url,
+      public_origin: this.publicOrigin,
+      backup_schedule: "00:03 UTC (3 versions)",
+    };
+    return {
+      domain,
+      persons: this.mapPersons(persRes.stdout, domain.domain),
+      groups: [],
+      oauth2_clients: this.mapOAuth2Clients(oaRes.stdout),
+      service_accounts: [],
+      recycle_bin: [],
+    };
   }
 
   async snapshot(signal?: AbortSignal): Promise<IdSnapshot> {
@@ -721,39 +885,7 @@ export class KanidmCliBackend implements IdBackend {
       backup_schedule: "00:03 UTC (3 versions)",
     };
 
-    const persons: IdPerson[] = parseJsonRecords(persRes.stdout).map((e) => {
-      const name = attrFirst(e, "name");
-      const expired = attrFirst(e, "account_expire") || null;
-      const attestedCount =
-        attrStrs(e, "attested_passkeys").length + attrStrs(e, "attested_passkey_credential").length;
-      const pkCount =
-        attrStrs(e, "passkeys").length + attrStrs(e, "passkey_credential").length + attestedCount;
-      const credType: IdPerson["credential_type"] = attestedCount
-        ? "attested_passkey"
-        : pkCount > 0
-          ? "passkey"
-          : attrStrs(e, "primary_credential").length
-            ? "password"
-            : "none";
-      const rawSessions = Array.isArray(e.sessions)
-        ? (e.sessions as PersonSession[])
-        : parseSessions(attrStrs(e, "user_auth_token_session"));
-      return {
-        uuid: attrFirst(e, "uuid"),
-        name,
-        spn: attrFirst(e, "spn", `${name}@${domain.domain}`),
-        display_name: attrFirst(e, "displayname", name),
-        legal_name: attrFirst(e, "legalname") || undefined,
-        mail: attrStrs(e, "mail"),
-        groups: attrStrs(e, "memberof").map(stripSpn),
-        ssh_keys: parseSshKeys(attrStrs(e, "ssh_publickey")),
-        credential_type: credType,
-        passkey_count: pkCount,
-        expired_at: expired,
-        locked: Boolean(expired && Date.parse(expired) <= Date.now()),
-        sessions: rawSessions,
-      };
-    });
+    const persons: IdPerson[] = this.mapPersons(persRes.stdout, domain.domain);
 
     const groups: IdGroup[] = parseJsonRecords(grpRes.stdout).map((e) => {
       const name = attrFirst(e, "name");
@@ -773,22 +905,7 @@ export class KanidmCliBackend implements IdBackend {
       };
     });
 
-    const oauth2_clients: OAuth2Client[] = parseJsonRecords(oaRes.stdout).map((e) => {
-      const name = attrFirst(e, "name");
-      return {
-        uuid: attrFirst(e, "uuid"),
-        name,
-        display_name: attrFirst(e, "displayname", name),
-        origin_landing: attrFirst(e, "oauth2_rs_origin_landing", attrFirst(e, "oauth2_rs_origin")),
-        origin_url: attrFirst(e, "oauth2_rs_origin"),
-        redirect_urls: attrStrs(e, "oauth2_rs_sup_redirect_url"),
-        pkce_enabled: attrFirst(e, "oauth2_allow_insecure_client_disable_pkce") !== "true",
-        legacy_crypto: attrFirst(e, "oauth2_jwt_legacy_crypto_enable") === "true",
-        prefer_short_username: attrFirst(e, "oauth2_prefer_short_username") === "true",
-        scope_maps: parseScopeMaps(attrStrs(e, "oauth2_rs_scope_map")),
-        claim_maps: parseClaimMaps(attrStrs(e, "oauth2_rs_claim_map")),
-      };
-    });
+    const oauth2_clients: OAuth2Client[] = this.mapOAuth2Clients(oaRes.stdout);
 
     const service_accounts: IdServiceAccount[] = parseJsonRecords(saRes.stdout).map((e) => {
       const name = attrFirst(e, "name");
@@ -854,9 +971,11 @@ export class KanidmCliBackend implements IdBackend {
 
   async createPerson(name: string, displayName: string, mail?: string, signal?: AbortSignal): Promise<void> {
     const clean = assertSlug(name, "account");
-    await this.runKanidm(["person", "create", clean, displayName.trim() || clean], { signal });
-    if (mail?.trim()) {
-      await this.runKanidm(["person", "update", clean, "-m", mail.trim()], { signal });
+    const cleanDisplay = displayName.trim() ? assertNonFlag(displayName, "display name") : clean;
+    const cleanMail = mail?.trim() ? assertNonFlag(mail, "email") : "";
+    await this.runKanidm(["person", "create", "--", clean, cleanDisplay], { signal });
+    if (cleanMail) {
+      await this.runKanidm(["person", "update", "-m", cleanMail, "--", clean], { signal });
     }
   }
 
@@ -866,23 +985,25 @@ export class KanidmCliBackend implements IdBackend {
     signal?: AbortSignal,
   ): Promise<void> {
     const clean = assertSlug(name, "account");
-    const args = ["person", "update", clean];
-    if (patch.displayName?.trim()) args.push("-i", patch.displayName.trim());
-    if (patch.legalName !== undefined) args.push("-l", patch.legalName.trim());
+    const flags: string[] = [];
+    if (patch.displayName?.trim()) flags.push("-i", assertNonFlag(patch.displayName, "display name"));
+    if (patch.legalName !== undefined) flags.push("-l", assertNonFlag(patch.legalName, "legal name"));
     if (patch.mail) {
-      for (const m of patch.mail.map((x) => x.trim()).filter(Boolean)) args.push("-m", m);
+      for (const m of patch.mail.map((x) => x.trim()).filter(Boolean)) {
+        flags.push("-m", assertNonFlag(m, "email"));
+      }
     }
-    if (args.length > 3) await this.runKanidm(args, { signal });
+    if (flags.length > 0) await this.runKanidm(["person", "update", ...flags, "--", clean], { signal });
   }
 
   async deletePerson(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "delete", assertSlug(name, "account")], { signal });
+    await this.runKanidm(["person", "delete", "--", assertSlug(name, "account")], { signal });
   }
 
   async createResetToken(name: string, ttlSeconds: number, signal?: AbortSignal): Promise<IssuedResetLink> {
     const clean = assertSlug(name, "account");
     const ttl = Math.max(60, Math.min(604_800, Math.floor(ttlSeconds) || 86_400));
-    const res = await this.runKanidm(["person", "credential", "create-reset-token", "--ttl", String(ttl), clean], {
+    const res = await this.runKanidm(["person", "credential", "create-reset-token", "--ttl", String(ttl), "--", clean], {
       json: false,
       signal,
     });
@@ -894,82 +1015,92 @@ export class KanidmCliBackend implements IdBackend {
   }
 
   async setPersonExpiry(name: string, expiry: "now" | "never" | string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "validity", "expire-at", assertSlug(name, "account"), expiry.trim()], { signal });
+    await this.runKanidm(["person", "validity", "expire-at", "--", assertSlug(name, "account"), assertExpiry(expiry)], { signal });
   }
 
   async resetSoftlock(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "credential", "softlock-reset", assertSlug(name, "account")], { signal });
+    await this.runKanidm(["person", "credential", "softlock-reset", "--", assertSlug(name, "account")], { signal });
   }
 
   async addPersonSshKey(name: string, tag: string, pubkey: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "ssh", "add-publickey", assertSlug(name, "account"), assertSlug(tag, "tag"), pubkey.trim()], {
-      signal,
-    });
+    await this.runKanidm(
+      ["person", "ssh", "add-publickey", "--", assertSlug(name, "account"), assertSlug(tag, "tag"), assertPubkey(pubkey)],
+      { signal },
+    );
   }
 
   async deletePersonSshKey(name: string, tag: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "ssh", "delete-publickey", assertSlug(name, "account"), assertSlug(tag, "tag")], { signal });
+    await this.runKanidm(["person", "ssh", "delete-publickey", "--", assertSlug(name, "account"), assertSlug(tag, "tag")], { signal });
   }
 
   async destroyPersonSession(name: string, sessionId: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["person", "session", "destroy", assertSlug(name, "account"), sessionId.trim()], { signal });
+    await this.runKanidm(
+      ["person", "session", "destroy", "--", assertSlug(name, "account"), assertUuid(sessionId, "session ID")],
+      { signal },
+    );
   }
 
   async createGroup(name: string, description?: string, signal?: AbortSignal): Promise<void> {
     const clean = assertSlug(name, "group");
-    await this.runKanidm(["group", "create", clean], { signal });
-    if (description?.trim()) {
-      await this.runKanidm(["group", "set-description", clean, description.trim()], { signal });
+    const cleanDesc = description?.trim() ? assertNonFlag(description, "description") : "";
+    await this.runKanidm(["group", "create", "--", clean], { signal });
+    if (cleanDesc) {
+      await this.runKanidm(["group", "set-description", "--", clean, cleanDesc], { signal });
     }
   }
 
   async deleteGroup(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["group", "delete", assertSlug(name, "group")], { signal });
+    await this.runKanidm(["group", "delete", "--", assertSlug(name, "group")], { signal });
   }
 
   async setGroupDescription(name: string, description: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["group", "set-description", assertSlug(name, "group"), description.trim()], { signal });
+    await this.runKanidm(["group", "set-description", "--", assertSlug(name, "group"), assertNonFlag(description, "description")], { signal });
   }
 
   async addGroupMembers(group: string, members: string[], signal?: AbortSignal): Promise<void> {
     const cleanMembers = members.map((m) => assertSlug(m, "member"));
     if (!cleanMembers.length) return;
-    await this.runKanidm(["group", "add-members", assertSlug(group, "group"), ...cleanMembers], { signal });
+    await this.runKanidm(["group", "add-members", "--", assertSlug(group, "group"), ...cleanMembers], { signal });
   }
 
   async removeGroupMembers(group: string, members: string[], signal?: AbortSignal): Promise<void> {
     const cleanMembers = members.map((m) => assertSlug(m, "member"));
     if (!cleanMembers.length) return;
-    await this.runKanidm(["group", "remove-members", assertSlug(group, "group"), ...cleanMembers], { signal });
+    await this.runKanidm(["group", "remove-members", "--", assertSlug(group, "group"), ...cleanMembers], { signal });
   }
 
   async setGroupCredentialPolicy(group: string, min: CredentialMinimum, signal?: AbortSignal): Promise<void> {
     const clean = assertSlug(group, "group");
-    await this.runKanidm(["group", "account-policy", "enable", clean], { signal, allowFail: true });
-    await this.runKanidm(["group", "account-policy", "credential-type-minimum", clean, min], { signal });
+    if (!CREDENTIAL_MIN_SET.has(min)) throw new CliError("Invalid credential policy", 400, "invalid_input");
+    await this.runKanidm(["group", "account-policy", "enable", "--", clean], { signal, allowFail: true });
+    await this.runKanidm(["group", "account-policy", "credential-type-minimum", "--", clean, min], { signal });
   }
 
   async createOAuth2Client(name: string, displayName: string, origin: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["system", "oauth2", "create", assertSlug(name, "oauth2 client"), displayName.trim() || name, origin.trim()], {
+    const clean = assertSlug(name, "oauth2 client");
+    const cleanDisplay = displayName.trim() ? assertNonFlag(displayName, "display name") : clean;
+    const cleanOrigin = assertOriginUrl(origin);
+    await this.runKanidm(["system", "oauth2", "create", "--", clean, cleanDisplay, cleanOrigin], {
       signal,
     });
   }
 
   async deleteOAuth2Client(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["system", "oauth2", "delete", assertSlug(name, "oauth2 client")], { signal });
+    await this.runKanidm(["system", "oauth2", "delete", "--", assertSlug(name, "oauth2 client")], { signal });
   }
 
   async updateOAuth2ScopeMap(name: string, group: string, scopes: string[], signal?: AbortSignal): Promise<void> {
-    const cleanScopes = scopes.map((s) => s.trim()).filter(Boolean);
+    const cleanScopes = scopes.map((s) => assertSlug(s, "scope"));
+    if (!cleanScopes.length) throw new CliError("At least one scope is required", 400, "invalid_input");
     await this.runKanidm(
-      ["system", "oauth2", "update-scope-map", assertSlug(name, "oauth2 client"), assertSlug(group, "group"), ...cleanScopes],
+      ["system", "oauth2", "update-scope-map", "--", assertSlug(name, "oauth2 client"), assertSlug(group, "group"), ...cleanScopes],
       { signal },
     );
   }
 
   async deleteOAuth2ScopeMap(name: string, group: string, signal?: AbortSignal): Promise<void> {
     await this.runKanidm(
-      ["system", "oauth2", "delete-scope-map", assertSlug(name, "oauth2 client"), assertSlug(group, "group")],
+      ["system", "oauth2", "delete-scope-map", "--", assertSlug(name, "oauth2 client"), assertSlug(group, "group")],
       { signal },
     );
   }
@@ -981,12 +1112,14 @@ export class KanidmCliBackend implements IdBackend {
     values: string[],
     signal?: AbortSignal,
   ): Promise<void> {
-    const cleanVals = values.map((v) => v.trim()).filter(Boolean);
+    const cleanVals = values.map((v) => assertSlug(v, "claim value"));
+    if (!cleanVals.length) throw new CliError("At least one claim value is required", 400, "invalid_input");
     await this.runKanidm(
       [
         "system",
         "oauth2",
         "update-claim-map",
+        "--",
         assertSlug(name, "oauth2 client"),
         assertSlug(claimName, "claim"),
         assertSlug(group, "group"),
@@ -1002,6 +1135,7 @@ export class KanidmCliBackend implements IdBackend {
         "system",
         "oauth2",
         "delete-claim-map",
+        "--",
         assertSlug(name, "oauth2 client"),
         assertSlug(claimName, "claim"),
         assertSlug(group, "group"),
@@ -1012,18 +1146,18 @@ export class KanidmCliBackend implements IdBackend {
 
   async setOAuth2Pkce(name: string, enabled: boolean, signal?: AbortSignal): Promise<void> {
     const sub = enabled ? "enable-pkce" : "warning-insecure-client-disable-pkce";
-    await this.runKanidm(["system", "oauth2", sub, assertSlug(name, "oauth2 client")], { signal });
+    await this.runKanidm(["system", "oauth2", sub, "--", assertSlug(name, "oauth2 client")], { signal });
   }
 
   async setOAuth2ShortUsername(name: string, preferShort: boolean, signal?: AbortSignal): Promise<void> {
     const sub = preferShort ? "prefer-short-username" : "prefer-spn-username";
-    await this.runKanidm(["system", "oauth2", sub, assertSlug(name, "oauth2 client")], { signal });
+    await this.runKanidm(["system", "oauth2", sub, "--", assertSlug(name, "oauth2 client")], { signal });
   }
 
   async resetOAuth2Secret(name: string, signal?: AbortSignal): Promise<IssuedClientSecret> {
     const clean = assertSlug(name, "oauth2 client");
-    await this.runKanidm(["system", "oauth2", "reset-basic-secret", clean], { signal });
-    const show = await this.runKanidm(["system", "oauth2", "show-basic-secret", clean], { json: false, signal });
+    await this.runKanidm(["system", "oauth2", "reset-basic-secret", "--", clean], { signal });
+    const show = await this.runKanidm(["system", "oauth2", "show-basic-secret", "--", clean], { json: false, signal });
     const lines = show.stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -1033,18 +1167,21 @@ export class KanidmCliBackend implements IdBackend {
   }
 
   async rotateOAuth2Keys(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["system", "oauth2", "rotate-cryptographic-keys", assertSlug(name, "oauth2 client"), "now"], {
+    await this.runKanidm(["system", "oauth2", "rotate-cryptographic-keys", "--", assertSlug(name, "oauth2 client"), "now"], {
       signal,
     });
   }
 
   async createServiceAccount(name: string, displayName: string, managedBy: string, signal?: AbortSignal): Promise<void> {
+    const clean = assertSlug(name, "service account");
+    const cleanDisplay = displayName.trim() ? assertNonFlag(displayName, "display name") : clean;
     await this.runKanidm(
       [
         "service-account",
         "create",
-        assertSlug(name, "service account"),
-        displayName.trim() || name,
+        "--",
+        clean,
+        cleanDisplay,
         assertSlug(managedBy || "idm_admins", "manager group"),
       ],
       { signal },
@@ -1052,7 +1189,7 @@ export class KanidmCliBackend implements IdBackend {
   }
 
   async deleteServiceAccount(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["service-account", "delete", assertSlug(name, "service account")], { signal });
+    await this.runKanidm(["service-account", "delete", "--", assertSlug(name, "service account")], { signal });
   }
 
   async generateApiToken(
@@ -1063,30 +1200,39 @@ export class KanidmCliBackend implements IdBackend {
     signal?: AbortSignal,
   ): Promise<IssuedApiToken> {
     const clean = assertSlug(account, "service account");
+    const cleanLabel = label.trim() ? assertNonFlag(label, "token label") : "api-token";
+    const cleanExpiry = expiry?.trim() ? assertExpiry(expiry) : "";
     const args = ["service-account", "api-token", "generate"];
     if (readWrite) args.push("-w");
-    args.push(clean, label.trim() || "api-token");
-    if (expiry?.trim()) args.push(expiry.trim());
+    args.push("--", clean, cleanLabel);
+    if (cleanExpiry) args.push(cleanExpiry);
     const res = await this.runKanidm(args, { json: false, signal });
     const lines = res.stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l && !/\bWARN\b/.test(l));
     const token = (lines[lines.length - 1] ?? "").split(/\s+/).pop() ?? "";
-    return { account: clean, label: label.trim() || "api-token", token, read_write: readWrite };
+    return { account: clean, label: cleanLabel, token, read_write: readWrite };
   }
 
   async destroyApiToken(account: string, tokenId: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["service-account", "api-token", "destroy", assertSlug(account, "service account"), tokenId.trim()], {
-      signal,
-    });
+    await this.runKanidm(
+      ["service-account", "api-token", "destroy", "--", assertSlug(account, "service account"), assertUuid(tokenId, "token ID")],
+      { signal },
+    );
   }
 
   async setDomainDisplayName(displayName: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["system", "domain", "set-displayname", displayName.trim()], { signal, role: "sys" });
+    await this.runKanidm(
+      ["system", "domain", "set-displayname", "--", assertNonFlag(displayName, "display name", true)],
+      { signal, role: "sys" },
+    );
   }
 
   async reviveRecycled(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["recycle-bin", "revive", name.trim()], { signal, role: "sys" });
+    await this.runKanidm(["recycle-bin", "revive", "--", assertNonFlag(name, "recycled object", true)], {
+      signal,
+      role: "sys",
+    });
   }
 }

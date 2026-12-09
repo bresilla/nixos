@@ -201,9 +201,21 @@ in {
         PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
         UMask = "0077";
       };
     };
@@ -234,14 +246,16 @@ in {
         '';
       in ''
         ${import ../headers.nix}
+        ${strip}
         @pinsApi path /-/pins /-/pins/*
         handle @pinsApi {
-          route {
-            ${strip}
-            reverse_proxy 127.0.0.1:8082
-          }
+          reverse_proxy 127.0.0.1:8082
         }
-        handle /health {
+        @health {
+          method GET HEAD
+          path /health
+        }
+        handle @health {
           reverse_proxy 127.0.0.1:8082
         }
         handle /oauth2/* {
@@ -253,7 +267,6 @@ in {
         }
         handle @page {
           route {
-            ${strip}
             ${who}
             reverse_proxy 127.0.0.1:8082
           }
@@ -263,6 +276,17 @@ in {
           reverse_proxy 127.0.0.1:8081 {
             header_up X-Forwarded-Proto https
           }
+        }
+        handle {
+          reverse_proxy 127.0.0.1:8081
+        }
+      '';
+      virtualHosts."http://:8082".extraConfig = ''
+        handle /-/* {
+          respond 404
+        }
+        handle /oauth2/* {
+          respond 404
         }
         handle {
           reverse_proxy 127.0.0.1:8081
@@ -290,13 +314,14 @@ in {
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_cache_login"; secure = true; expire = "336h0m0s"; };
+      cookie = { name = "_cache_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = cfg.login.adminClaim;
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

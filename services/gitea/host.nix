@@ -79,8 +79,9 @@ in {
           login = {
             name = "id";
             discovery = "https://id.bresilla.com/oauth2/openid/gitea/.well-known/openid-configuration";
-            issuer = "https://id.bresilla.com/oauth2/openid/gitea";
-            client = "gitea";
+            issuer = "https://id.bresilla.com/oauth2/openid/git";
+            client = "git";
+            giteaClient = "gitea";
             secretFile = "/var/lib/oidc/gitea";
             proxyEnvFile = "/var/lib/oidc/proxy.env";
             adminClaim = "git_role";

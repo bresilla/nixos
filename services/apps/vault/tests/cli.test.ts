@@ -110,10 +110,10 @@ describe("apps/vault BesaCliBackend", () => {
       const calls = readFileSync(logFile, "utf8");
       expect(calls).toContain("pw list --vault /tmp/test.pkv.password --mlock=false --json");
       expect(calls).toContain("pk list --vault /tmp/test.pkv.passkey --mlock=false --json");
-      expect(calls).toContain("pw add --vault /tmp/test.pkv.password --mlock=false --multiline --level 1 --username svc --replace api/new");
+      expect(calls).toContain("pw add --vault /tmp/test.pkv.password --mlock=false --multiline --level 1 --username svc --replace -- api/new");
       expect(calls).not.toContain("my-secret-value");
-      expect(calls).toContain("pw generate --vault /tmp/test.pkv.password --mlock=false --level 0 -l 24 --no-symbols api/gen");
-      expect(calls).toContain("pw delete --vault /tmp/test.pkv.password --mlock=false --yes api/moved");
+      expect(calls).toContain("pw generate --vault /tmp/test.pkv.password --mlock=false --level 0 -l 24 --no-symbols -- api/gen");
+      expect(calls).toContain("pw delete --vault /tmp/test.pkv.password --mlock=false --yes -- api/moved");
       expect(calls).toContain("sync --dry-run --mlock=false");
       expect(calls).toContain("tpm-selftest");
     } finally {

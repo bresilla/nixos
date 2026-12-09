@@ -1,19 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { DEFAULT_PORT, loadBaseConfig, loadSiteUi } from "../../../lib";
 import { FixtureCacheBackend } from "../src/backend";
 import { createCacheApp } from "../src/server";
 
 const appRoot = resolve(dirname(import.meta.path), "..");
 
-function makeApp(auditLog: Record<string, unknown>[] = []) {
-  const config = loadBaseConfig("cache", DEFAULT_PORT, resolve(appRoot, "fixtures"), {
+function makeApp(auditLog: Record<string, unknown>[] = [], opts: { fixturesDir?: string; origin?: string } = {}) {
+  const config = loadBaseConfig("cache", DEFAULT_PORT, opts.fixturesDir ?? resolve(appRoot, "fixtures"), {
     WEB_MODE: "fixture",
     SITE_UI: process.env.SITE_UI,
   });
   const assets = loadSiteUi(config.siteUiDir);
   const backend = new FixtureCacheBackend(config.fixturesDir);
-  return createCacheApp({ config, assets, backend, audit: (e) => auditLog.push(e) });
+  return createCacheApp({ config, assets, backend, origin: opts.origin, audit: (e) => auditLog.push(e) });
 }
 
 async function getCsrf(app: (req: Request) => Promise<Response>) {
@@ -142,5 +144,103 @@ describe("apps/cache routes", () => {
     expect(auditLog.some((e) => e.action === "cache.create" && e.outcome === "ok")).toBe(true);
     expect(auditLog.some((e) => e.action === "token.mint" && e.outcome === "ok")).toBe(true);
     expect(auditLog.some((e) => e.action === "cache.gc_all" && e.outcome === "ok")).toBe(true);
+  });
+
+  test("enforces Bearer prefix, masks pin token on GET, hides private pins, bounds POST body, and sets CSP", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cache-sec-route-"));
+    try {
+      const fixture = JSON.parse(readFileSync(resolve(appRoot, "fixtures", "cache.json"), "utf8")) as {
+        caches: { name: string; isPublic: boolean; objects: Record<string, unknown>[] }[];
+        pins: Record<string, Record<string, unknown>>;
+      };
+      const priv = fixture.caches.find((c) => c.name === "private-dev")!;
+      priv.objects.push({
+        storePath: "/nix/store/1234567890abcdef1234567890abcdef-secret-tool",
+        narSizeBytes: 1024,
+        createdAt: "2026-12-07T09:00:00Z",
+        references: [],
+        system: "x86_64-linux",
+      });
+      fixture.pins["secret-pin"] = {
+        storePath: "/nix/store/1234567890abcdef1234567890abcdef-secret-tool",
+        source: "api",
+        updated: "2026-12-07T09:15:00Z",
+      };
+      writeFileSync(join(dir, "cache.json"), JSON.stringify(fixture, null, 2));
+
+      const app = makeApp([], { fixturesDir: dir });
+
+      /* Public /-/pins and anonymous /-/pins-view omit private-only pins. */
+      const publicPins = (await (await app(new Request("http://127.0.0.1:4180/-/pins"))).json()) as { name: string }[];
+      expect(publicPins.some((p) => p.name === "secret-pin")).toBe(false);
+
+      const anonPinsView = await app(new Request("http://127.0.0.1:4180/-/pins-view"));
+      expect(anonPinsView.headers.get("content-security-policy")).toContain("script-src 'self' 'nonce-");
+      const anonPinsHtml = await anonPinsView.text();
+      expect(anonPinsHtml).not.toContain("secret-pin");
+      expect(anonPinsHtml).not.toContain("private-dev");
+
+      const adminHeaders = { "x-forwarded-preferred-username": "bresilla", "x-forwarded-groups": "admin" };
+      const adminPinsHtml = await (await app(new Request("http://127.0.0.1:4180/-/pins-view", { headers: adminHeaders }))).text();
+      expect(adminPinsHtml).toContain("secret-pin");
+
+      /* PUT /-/pins/:name strictly requires Bearer prefix. */
+      const noBearer = await app(
+        new Request("http://127.0.0.1:4180/-/pins/no-bearer", {
+          method: "PUT",
+          headers: { authorization: "fixture-pin-token-secret" },
+          body: "/nix/store/77778888999900001111222233334444-eva-next-rc1",
+        }),
+      );
+      expect(noBearer.status).toBe(401);
+
+      /* GET /-/tokens masks CACHE_PIN_TOKEN; explicit POST reveals it. */
+      const tokensHtml = await (await app(new Request("http://127.0.0.1:4180/-/tokens", { headers: adminHeaders }))).text();
+      expect(tokensHtml).not.toContain("fixture-pin-token-secret");
+      expect(tokensHtml).toContain("••••••••cret");
+      expect(tokensHtml).toContain("/-/tokens/reveal-pin");
+
+      const { cookie, token } = await getCsrf(app);
+      const revealRes = await app(
+        new Request("http://127.0.0.1:4180/-/tokens/reveal-pin", {
+          method: "POST",
+          headers: {
+            ...adminHeaders,
+            origin: "http://127.0.0.1:4180",
+            cookie,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: `csrf=${token}`,
+        }),
+      );
+      expect(revealRes.status).toBe(200);
+      expect(await revealRes.text()).toContain("fixture-pin-token-secret");
+
+      /* Unauthenticated POST is denied before reading oversized body; admin oversized POST returns 413. */
+      const anonHuge = await app(
+        new Request("http://127.0.0.1:4180/-/caches", {
+          method: "POST",
+          headers: { origin: "http://127.0.0.1:4180", "content-type": "application/x-www-form-urlencoded" },
+          body: `name=${"a".repeat(70_000)}`,
+        }),
+      );
+      expect(anonHuge.status).toBe(303);
+
+      const adminHuge = await app(
+        new Request("http://127.0.0.1:4180/-/caches", {
+          method: "POST",
+          headers: {
+            ...adminHeaders,
+            origin: "http://127.0.0.1:4180",
+            cookie,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: `csrf=${token}&name=${"a".repeat(70_000)}`,
+        }),
+      );
+      expect(adminHuge.status).toBe(413);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

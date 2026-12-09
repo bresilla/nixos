@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCliError, CliError, runCommand } from "../../../lib";
@@ -627,13 +628,17 @@ export class NetCliBackend implements NetBackend {
 
   async addPeer(net: string, input: AddPeerInput, signal?: AbortSignal): Promise<string> {
     this.assertNet(net);
-    if (!isValidName(input.name) || !(input.expires in EXPIRY_LABELS) || !input.group.trim()) {
+    if (!isValidName(input.name) || !isValidName(input.group) || !(input.expires in EXPIRY_LABELS)) {
       throw new CliError("names are a-z, 0-9 and -, in a group from the list", 400, "invalid_input");
+    }
+    const cleanIp = input.ip?.trim() || "";
+    if (cleanIp && isIP(cleanIp) === 0) {
+      throw new CliError(`invalid IP address: ${cleanIp}`, 400, "invalid_input");
     }
     const dir = mkdtempSync(join(tmpdir(), "net-invite-"));
     const out = join(dir, "invite.toml");
     try {
-      const ipArgs = input.ip?.trim() ? ["--ip", input.ip.trim()] : ["--auto-ip"];
+      const ipArgs = cleanIp ? ["--ip", cleanIp] : ["--auto-ip"];
       await this.runInnernet(
         [
           "add-peer",
@@ -678,7 +683,7 @@ export class NetCliBackend implements NetBackend {
     this.assertNet(net);
     if (!isValidName(input.name)) throw new CliError("names are a-z, 0-9 and -", 400, "invalid_input");
     if (!parseCidr(input.cidr)) throw new CliError(`invalid CIDR: ${input.cidr}`, 400, "invalid_input");
-    if (!input.parent.trim()) throw new CliError("parent group is required", 400, "invalid_input");
+    if (!isValidName(input.parent)) throw new CliError("invalid parent group", 400, "invalid_input");
     await this.runInnernet(
       ["add-cidr", net, "--name", input.name, "--cidr", input.cidr, "--parent", input.parent, "--yes"],
       "add-cidr",
@@ -898,13 +903,17 @@ export class InnernetServerBackend implements NetBackend {
 
   async addPeer(net: string, input: AddPeerInput, signal?: AbortSignal): Promise<string> {
     this.assertNet(net);
-    if (!isValidName(input.name) || !(input.expires in EXPIRY_LABELS) || !input.group.trim()) {
+    if (!isValidName(input.name) || !isValidName(input.group) || !(input.expires in EXPIRY_LABELS)) {
       throw new CliError("names are a-z, 0-9 and -, in a group from the list", 400, "invalid_input");
+    }
+    const cleanIp = input.ip?.trim() || "";
+    if (cleanIp && isIP(cleanIp) === 0) {
+      throw new CliError(`invalid IP address: ${cleanIp}`, 400, "invalid_input");
     }
     const dir = mkdtempSync(join(tmpdir(), "net-invite-"));
     const out = join(dir, "invite.toml");
     try {
-      const ipArgs = input.ip?.trim() ? ["--ip", input.ip.trim()] : ["--auto-ip"];
+      const ipArgs = cleanIp ? ["--ip", cleanIp] : ["--auto-ip"];
       await this.runServer(
         "add-peer",
         net,
@@ -946,7 +955,7 @@ export class InnernetServerBackend implements NetBackend {
     this.assertNet(net);
     if (!isValidName(input.name)) throw new CliError("names are a-z, 0-9 and -", 400, "invalid_input");
     if (!parseCidr(input.cidr)) throw new CliError(`invalid CIDR: ${input.cidr}`, 400, "invalid_input");
-    if (!input.parent.trim()) throw new CliError("parent group is required", 400, "invalid_input");
+    if (!isValidName(input.parent)) throw new CliError("invalid parent group", 400, "invalid_input");
     await this.runServer("add-cidr", net, ["--name", input.name, "--cidr", input.cidr, "--parent", input.parent], signal);
   }
 

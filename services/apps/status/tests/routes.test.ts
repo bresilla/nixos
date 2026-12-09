@@ -140,4 +140,55 @@ describe("apps/status routes", () => {
     expect(auditLog.some((e) => e.action === "dump.add" && e.outcome === "ok")).toBe(true);
     expect(auditLog.some((e) => e.action === "dump.forget" && e.outcome === "ok")).toBe(true);
   });
+
+  test("rejects unsafe restic repositories, emits CSP nonce, and bounds POST bodies", async () => {
+    const app = makeApp();
+    const res = await app(
+      new Request("http://127.0.0.1:4180/dump/overview", {
+        headers: { "x-forwarded-preferred-username": "bresilla", "x-forwarded-groups": "admin" },
+      }),
+    );
+    expect(res.headers.get("content-security-policy")).toContain("'nonce-");
+    const html = await res.text();
+    const cookie = (res.headers.get("set-cookie") || "").split(";")[0];
+    const token = html.match(/name=csrf value="([a-f0-9]+)"/)?.[1] || "";
+    const headers = {
+      "x-forwarded-preferred-username": "bresilla",
+      "x-forwarded-groups": "admin",
+      origin: "http://127.0.0.1:4180",
+      cookie,
+      "content-type": "application/x-www-form-urlencoded",
+    };
+
+    for (const badRepo of ["sftp:root@host:/tmp", "rest:http://127.0.0.1:8000/repo", "/var/lib/local", "rclone:b2:../etc"]) {
+      const bad = await app(
+        new Request("http://127.0.0.1:4180/-/dump/add", {
+          method: "POST",
+          headers,
+          body: `csrf=${token}&kind=restic&name=badrepo&repository=${encodeURIComponent(badRepo)}`,
+        }),
+      );
+      expect(bad.status).toBe(302);
+      expect(bad.headers.get("location")).toContain("/dump/overview?msg=");
+    }
+
+    const okS3 = await app(
+      new Request("http://127.0.0.1:4180/-/dump/add", {
+        method: "POST",
+        headers,
+        body: `csrf=${token}&kind=restic&name=s3ok&repository=${encodeURIComponent("s3:https://s3.example.com/backups/hive")}`,
+      }),
+    );
+    expect(okS3.status).toBe(302);
+    expect(okS3.headers.get("location")).toContain("/dump/s3ok");
+
+    const huge = await app(
+      new Request("http://127.0.0.1:4180/-/dump/add", {
+        method: "POST",
+        headers,
+        body: `csrf=${token}&kind=restic&name=big&repository=${"a".repeat(80_000)}`,
+      }),
+    );
+    expect(huge.status).toBe(413);
+  });
 });

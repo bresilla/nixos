@@ -10,6 +10,11 @@ import {
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  sanitizeDispositionFilename,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import type { StorageBackend } from "./backend";
@@ -40,20 +45,10 @@ export interface StorageAppDeps {
 }
 
 function redirect(to: string, flash = ""): Response {
-  const sep = to.includes("?") ? "&" : "?";
-  const location = flash ? `${to}${sep}m=${encodeURIComponent(flash)}` : to;
+  const safeTo = safeRedirectPath(to, "/");
+  const sep = safeTo.includes("?") ? "&" : "?";
+  const location = flash ? `${safeTo}${sep}m=${encodeURIComponent(flash)}` : safeTo;
   return new Response(null, { status: 303, headers: { location } });
-}
-
-function htmlReply(html: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(html, { status, headers });
 }
 
 function isPreviewableText(contentType: string, key: string): boolean {
@@ -114,6 +109,7 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
     async ({ req, url, identity, audit }) => {
       const admin = isAdmin(identity, "s3_admin") || isAdmin(identity, "consoleAdmin");
       const canWrite = admin || hasRole(identity, "readwrite") || hasRole(identity, "s3_users");
+      const canRead = Boolean(identity.user) && (admin || canWrite || hasRole(identity, "readonly") || hasRole(identity, "s3_users"));
       const secure = (deps.origin ?? url.origin).startsWith("https:");
       const flash = url.searchParams.get("m") || "";
       const path = url.pathname;
@@ -121,12 +117,33 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
         .replace(/^\/+|\/+$/g, "")
         .split("/")
         .filter(Boolean)
-        .map((p) => decodeURIComponent(p));
+        .map((p) => safeDecodeSegment(p));
 
       const replyPage = (html: string, status = 200): Response => {
         const state = identity.user ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };
-        return htmlReply(csrf.injectForms(html, state.token), status, state.setCookie);
+        return secureHtmlResponse(csrf.injectForms(html, state.token), status, state.setCookie);
       };
+
+      const forbiddenPage = (msg = ADMINS_ONLY): Response =>
+        secureHtmlResponse(
+          layout(deps.assets, {
+            title: "forbidden",
+            body: `<div class="card empty">${msg}</div>`,
+            user: identity.user,
+            isAdmin: admin,
+            here: path,
+          }),
+          403,
+        );
+
+      if (req.method === "GET") {
+        if (path === "/healthz") return new Response("ok", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+        if (path === "/favicon.svg") return new Response(deps.assets.logo, { status: 200, headers: { "content-type": "image/svg+xml" } });
+        if (!identity.user || !canRead) {
+          if (path.startsWith("/-/api/")) return jsonResponse({ error: "storage access required" }, 403);
+          return forbiddenPage("storage access requires a signed-in storage role");
+        }
+      }
 
       /* JSON API endpoints */
       if (req.method === "GET" && path === "/-/api/buckets") {
@@ -145,8 +162,6 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
 
       /* GET HTML & stream routes */
       if (req.method === "GET") {
-        if (path === "/healthz") return new Response("ok", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
-        if (path === "/favicon.svg") return new Response(deps.assets.logo, { status: 200, headers: { "content-type": "image/svg+xml" } });
         if (parts.length === 0) {
           const buckets = await deps.backend.listBuckets(req.signal);
           const q = url.searchParams.get("q") || "";
@@ -205,7 +220,7 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
           }
 
           if (parts.length === 4 && parts[3] === "settings") {
-            if (!canWrite) return redirect(`/-/buckets/${encodeURIComponent(bucket)}`, WRITERS_ONLY);
+            if (!admin) return forbiddenPage();
             const cfg = await deps.backend.getBucketConfig(bucket, req.signal);
             return replyPage(renderBucketSettingsPage(deps.assets, cfg, { user: identity.user, isAdmin: admin, here: path, flash }));
           }
@@ -220,14 +235,14 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
           if (parts.length >= 5 && (parts[3] === "download" || parts[3] === "raw")) {
             const key = parts.slice(4).join("/");
             if (!isValidKey(key)) return jsonResponse({ error: "invalid object key" }, 400);
-            const filename = key.split("/").pop() || "download";
+            const filename = sanitizeDispositionFilename(key, "download");
             const stream = deps.backend.downloadObject(bucket, key, req.signal);
             const isRaw = parts[3] === "raw";
             return new Response(stream, {
               status: 200,
               headers: {
                 "content-type": isRaw ? inferRawContentType(key) : "application/octet-stream",
-                "content-disposition": `${isRaw ? "inline" : "attachment"}; filename="${filename.replaceAll('"', "")}"`,
+                "content-disposition": `${isRaw ? "inline" : "attachment"}; filename="${filename}"`,
                 "content-security-policy": "sandbox; default-src 'none'; img-src 'self'",
                 "cache-control": "no-store",
               },
@@ -238,10 +253,10 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
 
       /* POST mutations — same-origin + permission + HMAC CSRF */
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_origin_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             layout(deps.assets, { title: "refused", body: '<div class="card empty">cross-site request refused</div>', user: null, isAdmin: false, here: path }),
             403,
           );
@@ -257,9 +272,9 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
           const bucket = parts[2];
           const formData = await req.formData();
           const token = String(formData.get("csrf") || "");
-          if (!csrf.verify(req, identity.user, token)) {
+          if (!csrf.verify(req, identity.user, token, secure)) {
             audit({ action: "object.upload", resource: bucket, actor: identity.user, outcome: "csrf_token_rejected" });
-            return htmlReply(
+            return secureHtmlResponse(
               layout(deps.assets, { title: "refused", body: '<div class="card empty">reload this page and try again</div>', user: identity.user, isAdmin: admin, here: path }),
               403,
             );
@@ -277,19 +292,23 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
           return redirect(dest, `uploaded ${key}`);
         }
 
-        const params = new URLSearchParams(await req.text());
+        const params = new URLSearchParams(await readBoundedText(req, 65_536));
         const form: Record<string, string> = {};
         for (const [k, v] of params.entries()) form[k] = v;
 
-        if (!csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!csrf.verify(req, identity.user, form.csrf || "", secure)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_token_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             layout(deps.assets, { title: "refused", body: '<div class="card empty">reload this page and try again</div>', user: identity.user, isAdmin: admin, here: path }),
             403,
           );
         }
 
         if (path === "/-/buckets/create") {
+          if (!admin) {
+            audit({ action: "bucket.create", actor: identity.user, outcome: "denied" });
+            return forbiddenPage();
+          }
           const bucket = (form.bucket || "").trim();
           await deps.backend.createBucket(bucket, { versioning: form.versioning === "on", objectLock: form.object_lock === "on" }, req.signal);
           audit({ action: "bucket.create", resource: bucket, actor: identity.user, outcome: "ok" });
@@ -449,11 +468,19 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
             return redirect(prefix ? `${base}?prefix=${encodeURIComponent(prefix)}` : base, `created folder ${folder}/`);
           }
           if (parts.length === 4 && parts[3] === "versioning") {
+            if (!admin) {
+              audit({ action: "bucket.versioning", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             await deps.backend.setVersioning(bucket, form.enabled === "on", req.signal);
             audit({ action: "bucket.versioning", resource: bucket, enabled: form.enabled === "on", actor: identity.user, outcome: "ok" });
             return redirect(`${base}/settings`, "versioning updated");
           }
           if (parts.length === 4 && parts[3] === "anonymous") {
+            if (!admin) {
+              audit({ action: "bucket.anonymous", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             const p = (form.policy || "none").trim();
             const policy: AnonymousPolicy = p === "download" || p === "upload" || p === "public" ? p : "none";
             await deps.backend.setAnonymous(bucket, policy, req.signal);
@@ -461,12 +488,20 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
             return redirect(`${base}/settings`, `anonymous policy set to ${policy}`);
           }
           if (parts.length === 4 && parts[3] === "quota") {
+            if (!admin) {
+              audit({ action: "bucket.quota", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             const quota = (form.quota || "").trim() || null;
             await deps.backend.setQuota(bucket, quota, req.signal);
             audit({ action: "bucket.quota", resource: bucket, quota, actor: identity.user, outcome: "ok" });
             return redirect(`${base}/settings`, quota ? `quota set to ${quota}` : "quota cleared");
           }
           if (parts.length === 5 && parts[3] === "lifecycle") {
+            if (!admin) {
+              audit({ action: "bucket.lifecycle", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             if (parts[4] === "add") {
               const expiryDays = Number(form.expiry_days || "0");
               const prefix = (form.prefix || "").trim() || undefined;
@@ -482,6 +517,10 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
             }
           }
           if (parts.length === 4 && parts[3] === "remove") {
+            if (!admin) {
+              audit({ action: "bucket.remove", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             await deps.backend.removeBucket(bucket, form.force === "on", req.signal);
             audit({ action: "bucket.remove", resource: bucket, actor: identity.user, outcome: "ok" });
             return redirect("/", `removed bucket ${bucket}`);
@@ -514,10 +553,16 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
             return redirect(`/-/buckets/${encodeURIComponent(dstBucket)}/object/${dstKey.split("/").map(encodeURIComponent).join("/")}`, move ? `moved to ${dstKey}` : `copied to ${dstKey}`);
           }
           if (parts.length >= 5 && parts[3] === "share") {
+            if (!admin) {
+              audit({ action: "object.share", resource: bucket, actor: identity.user, outcome: "denied" });
+              return forbiddenPage();
+            }
             const key = parts.slice(4).join("/");
             const expire = (form.expire || "1h").trim();
             const upload = form.mode === "upload";
-            if (!isValidExpire(expire)) return redirect(`${base}/object/${key}`, "invalid expiry");
+            if (!isValidExpire(expire)) {
+              return redirect(`${base}/object/${key.split("/").map(encodeURIComponent).join("/")}`, "invalid expiry");
+            }
             const [stat, link] = await Promise.all([
               deps.backend.statObject(bucket, key, req.signal),
               deps.backend.shareObject(bucket, key, expire, { upload }, req.signal),

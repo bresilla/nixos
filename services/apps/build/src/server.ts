@@ -10,6 +10,10 @@ import {
   isAdmin,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeDecodeSegment,
+  safeRedirectPath,
+  secureHtmlResponse,
   serveWebApp,
   textStreamResponse,
 } from "../../../lib";
@@ -22,9 +26,11 @@ import type { RepoRulesConfig, RepoSummary, RunSummary } from "./types";
 import {
   ADDRESS_RE,
   BRANCH_RE,
+  CACHE_NAME_RE,
   FEATURES_RE,
   GIT_URL_RE,
   HOST_KEY_RE,
+  IDENTIFIER_RE,
   NAME_RE,
   parseRepoNameFromUrl,
   SEGMENT_RE,
@@ -60,24 +66,14 @@ export interface BuildAppDeps {
 }
 
 function redirect(to: string, flash = ""): Response {
-  const location = flash ? `${to}?m=${encodeURIComponent(flash)}` : to;
+  const safeTo = safeRedirectPath(to, "/");
+  const sep = safeTo.includes("?") ? "&" : "?";
+  const location = flash ? `${safeTo}${sep}m=${encodeURIComponent(flash)}` : safeTo;
   return new Response(null, { status: 303, headers: { location } });
 }
 
-function htmlReply(html: string, status = 200, setCookie: string | null = null): Response {
-  const headers: Record<string, string> = {
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-  };
-  if (setCookie) headers["set-cookie"] = setCookie;
-  return new Response(html, { status, headers });
-}
-
 async function parseForm(req: Request): Promise<Record<string, string>> {
-  const text = await req.text();
-  if (text.length > 65_536) throw new Error("form too large");
+  const text = await readBoundedText(req, 65_536);
   const params = new URLSearchParams(text);
   const out: Record<string, string> = {};
   for (const [k, v] of params.entries()) out[k] = v;
@@ -193,11 +189,46 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
         .replace(/^\/+|\/+$/g, "")
         .split("/")
         .filter(Boolean)
-        .map((p) => decodeURIComponent(p));
+        .map((p) => safeDecodeSegment(p));
 
       const replyPage = (html: string, status = 200): Response => {
         const state = admin ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };
-        return htmlReply(csrf.injectForms(html, state.token), status, state.setCookie);
+        return secureHtmlResponse(csrf.injectForms(html, state.token), status, state.setCookie);
+      };
+
+      const renderForbiddenPage = (): Response =>
+        replyPage(
+          layout(deps.assets, {
+            title: "forbidden",
+            body: '<div class="card empty">sign in to view this private repository</div>',
+            user: identity.user,
+            isAdmin: admin,
+            here: path,
+            bandHtml: band(deps.assets, "Private repository", "paths", { crumbs: [["/", "Repositories"]] }),
+          }),
+          403,
+        );
+
+      const renderNotFoundPage = (message = "nothing at this address"): Response =>
+        replyPage(
+          layout(deps.assets, {
+            title: "not found",
+            body: `<div class="card empty">${escapeHtml(message)}</div>`,
+            user: identity.user,
+            isAdmin: admin,
+            here: path,
+            bandHtml: band(deps.assets, "Not found", "paths", { crumbs: [["/", "Repositories"]] }),
+          }),
+          404,
+        );
+
+      const filterVisible = (repos: RepoSummary[], runs: RunSummary[]): { repos: RepoSummary[]; runs: RunSummary[] } => {
+        if (identity.user) return { repos, runs };
+        const visibleRepos = repos.filter((r) => !r.private);
+        const visibleNames = new Set(visibleRepos.map((r) => r.fullName));
+        const visibleIds = new Set(visibleRepos.map((r) => r.id));
+        const visibleRuns = runs.filter((run) => visibleNames.has(run.repo) || (run.repoId && visibleIds.has(run.repoId)));
+        return { repos: visibleRepos, runs: visibleRuns };
       };
 
       const renderErrorPage = (err: unknown): Response => {
@@ -215,11 +246,36 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
 
       /* Streaming log endpoints (reap muros log --follow on client disconnect) */
       if (req.method === "GET" && parts[0] === "-" && parts[1] === "stream" && parts.length === 4) {
-        if (parts[2] === "job") {
-          return textStreamResponse(deps.backend.streamJobLog(parts[3], req.signal));
-        }
-        if (parts[2] === "eval") {
-          return textStreamResponse(deps.backend.streamEvalLog(parts[3], req.signal));
+        if (parts[2] === "job" || parts[2] === "eval") {
+          const targetId = parts[3];
+          if (!IDENTIFIER_RE.test(targetId)) {
+            return new Response("invalid identifier\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
+          }
+          if (!identity.user) {
+            const repos = await deps.backend.listRepos(req.signal);
+            if (parts[2] === "eval") {
+              const detail = await deps.backend.showRun(targetId, req.signal);
+              const repo = repos.find((r) => r.fullName === detail.repo || r.id === detail.repoId);
+              if (!repo || repo.private) {
+                return new Response("forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+              }
+            } else {
+              const runs = await deps.backend.listRuns({}, req.signal);
+              const publicRepos = repos.filter((r) => !r.private);
+              const publicNames = new Set(publicRepos.map((r) => r.fullName));
+              const publicIds = new Set(publicRepos.map((r) => r.id));
+              const publicRuns = runs.filter((run) => publicNames.has(run.repo) || (run.repoId && publicIds.has(run.repoId)));
+              const details = await Promise.all(publicRuns.map((run) => deps.backend.showRun(run.id, req.signal).catch(() => null)));
+              const isPublicJob = details.some((d) => d?.jobs.some((j) => j.id === targetId));
+              if (!isPublicJob) {
+                return new Response("forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+              }
+            }
+          }
+          if (parts[2] === "job") {
+            return textStreamResponse(deps.backend.streamJobLog(targetId, req.signal));
+          }
+          return textStreamResponse(deps.backend.streamEvalLog(targetId, req.signal));
         }
       }
 
@@ -231,7 +287,8 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               deps.backend.listRepos(req.signal),
               deps.backend.listRuns({}, req.signal),
             ]);
-            const entries = groupReposWithRuns(repos, runs, legacyMap);
+            const visible = filterVisible(repos, runs);
+            const entries = groupReposWithRuns(visible.repos, visible.runs, legacyMap);
             return replyPage(renderReposPage(deps.assets, entries, { user: identity.user, isAdmin: admin, here: path, flash }));
           }
 
@@ -261,7 +318,8 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               deps.backend.listRepos(req.signal),
               deps.backend.listRuns({}, req.signal),
             ]);
-            const entries = groupReposWithRuns(repos, runs, legacyMap, forge, owner);
+            const visible = filterVisible(repos, runs);
+            const entries = groupReposWithRuns(visible.repos, visible.runs, legacyMap, forge, owner);
             return replyPage(
               renderOwnerPage(deps.assets, forge, owner, entries, { user: identity.user, isAdmin: admin, here: path, flash }),
             );
@@ -279,24 +337,11 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             const fullName = `${owner}/${name}`;
 
             if (rest.length === 0) {
-              const [repos, runs] = await Promise.all([
-                deps.backend.listRepos(req.signal),
-                deps.backend.listRuns({ repo: fullName }, req.signal),
-              ]);
+              const repos = await deps.backend.listRepos(req.signal);
               const repo = repos.find((r) => r.fullName === fullName);
-              if (!repo) {
-                return replyPage(
-                  layout(deps.assets, {
-                    title: "not found",
-                    body: '<div class="card empty">repository not found</div>',
-                    user: identity.user,
-                    isAdmin: admin,
-                    here: path,
-                    bandHtml: band(deps.assets, "Not found", "paths", { crumbs: [["/", "Repositories"]] }),
-                  }),
-                  404,
-                );
-              }
+              if (!repo) return renderNotFoundPage("repository not found");
+              if (repo.private && !identity.user) return renderForbiddenPage();
+              const runs = await deps.backend.listRuns({ repo: fullName }, req.signal);
               const enriched = withLegacyNumbers(fullName, runs, legacyMap).sort(
                 (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
               );
@@ -324,7 +369,12 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
 
             if (rest.length === 1) {
               const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
+              const repos = await deps.backend.listRepos(req.signal);
+              const repo = repos.find((r) => r.fullName === fullName);
+              if (!repo) return renderNotFoundPage("repository not found");
+              if (repo.private && !identity.user) return renderForbiddenPage();
               const detail = await deps.backend.showRun(targetId, req.signal);
+              if (detail.repo !== fullName) return renderNotFoundPage("build not found");
               if (detail.number === null) detail.number = legacyMap.resolveNumber(fullName, detail.id);
               return replyPage(
                 renderBuildPage(deps.assets, forge, owner, name, detail, { user: identity.user, isAdmin: admin, here: path, flash }),
@@ -334,7 +384,12 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             if (rest.length === 3 && rest[1] === "log") {
               const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
               const attr = rest[2];
+              const repos = await deps.backend.listRepos(req.signal);
+              const repo = repos.find((r) => r.fullName === fullName);
+              if (!repo) return renderNotFoundPage("repository not found");
+              if (repo.private && !identity.user) return renderForbiddenPage();
               const detail = await deps.backend.showRun(targetId, req.signal);
+              if (detail.repo !== fullName) return renderNotFoundPage("build not found");
               if (detail.number === null) detail.number = legacyMap.resolveNumber(fullName, detail.id);
               const job = detail.jobs.find((j) => j.attr === attr) ?? null;
               let text = "no log for this attribute (yet)";
@@ -359,23 +414,15 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
           return renderErrorPage(err);
         }
 
-        const notFound = layout(deps.assets, {
-          title: "not found",
-          body: '<div class="card empty">nothing at this address</div>',
-          user: identity.user,
-          isAdmin: admin,
-          here: path,
-          bandHtml: band(deps.assets, "Not found", "paths", { crumbs: [["/", "Repositories"]] }),
-        });
-        return replyPage(notFound, 404);
+        return renderNotFoundPage();
       }
 
       /* POST mutations — same-origin + admin + HMAC CSRF token */
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        if (!checkSameOrigin(req, expectedHost)) {
+        const expectedOrigin = deps.origin || url.origin;
+        if (!checkSameOrigin(req, expectedOrigin)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_origin_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             layout(deps.assets, {
               title: "refused",
               body: '<div class="card empty">cross-site request refused</div>',
@@ -392,9 +439,9 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
         }
 
         const form = await parseForm(req);
-        if (!csrf.verify(req, identity.user, form.csrf || "")) {
+        if (!csrf.verify(req, identity.user, form.csrf || "", secure)) {
           audit({ action: "post", path, actor: identity.user, outcome: "csrf_token_rejected" });
-          return htmlReply(
+          return secureHtmlResponse(
             layout(deps.assets, {
               title: "refused",
               body: '<div class="card empty">reload this page and try again</div>',
@@ -410,7 +457,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
           const ref = req.headers.get("referer");
           if (!ref) return "/";
           try {
-            return new URL(ref).pathname || "/";
+            return safeRedirectPath(new URL(ref).pathname, "/");
           } catch {
             return "/";
           }
@@ -476,6 +523,9 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               if (caches.length < 1 || caches.length > 32) {
                 return redirect(`${base}/settings`, "list between 1 and 32 caches");
               }
+              if (!caches.every((c) => CACHE_NAME_RE.test(c))) {
+                return redirect(`${base}/settings`, "cache names are a-z, 0-9 and -, up to 50");
+              }
               await backend.setRepoCaches(fullName, caches, req.signal);
               audit({ action: "repo.caches", resource: fullName, actor: identity.user, outcome: "ok" });
               return redirect(`${base}/settings`, `allowed caches: ${caches.join(" ")}`);
@@ -526,6 +576,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
               const attr = rest[2];
               const detail = await backend.showRun(targetId, req.signal);
+              if (detail.repo !== fullName) return renderNotFoundPage("build not found");
               const job = detail.jobs.find((j) => j.attr === attr);
               if (!job) return redirect(`${base}/${encodeURIComponent(rest[0])}`, `no such attribute: ${attr}`);
               await backend.restartJob(job.id, req.signal);
@@ -540,6 +591,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               const system = (form.system || "").trim();
               const machine = (form.machine || "").trim();
               if (!SYSTEM_RE.test(system)) return redirect("/-/builders", "systems look like x86_64-linux");
+              if (machine && !NAME_RE.test(machine)) return redirect("/-/builders", "names: a-z 0-9 -");
               await backend.setSystem(system, machine, req.signal);
               audit({ action: "builder.set_system", system, machine, actor: identity.user, outcome: "ok" });
               return redirect("/-/builders", `${system} builds on ${machine || "nobody"}`);
@@ -607,12 +659,14 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
 
             if (action === "remove") {
+              if (!NAME_RE.test(name)) return redirect("/-/builders", "names: a-z 0-9 -");
               await backend.removeBuilder(name, req.signal);
               audit({ action: "builder.remove", resource: name, actor: identity.user, outcome: "ok" });
               return redirect("/-/builders", `removed ${name}`);
             }
 
             if (action === "check") {
+              if (!NAME_RE.test(name)) return redirect("/-/builders", "names: a-z 0-9 -");
               const result = await backend.checkBuilder(name, req.signal);
               checkResults.set(`machine:${name}`, [result, new Date().toTimeString().slice(0, 8)]);
               audit({ action: "builder.check", resource: name, actor: identity.user, outcome: "ok" });
@@ -620,6 +674,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
 
             if (action === "hostkey") {
+              if (!NAME_RE.test(name)) return redirect("/-/builders", "names: a-z 0-9 -");
               const key = await backend.fetchHostKey(name, req.signal);
               if (!HOST_KEY_RE.test(key)) return redirect("/-/builders", `${name} did not answer with an ed25519 host key`);
               const state = await backend.loadBuilders(req.signal);

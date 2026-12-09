@@ -840,8 +840,11 @@ def ci_results(repo, state):
     seen = state.setdefault("ci", {})
     # Oldest first, so the newest run of a commit is the status gitea shows.
     for run_ in reversed(runs):
-        status, commit = run_["status"], run_["commit"]
-        record = seen.setdefault(run_["id"], {})
+        status, commit = str(run_.get("status", "")), str(run_.get("commit", ""))
+        run_id = str(run_.get("id", ""))
+        if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", run_id):
+            continue
+        record = seen.setdefault(run_id, {})
         ours, theirs = CI_STATES.get(status, ("pending", None))
         if record.get("status") != status:
             gitea("POST", f"{repo.api}/statuses/{commit}", {

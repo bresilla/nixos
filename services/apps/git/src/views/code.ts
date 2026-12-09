@@ -884,7 +884,7 @@ function renderCommitsListView(ctx: ViewContext, repo: GitRepo, ref: string): st
     `<div class="toolbar" style="margin:0">` +
     `<form class="joined" method="get" action="${base}/commits/${encRef}">` +
     `<input type="search" name="q" value="${e(commitQuery)}" placeholder="Search commits..." aria-label="Search commits">` +
-    `<select name="all" aria-label="Commit search scope" onchange="this.form.submit()">` +
+    `<select name="all" aria-label="Commit search scope" data-autosubmit="1">` +
     `<option value=""${scope === "branch" ? " selected" : ""}>This Branch</option>` +
     `<option value="1"${scope === "all" ? " selected" : ""}>All Branches</option>` +
     `</select>` +

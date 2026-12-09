@@ -57,6 +57,32 @@ echo "codeberg.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyData123456"
   return { bin, log };
 }
 
+function makeMockSsh(dir: string, mirrorTarget: string, gitBin: string) {
+  const binDir = join(dir, "ssh-bin");
+  const bin = join(binDir, "ssh");
+  const script = `#!/bin/sh
+cmd=""
+for arg in "$@"; do
+  cmd="$arg"
+done
+case "$cmd" in
+  git-upload-pack*)
+    exec ${JSON.stringify(gitBin)} upload-pack ${JSON.stringify(mirrorTarget)}
+    ;;
+  git-receive-pack*)
+    exec ${JSON.stringify(gitBin)} receive-pack ${JSON.stringify(mirrorTarget)}
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`;
+  Bun.spawnSync(["mkdir", "-p", binDir]);
+  writeFileSync(bin, script, "utf8");
+  chmodSync(bin, 0o755);
+  return binDir;
+}
+
 describe("apps/git bare git + rad + ssh-keyscan LiveGitBackend", () => {
   test("manages real bare git repos, commits, branches, merges, tags, wikis, mirrors, and radicle via CLIs", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bare-git-rad-test-"));
@@ -132,17 +158,28 @@ describe("apps/git bare git + rad + ssh-keyscan LiveGitBackend", () => {
       expect(fork.owner).toBe("alice");
       expect(existsSync(join(reposDir, "alice", "warp.git", "HEAD"))).toBe(true);
 
-      // Mirror: SSH hostkey probe via ssh-keyscan + real local bare git remote sync.
-      const hostProbe = await backend.probeMirror("bresilla", "warp", "git@codeberg.org:bresilla/warp.git");
+      // Mirror: SSH hostkey probe via ssh-keyscan, reject non-SSH paths, and real SSH remote sync.
+      const sshUrl = "git@codeberg.org:bresilla/warp.git";
+      const hostProbe = await backend.probeMirror("bresilla", "warp", sshUrl);
       expect(hostProbe.kind).toBe("hostkey");
       expect(hostProbe.hostkey_line).toContain("codeberg.org ssh-ed25519");
       await backend.trustMirrorHostkey("codeberg.org", "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyData123456");
 
       Bun.spawnSync([gitBin, "init", "--bare", "--initial-branch=main", mirrorTarget]);
-      const localProbe = await backend.probeMirror("bresilla", "warp", mirrorTarget);
-      expect(localProbe.kind).toBe("ok");
-      await backend.saveMirrorLink("bresilla", "warp", mirrorTarget, "push", "bresilla");
-      await backend.syncMirror("bresilla", "warp");
+      await expect(backend.probeMirror("bresilla", "warp", mirrorTarget)).rejects.toThrow(/Not a valid SSH URL/i);
+      await expect(backend.saveMirrorLink("bresilla", "warp", mirrorTarget, "push", "bresilla")).rejects.toThrow(/Not a valid SSH URL/i);
+
+      const mockSshDir = makeMockSsh(dir, mirrorTarget, gitBin);
+      const origPath = process.env.PATH ?? "";
+      process.env.PATH = `${mockSshDir}:${origPath}`;
+      try {
+        const sshProbe = await backend.probeMirror("bresilla", "warp", sshUrl);
+        expect(sshProbe.kind).toBe("ok");
+        await backend.saveMirrorLink("bresilla", "warp", sshUrl, "push", "bresilla");
+        await backend.syncMirror("bresilla", "warp");
+      } finally {
+        process.env.PATH = origPath;
+      }
 
       // Verify full snapshot hydrates real git tree, merged file, tag, wiki, mirror status, known_hosts, and radicle state.
       const snap = await backend.snapshot();
@@ -171,16 +208,16 @@ describe("apps/git bare git + rad + ssh-keyscan LiveGitBackend", () => {
       const radCalls = readFileSync(rad.log, "utf8");
       expect(radCalls).toContain("init ");
       expect(radCalls).toContain("inspect --rid");
-      expect(radCalls).toContain("seed rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --scope followed");
-      expect(radCalls).toContain("publish rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
-      expect(radCalls).toContain("sync rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --announce");
+      expect(radCalls).toContain("seed --scope followed -- rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
+      expect(radCalls).toContain("publish -- rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
+      expect(radCalls).toContain("sync --announce -- rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
       expect(radCalls).toContain("issue open --repo rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --title Support IPv6");
-      expect(radCalls).toContain("issue comment --repo rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 9f8e7d6c5b4a --message Working on it");
-      expect(radCalls).toContain("issue state --repo rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --closed 9f8e7d6c5b4a");
-      expect(radCalls).toContain("unseed rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
+      expect(radCalls).toContain("issue comment --repo rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --message Working on it -- 9f8e7d6c5b4a");
+      expect(radCalls).toContain("issue state --repo rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 --closed -- 9f8e7d6c5b4a");
+      expect(radCalls).toContain("unseed -- rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5");
 
       const scanCalls = readFileSync(keyscan.log, "utf8");
-      expect(scanCalls).toContain("-p 22 -t ed25519,rsa codeberg.org");
+      expect(scanCalls).toContain("-p 22 -t ed25519,rsa -- codeberg.org");
 
       // Deeply nested folders, nested bare git repos, folder rename/delete, atomic repo move, and collision safety.
       await backend.createFolder("bresilla", "infra/nix", "bresilla");

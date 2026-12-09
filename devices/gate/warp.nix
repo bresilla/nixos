@@ -12,8 +12,26 @@ let
     Group = "warp";
     NoNewPrivileges = true;
     PrivateTmp = true;
+    PrivateDevices = true;
     ProtectSystem = "strict";
     ProtectHome = true;
+    ProtectProc = "invisible";
+    ProtectClock = true;
+    ProtectHostname = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    CapabilityBoundingSet = [ "" ];
+    RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" "~@privileged" ];
+    LimitCORE = 0;
     UMask = "0077";
   };
 in {
@@ -34,19 +52,30 @@ in {
       Group = "warp";
       RuntimeDirectory = "warp";
       RuntimeDirectoryMode = "0750";
-      UMask = "0027";
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      ReadWritePaths = [ "/var/lib/tunnet-secrets" "/var/lib/warp" "/run/warp" ];
+      UMask = "0077";
     };
     script = ''
       install -d -m 0750 -o warp -g warp /var/lib/warp
+      install -d -m 0700 -o root -g root /var/lib/tunnet-secrets
       tmp=/run/warp/server.env.tmp
       : > "$tmp"
-      if [ -r /var/lib/tunnet-secrets/server.env ]; then
+      if [ -r /var/lib/tunnet-secrets/server.env ] && [ ! -L /var/lib/tunnet-secrets/server.env ]; then
         grep -Ev '^(#|[[:space:]]*$|DATABASE_URL=|PG[A-Z0-9_]*=)' /var/lib/tunnet-secrets/server.env >> "$tmp" || true
         sed -n 's/^TUNNET_/WARP_/p' /var/lib/tunnet-secrets/server.env >> "$tmp" || true
       fi
-      secrets=/var/lib/warp/secrets.env
-      touch "$secrets"
-      chmod 0600 "$secrets"
+      secrets=/var/lib/tunnet-secrets/warp.env
+      old_secrets=/var/lib/warp/secrets.env
+      [ ! -L "$secrets" ]
+      if [ ! -s "$secrets" ] && [ -f "$old_secrets" ] && [ ! -L "$old_secrets" ]; then
+        install -m 0600 -o root -g root "$old_secrets" "$secrets"
+        rm -f "$old_secrets"
+      fi
+      [ -f "$secrets" ] || install -m 0600 -o root -g root /dev/null "$secrets"
       for key in WARP_SERVICE_SECRET WARP_AUDIT_HMAC_KEY WARP_CA_ENCRYPTION_KEY; do
         if ! grep -q "^$key=" "$tmp" && ! grep -q "^$key=" "$secrets"; then
           printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> "$secrets"
@@ -146,6 +175,23 @@ in {
       DynamicUser = true;
       StateDirectory = "warp-edge";
       StateDirectoryMode = "0700";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictNamespaces = true;
+      RestrictRealtime = true;
+      RestrictSUIDSGID = true;
+      CapabilityBoundingSet = [ "" ];
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      LockPersonality = true;
+      MemoryDenyWriteExecute = true;
+      SystemCallArchitectures = "native";
+      SystemCallFilter = [ "@system-service" "~@privileged" ];
       LimitCORE = 0;
       UMask = "0077";
       LoadCredential = [ "token:${edgeToken}" "cert:${certDir}/fullchain.pem" "key:${certDir}/key.pem" ];
@@ -179,13 +225,14 @@ in {
     reverseProxy = true;
     trustedProxyIP = [ "127.0.0.1" ];
     scope = "openid email profile";
-    cookie = { name = "_gate_login"; secure = true; expire = "24h0m0s"; };
+    cookie = { name = "_gate_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
     approvalPrompt = "auto";
     passBasicAuth = false;
     extraConfig = {
       skip-provider-button = true;
       whitelist-domain = "id.bresilla.com";
       code-challenge-method = "S256";
+      cookie-samesite = "lax";
       oidc-groups-claim = "gate_role";
       set-xauthrequest = true;
       insecure-oidc-allow-unverified-email = true;
@@ -225,21 +272,25 @@ in {
   };
   services.caddy.virtualHosts."gate.bresilla.com".extraConfig = ''
     ${import ../../services/headers.nix}
+    request_header -X-Forwarded-User
+    request_header -X-Forwarded-Preferred-Username
+    request_header -X-Forwarded-Groups
+    request_header -X-Forwarded-Email
     handle /v1/* {
       reverse_proxy 127.0.0.1:8080
     }
     handle /oauth2/* {
       reverse_proxy 127.0.0.1:4180
     }
-    handle /health {
+    @health {
+      method GET HEAD
+      path /health
+    }
+    handle @health {
       reverse_proxy 127.0.0.1:8097
     }
     handle {
       route {
-        request_header -X-Forwarded-User
-        request_header -X-Forwarded-Preferred-Username
-        request_header -X-Forwarded-Groups
-        request_header -X-Forwarded-Email
         forward_auth 127.0.0.1:4180 {
           uri /oauth2/auth
           copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups

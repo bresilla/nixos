@@ -90,20 +90,25 @@ function renderInline(raw: string, opts?: MarkdownOptions): string {
   let out = escapeHtml(codeProtected);
 
   out = out.replace(
-    /!\[([^\]]*)\]\(((?:https?:\/\/|\/|\.\.?\/)[^)\s]+)\)/g,
-    (_, alt: string, src: string) => stash(`<img src="${src}" alt="${alt}" loading="lazy">`),
+    /!\[([^\]]*)\]\(((?:https?:\/\/|\/|\.\.?\/)[^)\s\x00]+)\)/g,
+    (match: string, alt: string, src: string) => {
+      if (src.includes("\x00")) return match;
+      return stash(`<img src="${src}" alt="${alt.replaceAll("\x00", "")}" loading="lazy">`);
+    },
   );
 
   out = out.replace(
-    /\[([^\]]+)\]\(((?:https?:\/\/|\/|\.\.?\/|#)[^)\s]*)\)/g,
-    (_, label: string, href: string) => {
+    /\[([^\]]+)\]\(((?:https?:\/\/|\/|\.\.?\/|#)[^)\s\x00]*)\)/g,
+    (match: string, label: string, href: string) => {
+      if (href.includes("\x00")) return match;
       const ext = href.startsWith("http") ? ' target="_blank" rel="noreferrer noopener"' : "";
       return stash(`<a href="${href}"${ext}>${formatEmphasis(label)}</a>`);
     },
   );
 
-  out = out.replace(/(^|[\s(])(https?:\/\/[^\s<>"')\]]+)/g, (_, prefix: string, rawUrl: string) => {
+  out = out.replace(/(^|[\s(])(https?:\/\/[^\s<>"')\]\x00]+)/g, (match: string, prefix: string, rawUrl: string) => {
     const trimmed = rawUrl.replace(/[.,;:!?]+$/, "");
+    if (trimmed.includes("\x00")) return match;
     const tail = rawUrl.slice(trimmed.length);
     return `${prefix}${stash(`<a href="${trimmed}" target="_blank" rel="noreferrer noopener">${trimmed}</a>`)}${tail}`;
   });

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { classifyCliError, CliError, runCommand, runJson } from "../../../lib";
+import { classifyCliError, CliError, runCommand, runJson, safeHttpUrl } from "../../../lib";
 import type {
   BundleFile,
   BundleKind,
@@ -88,6 +88,38 @@ const STARTERS: Record<BundleKind, (name: string, desc: string) => string> = {
     `---\nname: ${name}\ndescription: ${desc}\ntools:\n  allow: [read, grep, glob]\n  deny: [bash(rm *), bash(git push*)]\ndefault: ask\n---\n\nYou are ${name}.\n`,
   rule: (_name, desc) => `# Rules\n\n${desc}\n`,
 };
+
+const GIT_REF_RE = /^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$/;
+const SKILL_SUBPATH_RE = /^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,255}$/;
+
+function validateSkillGitArgs(url: string, ref: string, subpath: string, customName: string): {
+  url: string;
+  ref: string;
+  subpath: string;
+  customName: string;
+} {
+  const cleanUrl = url.trim();
+  if (!cleanUrl || cleanUrl.startsWith("-") || /[\s\0]/.test(cleanUrl)) {
+    throw new CliError("Invalid git repository URL", 400, "invalid_input");
+  }
+  const safe = safeHttpUrl(cleanUrl);
+  if (!safe || !safe.startsWith("https://")) {
+    throw new CliError("Git repository URL must use https://", 400, "invalid_input");
+  }
+  const cleanRef = ref.trim();
+  if (cleanRef && (!GIT_REF_RE.test(cleanRef) || cleanRef.includes(".."))) {
+    throw new CliError("Invalid git ref", 400, "invalid_input");
+  }
+  const cleanSubpath = subpath.trim().replace(/^\/+|\/+$/g, "");
+  if (cleanSubpath && (!isValidBundlePath(cleanSubpath) || !SKILL_SUBPATH_RE.test(cleanSubpath) || cleanSubpath.includes(".."))) {
+    throw new CliError("Invalid skill subpath", 400, "invalid_input");
+  }
+  const cleanName = customName.trim();
+  if (cleanName && !isValidName(cleanName)) {
+    throw new CliError("Invalid skill name", 400, "invalid_input");
+  }
+  return { url: cleanUrl, ref: cleanRef, subpath: cleanSubpath, customName: cleanName };
+}
 
 export function giteaKeyFromUrl(url: string): string | null {
   const m = url.match(/git\.bresilla\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/);
@@ -562,18 +594,19 @@ export class FixtureWorkBackend implements WorkBackend {
     }
   }
 
-  async importSkillFromGit(url: string, _ref: string, _subpath: string, customName: string): Promise<string[]> {
-    const derived = customName.trim() || url.replace(/\/+$/, "").replace(/\.git$/, "").split("/").pop() || "imported-skill";
+  async importSkillFromGit(url: string, ref: string, subpath: string, customName: string): Promise<string[]> {
+    const clean = validateSkillGitArgs(url, ref, subpath, customName);
+    const derived = clean.customName || clean.url.replace(/\/+$/, "").replace(/\.git$/, "").split("/").pop() || "imported-skill";
     if (!this.bundles.has(this.bundleKey("skill", derived))) {
-      await this.createBundle("skill", derived, `Imported from ${url}`);
+      await this.createBundle("skill", derived, `Imported from ${clean.url}`);
     }
-    const origin = new TextEncoder().encode(JSON.stringify({ url }, null, 2));
+    const origin = new TextEncoder().encode(JSON.stringify({ url: clean.url }, null, 2));
     await this.saveBundleFile("skill", derived, ".work-origin.json", origin);
     return [derived];
   }
 
-  async refreshSkill(_name: string): Promise<void> {
-    // No-op in fixture mode.
+  async refreshSkill(name: string): Promise<void> {
+    if (!isValidName(name)) throw new CliError("Invalid skill name", 400, "invalid_input");
   }
 
   async search(query: string): Promise<SearchHit[]> {
@@ -1054,16 +1087,19 @@ export class WorkCliBackend implements WorkBackend {
   }
 
   async importSkillFromGit(url: string, ref: string, subpath: string, customName: string, signal?: AbortSignal): Promise<string[]> {
-    const args = ["skill", "install", url, "--all", "--no-pull"];
-    if (ref) args.push("--ref", ref);
-    if (subpath) args.push("--path", subpath);
-    if (customName) args.push("--name", customName);
+    const clean = validateSkillGitArgs(url, ref, subpath, customName);
+    const args = ["skill", "install", "--all", "--no-pull"];
+    if (clean.ref) args.push("--ref", clean.ref);
+    if (clean.subpath) args.push("--path", clean.subpath);
+    if (clean.customName) args.push("--name", clean.customName);
+    args.push("--", clean.url);
     await this.execText(args, "skill install", signal);
-    return [customName || url];
+    return [clean.customName || clean.url];
   }
 
   async refreshSkill(name: string, signal?: AbortSignal): Promise<void> {
-    await this.execText(["skill", "update", name, "--no-pull"], "skill update", signal);
+    if (!isValidName(name)) throw new CliError("Invalid skill name", 400, "invalid_input");
+    await this.execText(["skill", "update", "--no-pull", "--", name], "skill update", signal);
   }
 
   async search(query: string, signal?: AbortSignal): Promise<SearchHit[]> {

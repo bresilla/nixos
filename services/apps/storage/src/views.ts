@@ -114,7 +114,7 @@ export function renderBucketsPage(
   const endpointUrl = ctx.origin || "https://storage.bresilla.com";
   const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code> <span>·</span> <span>NetBird (no 100 MB cap):</span> <code>http://hive.netbird:9000</code></div>`;
   const toolbar = `<div class=tb><form method=get action="/" class=joined><input name=q value="${e(query)}" placeholder="Filter buckets…"><button class=ghost>Filter</button></form></div>`;
-  const createForm = ctx.canWrite
+  const createForm = ctx.isAdmin
     ? reveal(
         assets,
         "Create bucket",
@@ -187,7 +187,7 @@ export function renderBucketPage(
   const title = prefix ? prefix.replace(/\/+$/, "").split("/").pop() || bucket : bucket;
   const items: TabItem[] = [
     [base, "Objects", "folder", entries.length, "", true],
-    ...(ctx.canWrite ? [[`${base}/settings`, "Settings", "settings", "", "", false] as TabItem] : []),
+    ...(ctx.isAdmin ? [[`${base}/settings`, "Settings", "settings", "", "", false] as TabItem] : []),
   ];
   const bandHtml = band(assets, title, "box", {
     crumbs,
@@ -240,7 +240,7 @@ export function renderBucketPage(
     if (entry.isDir) {
       const href = `${base}?prefix=${encodeURIComponent(entry.key)}`;
       const del = ctx.canWrite
-        ? `<form class=inline method=post action="${e(base)}/delete" onsubmit="return confirm('Delete folder ${e(entry.key)}?')"><input type=hidden name=key value="${e(entry.key)}"><input type=hidden name=recursive value=1><button class="danger small">Delete</button></form>`
+        ? `<form class=inline method=post action="${e(base)}/delete" data-confirm="Delete folder ${e(entry.key)}?"><input type=hidden name=key value="${e(entry.key)}"><input type=hidden name=recursive value=1><button class="danger small">Delete</button></form>`
         : "";
       return [
         `<a href="${e(href)}"><code>${e(entry.name)}</code></a>`,
@@ -254,7 +254,7 @@ export function renderBucketPage(
     const dlHref = `${base}/download/${encKey}`;
     const verBadge = opts.versions && entry.versionId ? ` <span class=chip>${e(entry.versionId.slice(0, 8))}</span>` : "";
     const del = ctx.canWrite
-      ? `<form class=inline method=post action="${e(base)}/delete" onsubmit="return confirm('Delete ${e(entry.key)}?')"><input type=hidden name=key value="${e(entry.key)}"><input type=hidden name=prefix value="${e(prefix)}"><button class="danger small">Delete</button></form>`
+      ? `<form class=inline method=post action="${e(base)}/delete" data-confirm="Delete ${e(entry.key)}?"><input type=hidden name=key value="${e(entry.key)}"><input type=hidden name=prefix value="${e(prefix)}"><button class="danger small">Delete</button></form>`
       : "";
     return [
       `<a href="${e(statHref)}"><code>${e(entry.name)}</code></a>${verBadge}`,
@@ -327,10 +327,11 @@ export function renderObjectPage(
     ? `<div class=share-box style="margin-top:12px"><span class=chip>${shareLink.method}</span><pre id="share-url">${e(shareLink.url)}</pre><button type=button class="ghost small" data-copy="share-url">Copy</button></div>`
     : "";
 
-  const shareBox = box(
-    assets,
-    "Presigned URL",
-    `<form method=post action="${e(base)}/share/${encodedKey}" class=fields>
+  const shareBox = ctx.isAdmin
+    ? box(
+        assets,
+        "Presigned URL",
+        `<form method=post action="${e(base)}/share/${encodedKey}" class=fields>
       <label for=share-exp>expires in</label>
       <select id=share-exp name=expire>
         <option value="1h">1 hour</option>
@@ -344,8 +345,9 @@ export function renderObjectPage(
       </select>
       <span></span><button class=small>Generate link</button>
     </form>${shareResult}`,
-    "key",
-  );
+        "key",
+      )
+    : "";
 
   const tagsValue = Object.entries(stat.tags)
     .map(([k, v]) => `${k}=${v}`)
@@ -483,7 +485,7 @@ export function renderBucketSettingsPage(
   const danger = section(
     "Delete bucket",
     `<p class=mute>Remove this bucket from RustFS. Check force delete to empty remaining objects first.</p>
-     <form method=post action="${e(base)}/remove" class=fields onsubmit="return confirm('Delete bucket ${e(cfg.name)}?')">
+     <form method=post action="${e(base)}/remove" class=fields data-confirm="Delete bucket ${e(cfg.name)}?">
        <label>force</label><label class=check><input type=checkbox name=force value=on> delete objects inside bucket</label>
        <span></span><button class="danger small">Delete bucket</button>
      </form>`,
@@ -671,7 +673,7 @@ export function renderAccessPage(
       const inspectHref = `/-/access/policies/${encodeURIComponent(p.name)}`;
       const del = builtIn.has(p.name)
         ? '<span class=mute>built-in</span>'
-        : `<form class=inline method=post action="/-/access/policies/remove" onsubmit="return confirm('Delete policy ${e(p.name)}?')"><input type=hidden name=name value="${e(p.name)}"><button class="danger small">Remove</button></form>`;
+        : `<form class=inline method=post action="/-/access/policies/remove" data-confirm="Delete policy ${e(p.name)}?"><input type=hidden name=name value="${e(p.name)}"><button class="danger small">Remove</button></form>`;
       return [
         `<a href="${e(inspectHref)}"><code>${e(p.name)}</code></a>`,
         e(p.summary || (builtIn.has(p.name) ? "Built-in RustFS policy" : "Custom IAM policy")),
@@ -703,7 +705,7 @@ export function renderAccessPage(
         : "";
       const addMem = `<form class=mini-form method=post action="/-/access/groups/members/add"><input type=hidden name=name value="${e(g.name)}"><input name=members placeholder="add user…" required><button class="ghost small">+Member</button></form>`;
       const toggle = `<form class=inline method=post action="/-/access/groups/toggle"><input type=hidden name=name value="${e(g.name)}"><input type=hidden name=enabled value="${g.status === "enabled" ? "off" : "on"}"><button class="ghost small">${g.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
-      const del = `<form class=inline method=post action="/-/access/groups/remove" onsubmit="return confirm('Remove group ${e(g.name)}?')"><input type=hidden name=name value="${e(g.name)}"><button class="danger small">Remove</button></form>`;
+      const del = `<form class=inline method=post action="/-/access/groups/remove" data-confirm="Remove group ${e(g.name)}?"><input type=hidden name=name value="${e(g.name)}"><button class="danger small">Remove</button></form>`;
       return [
         `<code>${e(g.name)}</code>`,
         pill(g.status === "enabled" ? "ok" : "none", g.status),
@@ -734,7 +736,7 @@ export function renderAccessPage(
       </form>`,
     );
     const rows = data.keys.map((k) => {
-      const del = `<form class=inline method=post action="/-/access/keys/remove" onsubmit="return confirm('Delete access key ${e(k.accessKey)}?')"><input type=hidden name=access_key value="${e(k.accessKey)}"><button class="danger small">Remove</button></form>`;
+      const del = `<form class=inline method=post action="/-/access/keys/remove" data-confirm="Delete access key ${e(k.accessKey)}?"><input type=hidden name=access_key value="${e(k.accessKey)}"><button class="danger small">Remove</button></form>`;
       return [
         `<code>${e(k.accessKey)}</code>`,
         e(k.parentUser || "—"),
@@ -768,7 +770,7 @@ export function renderAccessPage(
         ? `<form class=mini-form method=post action="/-/access/policies/attach"><input type=hidden name=user value="${e(u.accessKey)}"><select name=policy>${policyOptions}</select><button class="ghost small">+Policy</button></form>`
         : "";
       const toggle = `<form class=inline method=post action="/-/access/users/toggle"><input type=hidden name=access_key value="${e(u.accessKey)}"><input type=hidden name=enabled value="${u.status === "enabled" ? "off" : "on"}"><button class="ghost small">${u.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
-      const del = `<form class=inline method=post action="/-/access/users/remove" onsubmit="return confirm('Remove user ${e(u.accessKey)}?')"><input type=hidden name=access_key value="${e(u.accessKey)}"><button class="danger small">Remove</button></form>`;
+      const del = `<form class=inline method=post action="/-/access/users/remove" data-confirm="Remove user ${e(u.accessKey)}?"><input type=hidden name=access_key value="${e(u.accessKey)}"><button class="danger small">Remove</button></form>`;
       return [
         `${dot(u.status === "enabled" ? "ok" : "none")}<code>${e(u.accessKey)}</code>`,
         pill(u.status === "enabled" ? "ok" : "none", u.status),

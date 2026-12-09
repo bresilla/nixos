@@ -4,6 +4,7 @@ import {
   escapeHtml,
   pill,
   renderPage,
+  safeHttpUrl,
   type Identity,
   type NavLink,
   type SiteUiAssets,
@@ -361,6 +362,7 @@ const MIRROR_MODES: Record<MirrorMode, string> = {
 };
 
 const CLIENT_SCRIPT = `(() => {
+const boot = () => {
   for (const box of document.querySelectorAll(".sidebar-section[data-section]")) {
     const head = box.querySelector(":scope > .sidebar-toggle");
     if (!head) continue;
@@ -687,6 +689,12 @@ const CLIENT_SCRIPT = `(() => {
       if (target) target.hidden = true;
     });
   }
+};
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", boot, { once: true });
+} else {
+  boot();
+}
 })();`;
 
 function navFor(user: string | null): NavLink[] {
@@ -949,12 +957,13 @@ export function layout(
   return renderPage(ctx.assets, {
     site: "git",
     title: opts.title,
-    body: `${opts.band ?? ""}${flashHtml}${issuedHtml}${opts.body}<script>${CLIENT_SCRIPT}</script>`,
+    body: `${opts.band ?? ""}${flashHtml}${issuedHtml}${opts.body}`,
     links: navFor(ctx.identity.user),
     active: opts.active,
     user: ctx.identity.user,
     here: ctx.here,
     extraCss: gitCss,
+    extraScript: CLIENT_SCRIPT,
     accountExtra: ctx.identity.user ? accountCreateMenu() : undefined,
     accountMenu: ctx.identity.user ? accountUserMenu(ctx.identity.user, ctx.isAdmin) : undefined,
     signIn: !ctx.identity.user,
@@ -1335,10 +1344,11 @@ export function repoRightSidebar(_ctx: ViewContext, _snap: GitSnapshot, repo: Gi
   const descRows: string[] = [
     `<p class="repo-description">${e(repo.description || "No description provided.")}</p>`,
   ];
-  if (repo.website) {
+  const safeWebsite = safeHttpUrl(repo.website);
+  if (safeWebsite) {
     descRows.push(
       `<div class="sidebar-row"><span class="sidebar-arrowhead">${gitIcon("globe", 14)}</span>` +
-        `<a class="sidebar-value" href="${e(repo.website)}" target="_blank" rel="noopener">${e(repo.website.replace(/^https?:\/\//, ""))}</a></div>`,
+        `<a class="sidebar-value" href="${e(safeWebsite)}" target="_blank" rel="noreferrer noopener">${e(safeWebsite.replace(/^https?:\/\//, ""))}</a></div>`,
     );
   }
   if (repo.topics.length) {

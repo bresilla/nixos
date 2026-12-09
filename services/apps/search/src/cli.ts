@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { extractReadable, siteOf, verdictFor } from "./answers";
 import type { EngineInfo, ModelResult, OwnItem, PaperResult, QueryPayload, ReadResult, SiteVerdict, UserHistory, UserPrefs, WebResult } from "./types";
@@ -73,6 +74,72 @@ function isPublicIpv4(ip: string): boolean {
   return p[0] < 224;
 }
 
+function isPublicIpv6(rawIp: string): boolean {
+  const ip = rawIp.split("%")[0].toLowerCase();
+  if (ip === "::" || ip === "::1") return false;
+  const v4MappedDotted = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4MappedDotted) return isPublicIpv4(v4MappedDotted[1]);
+  const v4MappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4MappedHex) {
+    const hi = parseInt(v4MappedHex[1], 16);
+    const lo = parseInt(v4MappedHex[2], 16);
+    return isPublicIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+  }
+  const firstSeg = ip.split(":")[0];
+  if (!firstSeg) return false;
+  const firstWord = parseInt(firstSeg, 16);
+  if (!Number.isFinite(firstWord)) return false;
+  if ((firstWord & 0xfe00) === 0xfc00) return false;
+  if ((firstWord & 0xffc0) === 0xfe80) return false;
+  if ((firstWord & 0xff00) === 0xff00) return false;
+  return true;
+}
+
+function isPublicAddress(rawIp: string): boolean {
+  const clean = rawIp.replace(/^\[|\]$/g, "").split("%")[0];
+  const ver = isIP(clean);
+  if (ver === 4) return isPublicIpv4(clean);
+  if (ver === 6) return isPublicIpv6(clean);
+  return false;
+}
+
+async function assertPublicWebUrl(raw: string): Promise<URL> {
+  const u = new URL(raw);
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("not a web address");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (!host) throw new Error("not a web address");
+  if (isIP(host)) {
+    if (!isPublicAddress(host)) throw new Error("not a public address");
+    return u;
+  }
+  const addrs = await lookup(host, { all: true });
+  if (!addrs.length || !addrs.every((a) => isPublicAddress(a.address))) {
+    throw new Error("not a public address");
+  }
+  return u;
+}
+
+async function fetchPublicWithRedirects(rawUrl: string, maxHops = 3): Promise<{ res: Response; finalUrl: string }> {
+  let current = rawUrl;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    await assertPublicWebUrl(current);
+    const res = await fetch(current, {
+      headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) reader", accept: "text/html,text/plain" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new Error("broken redirect");
+      if (hop === maxHops) throw new Error("too many redirects");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  throw new Error("too many redirects");
+}
+
 async function validateOllama(raw: string): Promise<{ address: string | null; error?: string }> {
   const trimmed = raw.trim();
   if (!trimmed) return { address: "" };
@@ -87,12 +154,16 @@ async function validateOllama(raw: string): Promise<{ address: string | null; er
     return { address: null, error: "use host:port, like lama.netbird:11434" };
   }
   const port = u.port || "11434";
+  if (port !== "11434") {
+    return { address: null, error: "only port 11434 is allowed for Ollama" };
+  }
   try {
-    const addrs = await lookup(u.hostname, { family: 4, all: true });
-    if (!addrs.length || !addrs.every((a) => isIpv4InNetbird(a.address))) {
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    const addrs = await lookup(host, { all: true });
+    if (!addrs.length || !addrs.every((a) => a.family === 4 && isIpv4InNetbird(a.address))) {
       return { address: null, error: "only NetBird machines (100.64.0.0/10) are allowed" };
     }
-    return { address: `http://${u.hostname}:${port}` };
+    return { address: `http://${host}:11434` };
   } catch {
     return { address: null, error: `${u.hostname} does not resolve here` };
   }
@@ -328,7 +399,7 @@ async function main(): Promise<number> {
       return 0;
     }
     try {
-      const res = await fetch(`${checked.address}/api/tags`, { signal: AbortSignal.timeout(5_000) });
+      const res = await fetch(`${checked.address}/api/tags`, { redirect: "error", signal: AbortSignal.timeout(5_000) });
       const data = (await res.json()) as { models?: { name?: string }[] };
       const models = (data.models ?? []).map((m) => m.name ?? "").filter(Boolean).sort();
       await Bun.write(Bun.stdout, `${JSON.stringify({ models })}\n`);
@@ -341,22 +412,15 @@ async function main(): Promise<number> {
   if (cmd === "read") {
     const target = strFlag(flags, "url");
     try {
-      const u = new URL(target);
-      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("not a web address");
-      const addrs = await lookup(u.hostname, { family: 4, all: true });
-      if (!addrs.length || !addrs.every((a) => isPublicIpv4(a.address))) throw new Error("not a public address");
-      const res = await fetch(target, {
-        headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) reader", accept: "text/html,text/plain" },
-        signal: AbortSignal.timeout(10_000),
-      });
+      const { res, finalUrl } = await fetchPublicWithRedirects(target, 3);
       const ct = res.headers.get("content-type") || "";
       if (!res.ok || (!ct.startsWith("text/html") && !ct.startsWith("text/plain") && !ct.startsWith("application/xhtml"))) {
         throw new Error(`the page answered ${res.status}`);
       }
       const raw = (await res.text()).slice(0, 3 * 1024 * 1024);
       const out: ReadResult = ct.startsWith("text/plain")
-        ? { title: target, site: siteOf(target), url: target, blocks: [["pre", raw.slice(0, 20_000)]] }
-        : extractReadable(target, raw);
+        ? { title: finalUrl, site: siteOf(finalUrl), url: finalUrl, blocks: [["pre", raw.slice(0, 20_000)]] }
+        : extractReadable(finalUrl, raw);
       await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);
     } catch (err) {
       await Bun.write(Bun.stdout, `${JSON.stringify({ error: err instanceof Error ? err.message : "failed", url: target })}\n`);

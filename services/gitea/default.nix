@@ -30,6 +30,7 @@ in {
           discovery = lib.mkOption { type = lib.types.str; };
           issuer = lib.mkOption { type = lib.types.str; };
           client = lib.mkOption { type = lib.types.str; };
+          giteaClient = lib.mkOption { type = lib.types.str; default = "gitea"; };
           secretFile = lib.mkOption { type = lib.types.str; };
           proxyEnvFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
           adminClaim = lib.mkOption { type = lib.types.str; };
@@ -45,6 +46,8 @@ in {
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     users.users.gitea.uid = cfg.uid;
     users.groups.gitea.gid = cfg.uid;
+    users.users.git-ui = { isSystemUser = true; group = "git-ui"; };
+    users.groups.git-ui = { };
     systemd.services.gitea.serviceConfig.ReadWritePaths = [ "/srv/gitea" ];
 
     services.gitea = {
@@ -103,7 +106,7 @@ in {
       script = let
         cli = "${gitea.package}/bin/gitea admin auth --config ${gitea.customDir}/conf/app.ini";
       in ''
-        args=(--name ${cfg.login.name} --provider openidConnect --key ${cfg.login.client}
+        args=(--name ${cfg.login.name} --provider openidConnect --key ${cfg.login.giteaClient}
           --secret "$(< "$CREDENTIALS_DIRECTORY/secret")" --auto-discover-url ${cfg.login.discovery}
           --scopes openid --scopes email --scopes profile
           --group-claim-name ${cfg.login.adminClaim} --admin-group admin --skip-local-2fa)
@@ -169,11 +172,12 @@ in {
         GITEA_DB = gitea.database.path;
         GIT_REPOS_DIR = gitea.repositoryRoot;
         GITEA_API = "http://127.0.0.1:3000";
-        GITEA_TOKEN_FILE = "${uiBot}/token";
+        GITEA_TOKEN_FILE = "/run/credentials/git-ui.service/token";
         GITEA_CONFIG = "${gitea.customDir}/conf/app.ini";
         GITEA_WORK_DIR = gitea.stateDir;
         GITEA_BACKUPS_DIR = "/srv/gitea/backups";
         GIT_DOMAIN = cfg.domain;
+        GIT_ORIGIN = "https://${cfg.domain}";
         GIT_SSH_DOMAIN = cfg.domain;
         MIRROR_CONFIG = "/var/lib/git-mirror-config";
         MIRROR_STATE = "/var/lib/git-mirror";
@@ -188,25 +192,41 @@ in {
         ExecStart = "${gitWeb}/bin/bresilla-git-web";
         Restart = "on-failure";
         RestartSec = 3;
-        User = gitea.user;
-        Group = gitea.group;
+        User = "git-ui";
+        Group = "git-ui";
+        LoadCredential = [ "token:${uiBot}/token" ];
         SupplementaryGroups =
-          lib.optional cfg.mirror.enable "git-mirror"
+          [ gitea.group ]
+          ++ lib.optional cfg.mirror.enable "git-mirror"
           ++ lib.optional cfg.radicle.enable "radicle";
-        ReadWritePaths = [
+        ReadOnlyPaths = [
           gitea.stateDir
           (dirOf gitea.database.path)
-          uiBot
-        ]
-        ++ lib.optional cfg.mirror.enable "/var/lib/git-mirror-config"
-        ++ lib.optional cfg.radicle.enable "/var/lib/radicle-sync";
+          "/srv/gitea/repositories"
+        ];
+        ReadWritePaths =
+          lib.optional cfg.mirror.enable "/var/lib/git-mirror-config"
+          ++ lib.optional cfg.radicle.enable "/var/lib/radicle-sync";
         NoNewPrivileges = true;
         PrivateTmp = true;
+        PrivateDevices = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
         UMask = "0002";
       };
     };
@@ -231,13 +251,14 @@ in {
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_git_login"; secure = true; expire = "24h0m0s"; };
+      cookie = { name = "_git_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
-        whitelist-domain = cfg.domain;
+        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = cfg.login.adminClaim;
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;
@@ -253,12 +274,20 @@ in {
       '';
       virtualHosts."http://:80".extraConfig = ''
         ${import ../headers.nix}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         ${lib.optionalString (cfg.login != null) ''
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
         ''}
-        handle /health {
+        @health {
+          method GET HEAD
+          path /health
+        }
+        handle @health {
           reverse_proxy 127.0.0.1:8096
         }
         @giteaDirect path /api/v1 /api/v1/* /api/packages/* /api/actions/* /user/oauth2/* /login/oauth/* /attachments/* /avatars/* /repo-avatars/* *.git *.git/* */info/refs */git-upload-pack */git-receive-pack */info/lfs/*
@@ -293,10 +322,6 @@ in {
         ''}
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             ${lib.optionalString (cfg.login != null) ''
             forward_auth 127.0.0.1:4180 {
               uri /oauth2/auth

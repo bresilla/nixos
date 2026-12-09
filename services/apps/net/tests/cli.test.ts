@@ -167,6 +167,10 @@ describe("apps/net innernet + wg CLI backend", () => {
       expect(calls).toContain("delete-cidr skynet0 --name empty-group --yes");
       expect(calls).toContain("add-association skynet0 infra empty-group --yes");
       expect(calls).toContain("delete-association skynet0 infra hosts --yes");
+
+      await expect(backend.addPeer("skynet0", { name: "ok", group: "--bad", expires: "7d", admin: false })).rejects.toThrow();
+      await expect(backend.addPeer("skynet0", { name: "ok", group: "hosts", ip: "--admin", expires: "7d", admin: false })).rejects.toThrow();
+      await expect(backend.addGroup("skynet0", { name: "lab2", cidr: "10.20.10.0/24", parent: "--bad" })).rejects.toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

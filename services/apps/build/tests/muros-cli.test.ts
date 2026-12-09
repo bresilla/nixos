@@ -31,33 +31,41 @@ case "$1 $2" in
     printf '{"caches":["bresilla","packages"]}'
     ;;
   "repo settings")
-    if [ "$4" = "--set" ]; then
-      cat >/dev/null
-    fi
+    for a in "$@"; do
+      if [ "$a" = "--set" ]; then
+        cat >/dev/null
+      fi
+    done
     printf '{"default_branch":"main","source":"ui","decision":"Saved","error":null,"config":{"flake_dir":".","attribute":"checks","lock_file":"flake.lock","trigger":{"mode":"push","manual":true,"branches":["main"]},"cache":{"default":"packages","pin":true,"pin_name":"{name}-{system}"}},"effective":{}}'
     ;;
   "run list")
     printf '[{"id":"run-1","repo_id":"r1","branch":"main","commit":"02acf2e4","status":"succeeded","created_at":1796592145280,"started_at":1796592145381,"finished_at":1796592399700,"trigger":{"kind":"tag","manual":false,"tag":"v0.12.1","source":".muros.lua"}}]'
     ;;
   "run show")
-    if [ "$3" = "missing" ]; then
+    shift 2
+    [ "$1" = "--" ] && shift
+    if [ "$1" = "missing" ]; then
       echo 'error: server returned 404 Not Found' >&2
       exit 1
     fi
-    if [ "$3" = "run-active" ]; then
+    if [ "$1" = "run-active" ]; then
       printf '{"run":{"id":"run-active","repo_id":"r1","branch":"main","commit":"02acf2e4","status":"running","created_at":1796592145280},"jobs":[]}'
       exit 0
     fi
-    printf '{"run":{"id":"%s","repo_id":"r1","branch":"main","commit":"02acf2e4","status":"succeeded","created_at":1796592145280},"jobs":[{"id":"job-1","run_id":"%s","attr":"release::x86_64-linux.work","system":"x86_64-linux","builder":"tron","status":"succeeded","publications":[{"id":"p1","target_cache":"bresilla","pin_name":"work-x86_64-linux","status":"succeeded","attempts":1,"last_error":null}]}]}' "$3" "$3"
+    printf '{"run":{"id":"%s","repo_id":"r1","branch":"main","commit":"02acf2e4","status":"succeeded","created_at":1796592145280},"jobs":[{"id":"job-1","run_id":"%s","attr":"release::x86_64-linux.work","system":"x86_64-linux","builder":"tron","status":"succeeded","publications":[{"id":"p1","target_cache":"bresilla","pin_name":"work-x86_64-linux","status":"succeeded","attempts":1,"last_error":null}]}]}' "$1" "$1"
     ;;
   "run restart")
     printf '{"id":"run-2","status":"queued"}'
     ;;
   "run cancel")
-    printf '{"id":"%s","status":"cancelled"}' "$3"
+    shift 2
+    [ "$1" = "--" ] && shift
+    printf '{"id":"%s","status":"cancelled"}' "$1"
     ;;
   "job restart")
-    printf '{"id":"%s","status":"queued"}' "$3"
+    shift 2
+    [ "$1" = "--" ] && shift
+    printf '{"id":"%s","status":"queued"}' "$1"
     ;;
   "builder list")
     printf '[{"id":"b1","name":"tron","address":"10.20.3.8","user":"muros-worker","jobs":8,"speed":1,"features":["kvm"],"systems":["x86_64-linux"],"enabled":true,"host_key":"ssh-ed25519 AAAA"}]'
@@ -131,12 +139,25 @@ describe("apps/build MurosCliBackend", () => {
       expect(h).toEqual({ status: "ok", version: "0.1.2" });
 
       const calls = readFileSync(mock.logFile, "utf8");
-      expect(calls).toContain("--config /tmp/muros.toml --server build run list termworks/work");
-      expect(calls).toContain("--config /tmp/muros.toml --server build repo settings termworks/work --set -");
-      expect(calls).toContain("--config /tmp/muros.toml --server build builder probe --system riscv64-linux --no-wait --emulated-on x86_64-linux tron");
-      expect(calls).not.toContain("run restart run-active");
+      expect(calls).toContain("--config /tmp/muros.toml --server build run list -- termworks/work");
+      expect(calls).toContain("--config /tmp/muros.toml --server build repo settings --set - -- termworks/work");
+      expect(calls).toContain("--config /tmp/muros.toml --server build builder probe --system riscv64-linux --no-wait --emulated-on x86_64-linux -- tron");
+      expect(calls).toContain("--config /tmp/muros.toml --server build system set -- x86_64-linux tron");
+      expect(calls).not.toContain("run restart -- run-active");
     } finally {
       rmSync(mock.dir, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces secret allowlist in saveSecrets", () => {
+    const dir = mkdtempSync(join(tmpdir(), "build-cli-sec-"));
+    try {
+      const backend = new MurosCliBackend({ bin: "/bin/true", secretsDir: dir });
+      expect(() => backend.saveSecrets({ "../escape": "bad" })).toThrow(CliError);
+      expect(backend.saveSecrets({ "attic-token": "ok-tok" })).toBe(1);
+      expect(readFileSync(join(dir, "attic-token"), "utf8")).toBe("ok-tok");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

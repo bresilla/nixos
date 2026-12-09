@@ -7,7 +7,9 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 KEEP = re.compile(r"(\d{1,4}[hdwmy])( \d{1,4}[hdwmy]){0,5}")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
 USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
-REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9:/._@+-]{0,250}")
+REPOSITORY = re.compile(
+    r"(?!.*\.\.)(?:rclone:[A-Za-z0-9._-]+:[A-Za-z0-9/._-]{0,200}|s3:https://[A-Za-z0-9._-]+(?::\d{1,5})?/[A-Za-z0-9/._-]{1,200})"
+)
 DISK = re.compile(r"/dev/disk/by-id/[A-Za-z0-9._:-]+")
 SERIAL = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 STATES = ("active", "removed")

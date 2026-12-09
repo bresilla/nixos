@@ -183,8 +183,8 @@ export function renderIssuesPage(
     `<form method="get" action="${base}/issues" class="inline ghost-selects">` +
     `<input type="hidden" name="state" value="${e(filter.state)}">` +
     (filter.q ? `<input type="hidden" name="q" value="${e(filter.q)}">` : "") +
-    `<select name="label" aria-label="Filter by label" onchange="this.form.submit()">${labelOpts}</select>` +
-    `<select name="milestone" aria-label="Filter by milestone" onchange="this.form.submit()">${milestoneOpts}</select>` +
+    `<select name="label" aria-label="Filter by label" data-autosubmit="1">${labelOpts}</select>` +
+    `<select name="milestone" aria-label="Filter by milestone" data-autosubmit="1">${milestoneOpts}</select>` +
     (hasFilters
       ? `<a class="mute" href="${base}/issues?state=${e(filter.state)}" style="font-size:var(--site-font-tiny)">Clear</a>`
       : "") +
@@ -462,7 +462,7 @@ export function renderPatchesPage(
   const patchFilterRight =
     `<form method="get" action="${base}/patches" class="inline ghost-selects">` +
     (filter.q ? `<input type="hidden" name="q" value="${e(filter.q)}">` : "") +
-    `<select name="state" aria-label="Patch status" onchange="this.form.submit()">` +
+    `<select name="state" aria-label="Patch status" data-autosubmit="1">` +
     `<option value="open"${filter.state === "open" ? " selected" : ""}>Status: Open</option>` +
     `<option value="merged"${filter.state === "merged" ? " selected" : ""}>Status: Merged</option>` +
     `<option value="closed"${filter.state === "closed" ? " selected" : ""}>Status: Closed</option>` +

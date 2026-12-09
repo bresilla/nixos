@@ -29,9 +29,9 @@ let
   };
   localCache = url: builtins.replaceStrings [ "https://cache.bresilla.com" ] [ cfg.cache ] url;
   forgeSecrets = {
-    integration = "/var/lib/ci/secrets/forge-integration";
-    gitea-hook = "/var/lib/ci/secrets/forge-gitea-hook";
-    gitea-token = "/var/lib/ci/secrets/forge-gitea-token";
+    integration = "/var/lib/muros-forge-secrets/forge-integration";
+    gitea-hook = "/var/lib/muros-forge-secrets/forge-gitea-hook";
+    gitea-token = "/var/lib/muros-forge-secrets/forge-gitea-token";
   };
 in {
   imports = [ murosModule forgeModule ];
@@ -135,23 +135,36 @@ in {
       };
     };
     systemd.services.muros-forge = {
-      after = [ "murosd.service" ];
+      after = [ "murosd.service" "muros-ui-permissions.service" ];
+      requires = [ "muros-ui-permissions.service" ];
       unitConfig.ConditionPathExists = builtins.attrValues forgeSecrets;
     };
 
     systemd.tmpfiles.rules = [
       "d /var/lib/muros-ui 0700 murosd murosd -"
+      "d /var/lib/murosd-secrets 0700 root root -"
+      "d /var/lib/muros-forge-secrets 0700 root root -"
     ];
     systemd.services.muros-ui-permissions = {
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
+      before = [ "muros-forge.service" ];
       serviceConfig.Type = "oneshot";
       serviceConfig.RemainAfterExit = true;
       script = ''
         test ! -L /var/lib/ci
         test ! -L /var/lib/ci/secrets
+        install -d -m 0700 -o root -g root /var/lib/muros-forge-secrets /var/lib/murosd-secrets
         install -d -m 0750 -o root -g murosd /var/lib/ci
         install -d -m 0700 -o murosd -g murosd /var/lib/ci/secrets
+        for f in forge-integration forge-gitea-hook forge-gitea-token; do
+          src=/var/lib/ci/secrets/$f
+          dst=/var/lib/muros-forge-secrets/$f
+          if [ ! -s "$dst" ] && [ -f "$src" ] && [ ! -L "$src" ]; then
+            install -m 0600 -o root -g root "$src" "$dst"
+            rm -f "$src"
+          fi
+        done
         for name in attic-token pin-token saved; do
           path=/var/lib/ci/secrets/$name
           test ! -L "$path"
@@ -194,10 +207,22 @@ in {
         ProtectHome = true;
         PrivateTmp = true;
         PrivateDevices = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
         NoNewPrivileges = true;
         CapabilityBoundingSet = [ "" ];
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 3;
@@ -224,6 +249,10 @@ in {
       '';
       virtualHosts."http://:80".extraConfig = ''
         ${responseHeaders}
+        request_header -X-Forwarded-User
+        request_header -X-Forwarded-Preferred-Username
+        request_header -X-Forwarded-Groups
+        request_header -X-Forwarded-Email
         ${lib.optionalString (cfg.login != null) ''
           handle /oauth2/* {
             reverse_proxy 127.0.0.1:4180
@@ -233,16 +262,16 @@ in {
         handle @hooks {
           reverse_proxy 127.0.0.1:8092
         }
-        handle /-/health {
+        @health {
+          method GET HEAD
+          path /-/health
+        }
+        handle @health {
           rewrite * /health
           reverse_proxy 127.0.0.1:8091
         }
         handle {
           route {
-            request_header -X-Forwarded-User
-            request_header -X-Forwarded-Preferred-Username
-            request_header -X-Forwarded-Groups
-            request_header -X-Forwarded-Email
             ${lib.optionalString (cfg.login != null) ''
               forward_auth 127.0.0.1:4180 {
                 uri /oauth2/auth
@@ -286,13 +315,14 @@ in {
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_build_login"; secure = true; expire = "336h0m0s"; };
+      cookie = { name = "_build_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
+        cookie-samesite = "lax";
         oidc-groups-claim = cfg.login.adminClaim;
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

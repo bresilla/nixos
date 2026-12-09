@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { createCsrfManager, loadSiteUi, type BaseConfig } from "../../../lib";
 import { FixtureNetBackend } from "../src/backend";
 import { createNetApp } from "../src/server";
+import { buildHostsExport, buildSshExport } from "../src/views";
 
 const fixturesDir = resolve(dirname(import.meta.path), "../fixtures");
 const siteUiDir = process.env.SITE_UI || "";
@@ -197,5 +198,47 @@ describe("apps/net routes", () => {
     );
     expect(allow.status).toBe(303);
     expect(allow.headers.get("location")).toBe("/skynet0/-/access?msg=allowed");
+  });
+
+  test("sanitizes SSH/hosts exports, sets CSP nonces, and bounds POST body size", async () => {
+    const { fetch, backend } = makeApp("fixture");
+    const res = await fetch(new Request("http://127.0.0.1:4180/skynet0/"));
+    expect(res.headers.get("content-security-policy")).toContain("'nonce-");
+
+    const snap = await backend.snapshot("skynet0");
+    snap.peers.push({
+      ...snap.peers[0],
+      name: "evil\nProxyCommand id",
+      ip: "10.20.1.99",
+      disabled: false,
+    });
+    snap.peers.push({
+      ...snap.peers[0],
+      name: "badip",
+      ip: "10.20.1.99\nProxyCommand sh",
+      disabled: false,
+    });
+    const ssh = buildSshExport(snap);
+    const hosts = buildHostsExport(snap);
+    expect(ssh).not.toContain("ProxyCommand");
+    expect(hosts).not.toContain("ProxyCommand");
+    expect(ssh).toContain("Host hive hive.skynet0");
+
+    const seed = await fetch(new Request("http://127.0.0.1:4180/skynet0/"));
+    const cookie = (seed.headers.get("set-cookie") || "").split(";")[0];
+    const html = await seed.text();
+    const csrf = html.match(/name=csrf value="([a-f0-9]+)"/)![1];
+    const huge = await fetch(
+      new Request("http://127.0.0.1:4180/skynet0/-/new", {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: "http://127.0.0.1:4180",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `csrf=${csrf}&name=${"a".repeat(20_000)}`,
+      }),
+    );
+    expect(huge.status).toBe(413);
   });
 });

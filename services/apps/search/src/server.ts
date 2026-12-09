@@ -1,13 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { AuditFn, BaseConfig, SiteUiAssets } from "../../../lib";
+import type { AuditFn, BaseConfig, CsrfManager, SiteUiAssets } from "../../../lib";
 import {
   checkSameOrigin,
+  createCsrfManager,
   createWebHandler,
   DEFAULT_PORT,
   jsonResponse,
   loadBaseConfig,
   loadSiteUi,
+  readBoundedText,
+  safeHttpUrl,
+  secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
 import { ownBangRedirect } from "./answers";
@@ -33,26 +37,16 @@ export interface SearchAppDeps {
   config: BaseConfig;
   assets: SiteUiAssets;
   backend: SearchBackend;
+  csrf?: CsrfManager;
   domain?: string;
   proxySecret?: string;
   origin?: string;
   audit?: AuditFn;
 }
 
-function htmlReply(html: string, status = 200): Response {
-  return new Response(html, {
-    status,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
-
 /* Creates the HTTP handler for the standalone search.bresilla.com web app. */
 export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<Response> {
+  const csrf = deps.csrf ?? createCsrfManager("search-ui");
   const domain = deps.domain ?? "search.bresilla.com";
   const secret = deps.proxySecret ?? "";
 
@@ -61,6 +55,16 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
     async ({ req, url, identity, audit }) => {
       const path = url.pathname;
       const user = identity.user;
+      const expectedOrigin = deps.origin ?? url.origin;
+      const secure = expectedOrigin.startsWith("https:");
+
+      const replyPage = (html: string, status = 200): Response => {
+        const state = user ? csrf.forRequest(req, user, secure) : { token: "", setCookie: null };
+        const body = state.token
+          ? html.replace("</head>", `<meta name="csrf-token" content="${state.token}"></head>`)
+          : html;
+        return secureHtmlResponse(body, status, state.setCookie, { "referrer-policy": "no-referrer" });
+      };
 
       if (req.method === "GET" || req.method === "HEAD") {
         if (path === "/healthz") return new Response("ok", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -79,7 +83,7 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
             return new Response(null, { status: 302, headers: { location: `/search${url.search}` } });
           }
           const history = await deps.backend.getHistory(user, req.signal);
-          return htmlReply(renderHomePage(deps.assets, user, history));
+          return replyPage(renderHomePage(deps.assets, user, history));
         }
 
         if (path === "/search") {
@@ -99,11 +103,12 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
             deps.backend.getPrefs(user, req.signal),
             deps.backend.getSites(user, req.signal),
           ]);
-          if (payload.redirect) return new Response(null, { status: 302, headers: { location: payload.redirect } });
+          const safeRedirect = payload.redirect ? safeHttpUrl(payload.redirect) : "";
+          if (safeRedirect) return new Response(null, { status: 302, headers: { location: safeRedirect } });
           if (user && page === 1) {
             await deps.backend.updateHistory(user, "add", q, req.signal).catch(() => null);
           }
-          return htmlReply(renderResultsPage(deps.assets, payload, { q, category, when, page, user, prefs, sites, secret }));
+          return replyPage(renderResultsPage(deps.assets, payload, { q, category, when, page, user, prefs, sites, secret }));
         }
 
         if (path === "/ac") {
@@ -117,12 +122,12 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
 
         if (path === "/sites") {
           const sites = await deps.backend.getSites(user, req.signal);
-          return htmlReply(renderSitesPage(deps.assets, user, sites, secret));
+          return replyPage(renderSitesPage(deps.assets, user, sites, secret));
         }
 
         if (path === "/settings") {
           const prefs = await deps.backend.getPrefs(user, req.signal);
-          return htmlReply(renderSettingsPage(deps.assets, user, prefs));
+          return replyPage(renderSettingsPage(deps.assets, user, prefs));
         }
 
         if (path === "/settings/models") {
@@ -135,14 +140,14 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
             deps.backend.listEngines(req.signal),
             deps.backend.getPrefs(user, req.signal),
           ]);
-          return htmlReply(renderEnginesPage(deps.assets, user, engines, prefs));
+          return replyPage(renderEnginesPage(deps.assets, user, engines, prefs));
         }
 
         if (path === "/read" || path === "/read.json") {
           const target = url.searchParams.get("url") || "";
           const got = await deps.backend.readUrl(target, req.signal);
           if (path === "/read.json") return jsonResponse(got);
-          return htmlReply(renderReaderPage(deps.assets, got, user));
+          return replyPage(renderReaderPage(deps.assets, got, user));
         }
 
         if (path === "/answer") {
@@ -159,23 +164,31 @@ export function createSearchApp(deps: SearchAppDeps): (req: Request) => Promise<
           });
         }
 
-        return htmlReply(renderSearchShell(deps.assets, { title: "not found", body: '<div class=empty>Nothing here.</div>', user, here: path }), 404);
+        return replyPage(renderSearchShell(deps.assets, { title: "not found", body: '<div class=empty>Nothing here.</div>', user, here: path }), 404);
       }
 
       if (req.method === "POST") {
-        const expectedHost = deps.origin ? new URL(deps.origin).host : url.host;
-        const secFetch = req.headers.get("sec-fetch-site") === "same-origin";
-        if ((!secFetch && !checkSameOrigin(req, expectedHost)) || !user) {
+        if (!checkSameOrigin(req, expectedOrigin) || !user) {
           audit({ action: "post", path, actor: user, outcome: "denied" });
           return jsonResponse({ error: "not allowed" }, 403);
         }
         if (path !== "/sites" && path !== "/history" && path !== "/settings") {
           return jsonResponse({ error: "not allowed" }, 403);
         }
+        const ct = (req.headers.get("content-type") || "").toLowerCase();
+        if (!ct.includes("application/json")) {
+          return jsonResponse({ error: "content-type must be application/json" }, 415);
+        }
+        const csrfToken = req.headers.get("x-csrf-token") || "";
+        if (!csrf.verify(req, user, csrfToken, secure)) {
+          audit({ action: "post", path, actor: user, outcome: "csrf_token_rejected" });
+          return jsonResponse({ error: "invalid csrf token" }, 403);
+        }
 
+        const rawText = await readBoundedText(req, 16_384);
         let body: Record<string, unknown>;
         try {
-          body = JSON.parse((await req.text()).slice(0, 4096) || "{}") as Record<string, unknown>;
+          body = JSON.parse(rawText || "{}") as Record<string, unknown>;
         } catch {
           return jsonResponse({ error: "bad request" }, 400);
         }

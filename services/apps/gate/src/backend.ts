@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
-import { classifyCliError, CliError, runCommand, runJson } from "../../../lib";
+import { classifyCliError, CliError, runCommand, runJson, safeHttpUrl } from "../../../lib";
 import {
   buildEdgeRegisterCommand,
   buildEnrollCommand,
@@ -1504,6 +1505,64 @@ function parseDirectFirewall(stdout: string): DirectFirewallRule[] {
   return out;
 }
 
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const LABEL_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
+const SELECTOR_RE = /^(?:\*|[A-Za-z0-9][A-Za-z0-9._:/-]{0,127})$/;
+const PORTS_RE = /^(?:\*|\d{1,5}(?:-\d{1,5})?(?:,\d{1,5}(?:-\d{1,5})?)*)$/;
+const DURATION_RE = /^\d{1,6}[mhd]$/i;
+const TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._:@*-]{0,127}$/;
+
+function assertMatch(raw: string, re: RegExp, label: string): string {
+  const val = raw.trim();
+  if (!re.test(val)) throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  return val;
+}
+
+function assertId(raw: string, label: string): string {
+  return assertMatch(raw, ID_RE, label);
+}
+
+function assertSafeText(raw: string, label: string, allowEmpty = false): string {
+  const val = raw.trim();
+  if (!val) {
+    if (allowEmpty) return "";
+    throw new CliError(`Missing ${label}`, 400, "invalid_input");
+  }
+  if (val.startsWith("-") || /[\x00-\x1f\x7f]/.test(val) || val.length > 512) {
+    throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  }
+  return val;
+}
+
+function assertCidr(raw: string): string {
+  const val = raw.trim();
+  if (!isValidIpv4Cidr(val)) throw new CliError("Invalid IPv4 CIDR", 400, "invalid_input");
+  return val;
+}
+
+function assertIp(raw: string, label = "IP address"): string {
+  const val = raw.trim();
+  if (isIP(val) === 0) throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  return val;
+}
+
+function assertHttpsUrl(raw: string, label: string): string {
+  const val = raw.trim();
+  const safe = safeHttpUrl(val);
+  if (!safe || !safe.startsWith("https://") || val.startsWith("-")) {
+    throw new CliError(`Invalid ${label} (must be https://)`, 400, "invalid_input");
+  }
+  return val;
+}
+
+function assertInt(raw: number, min: number, max: number, label: string): number {
+  if (!Number.isInteger(raw) || raw < min || raw > max) {
+    throw new CliError(`Invalid ${label}`, 400, "invalid_input");
+  }
+  return raw;
+}
+
 /* Live backend delegating every control-plane and P2P operation to `bin/warp`. */
 export class LiveGateBackend implements GateBackend {
   private readonly bin: string;
@@ -1564,7 +1623,8 @@ export class LiveGateBackend implements GateBackend {
           const rawPeers = n.peers ?? status.peers ?? [];
           let pendingRequests: DirectMesh["pending_requests"] = [];
           try {
-            const reqOut = await this.execCmd(this.clientArgs(["requests", meshName]), "warp requests", signal, 3000);
+            const safeMesh = assertId(meshName, "mesh name");
+            const reqOut = await this.execCmd(this.clientArgs(["requests", "--", safeMesh]), "warp requests", signal, 3000);
             pendingRequests = parseDirectRequests(reqOut);
           } catch {
             // Non-coordinators may not have pending join requests.
@@ -1647,81 +1707,137 @@ export class LiveGateBackend implements GateBackend {
     };
   }
 
-  createOrg(name: string, slug: string, quickEnroll: boolean, signal?: AbortSignal) {
-    return this.execJson<WarpOrg>(this.adminArgs(["org", "create", "--name", name, "--slug", slug, `--quick-enroll=${quickEnroll}`]), "warp admin org create", signal);
+  async createOrg(name: string, slug: string, quickEnroll: boolean, signal?: AbortSignal) {
+    const cleanName = assertSafeText(name, "organization name");
+    const cleanSlug = assertMatch(slug.toLowerCase(), ORG_SLUG_RE, "organization slug");
+    return this.execJson<WarpOrg>(this.adminArgs(["org", "create", "--name", cleanName, "--slug", cleanSlug, `--quick-enroll=${Boolean(quickEnroll)}`]), "warp admin org create", signal);
   }
   async deleteOrg(org: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["org", "delete", org]), "warp admin org delete", signal);
+    await this.execCmd(this.adminArgs(["org", "delete", "--", assertId(org, "organization")]), "warp admin org delete", signal);
   }
-  createManagedNetwork(org: string, name: string, cidr: string, mtu: number, defaultAction: "allow" | "deny", signal?: AbortSignal) {
+  async createManagedNetwork(org: string, name: string, cidr: string, mtu: number, defaultAction: "allow" | "deny", signal?: AbortSignal) {
+    const cleanOrg = assertId(org, "organization");
+    const cleanName = assertMatch(name.toLowerCase(), NET_NAME_RE, "network name");
+    const cleanCidr = assertCidr(cidr);
+    const cleanMtu = assertInt(mtu, 576, 9000, "MTU");
+    const action = defaultAction === "deny" ? "deny" : "allow";
     return this.execJson<WarpNetwork>(
-      this.adminArgs(["network", "create", "--org", org, "--name", name, "--cidr", cidr, "--mtu", String(mtu), "--default-action", defaultAction]),
+      this.adminArgs(["network", "create", "--org", cleanOrg, "--name", cleanName, "--cidr", cleanCidr, "--mtu", String(cleanMtu), "--default-action", action]),
       "warp admin network create",
       signal,
     );
   }
   async deleteManagedNetwork(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["network", "delete", id]), "warp admin network delete", signal);
+    await this.execCmd(this.adminArgs(["network", "delete", "--", assertId(id, "network ID")]), "warp admin network delete", signal);
   }
   async createEnrollmentToken(networkId: string, ttlMinutes: number, tags: string[], signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const args = ["token", "create", "--network", networkId, "--ttl-minutes", String(ttlMinutes)];
-    for (const tag of tags) args.push("--tag", tag);
+    const cleanNet = assertId(networkId, "network ID");
+    const cleanTtl = assertInt(ttlMinutes, 1, 525_600, "TTL minutes");
+    const args = ["token", "create", "--network", cleanNet, "--ttl-minutes", String(cleanTtl)];
+    for (const tag of tags) args.push("--tag", assertMatch(tag.toLowerCase(), TAG_RE, "tag"));
     const res = await this.execJson<{ token: string; expires_at: string }>(this.adminArgs(args), "warp admin token create", signal);
     return { kind: "enrollment_token", label: "Enrollment token", token: res.token, command: buildEnrollCommand(this.controlUrl, res.token), expires_at: res.expires_at };
   }
   async revokeEnrollmentToken(tokenHash: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["token", "revoke", tokenHash]), "warp admin token revoke", signal);
+    await this.execCmd(this.adminArgs(["token", "revoke", "--", assertId(tokenHash, "token hash")]), "warp admin token revoke", signal);
   }
   async approveDevice(endpointId: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "approve", endpointId]), "warp admin device approve", signal);
+    await this.execCmd(this.adminArgs(["device", "approve", "--", assertId(endpointId, "endpoint ID")]), "warp admin device approve", signal);
   }
   async suspendDevice(endpointId: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "suspend", endpointId]), "warp admin device suspend", signal);
+    await this.execCmd(this.adminArgs(["device", "suspend", "--", assertId(endpointId, "endpoint ID")]), "warp admin device suspend", signal);
   }
   async deleteDevice(endpointId: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "delete", endpointId]), "warp admin device delete", signal);
+    await this.execCmd(this.adminArgs(["device", "delete", "--", assertId(endpointId, "endpoint ID")]), "warp admin device delete", signal);
   }
   async addDeviceTag(endpointId: string, tag: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "tag-add", endpointId, tag]), "warp admin device tag-add", signal);
+    await this.execCmd(
+      this.adminArgs(["device", "tag-add", "--", assertId(endpointId, "endpoint ID"), assertMatch(tag.toLowerCase(), TAG_RE, "tag")]),
+      "warp admin device tag-add",
+      signal,
+    );
   }
   async removeDeviceTag(endpointId: string, tag: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "tag-remove", endpointId, tag]), "warp admin device tag-remove", signal);
+    await this.execCmd(
+      this.adminArgs(["device", "tag-remove", "--", assertId(endpointId, "endpoint ID"), assertMatch(tag.toLowerCase(), TAG_RE, "tag")]),
+      "warp admin device tag-remove",
+      signal,
+    );
   }
   async setDeviceLabel(endpointId: string, key: string, value: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "label-set", endpointId, key, value]), "warp admin device label-set", signal);
+    await this.execCmd(
+      this.adminArgs(["device", "label-set", "--", assertId(endpointId, "endpoint ID"), assertMatch(key, LABEL_KEY_RE, "label key"), assertSafeText(value, "label value")]),
+      "warp admin device label-set",
+      signal,
+    );
   }
   async deleteDeviceLabel(endpointId: string, key: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "label-delete", endpointId, key]), "warp admin device label-delete", signal);
+    await this.execCmd(
+      this.adminArgs(["device", "label-delete", "--", assertId(endpointId, "endpoint ID"), assertMatch(key, LABEL_KEY_RE, "label key")]),
+      "warp admin device label-delete",
+      signal,
+    );
   }
   async setExitNode(endpointId: string, enabled: boolean, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "exit-node", endpointId, `--enabled=${enabled}`]), "warp admin device exit-node", signal);
+    await this.execCmd(
+      this.adminArgs(["device", "exit-node", `--enabled=${Boolean(enabled)}`, "--", assertId(endpointId, "endpoint ID")]),
+      "warp admin device exit-node",
+      signal,
+    );
   }
   async setSendConsent(endpointId: string, mode: ConsentMode, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["device", "send-consent", endpointId, "--mode", mode]), "warp admin device send-consent", signal);
+    const cleanMode = mode === "auto_accept" || mode === "deny" ? mode : "prompt";
+    await this.execCmd(
+      this.adminArgs(["device", "send-consent", "--mode", cleanMode, "--", assertId(endpointId, "endpoint ID")]),
+      "warp admin device send-consent",
+      signal,
+    );
   }
 
-  addSubnetRoute(networkId: string, endpointId: string, cidr: string, description: string, signal?: AbortSignal) {
+  async addSubnetRoute(networkId: string, endpointId: string, cidr: string, description: string, signal?: AbortSignal) {
     return this.execJson<SubnetRoute>(
-      this.adminArgs(["route", "subnet-add", "--network", networkId, "--endpoint", endpointId, "--cidr", cidr, "--description", description]),
+      this.adminArgs([
+        "route",
+        "subnet-add",
+        "--network",
+        assertId(networkId, "network ID"),
+        "--endpoint",
+        assertId(endpointId, "endpoint ID"),
+        "--cidr",
+        assertCidr(cidr),
+        "--description",
+        assertSafeText(description, "description", true),
+      ]),
       "warp admin route subnet-add",
       signal,
     );
   }
   async deleteSubnetRoute(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["route", "subnet-delete", id]), "warp admin route subnet-delete", signal);
+    await this.execCmd(this.adminArgs(["route", "subnet-delete", "--", assertId(id, "route ID")]), "warp admin route subnet-delete", signal);
   }
-  addHostnameRoute(networkId: string, endpointId: string, hostname: string, targetIp: string, signal?: AbortSignal) {
+  async addHostnameRoute(networkId: string, endpointId: string, hostname: string, targetIp: string, signal?: AbortSignal) {
     return this.execJson<HostnameRoute>(
-      this.adminArgs(["route", "hostname-add", "--network", networkId, "--endpoint", endpointId, "--hostname", hostname, "--target-ip", targetIp]),
+      this.adminArgs([
+        "route",
+        "hostname-add",
+        "--network",
+        assertId(networkId, "network ID"),
+        "--endpoint",
+        assertId(endpointId, "endpoint ID"),
+        "--hostname",
+        assertMatch(hostname.toLowerCase(), HOST_RE, "hostname"),
+        "--target-ip",
+        assertIp(targetIp, "target IP"),
+      ]),
       "warp admin route hostname-add",
       signal,
     );
   }
   async deleteHostnameRoute(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["route", "hostname-delete", id]), "warp admin route hostname-delete", signal);
+    await this.execCmd(this.adminArgs(["route", "hostname-delete", "--", assertId(id, "route ID")]), "warp admin route hostname-delete", signal);
   }
 
-  createTunnel(
+  async createTunnel(
     endpointId: string,
     localPort: number,
     protocol: "https" | "tcp",
@@ -1730,28 +1846,29 @@ export class LiveGateBackend implements GateBackend {
     basicAuthUser?: string,
     signal?: AbortSignal,
   ) {
+    const proto = protocol === "tcp" ? "tcp" : "https";
     const args = [
       "tunnel",
       "create",
       "--endpoint",
-      endpointId,
+      assertId(endpointId, "endpoint ID"),
       "--local-port",
-      String(localPort),
+      String(assertInt(localPort, 1, 65535, "local port")),
       "--protocol",
-      protocol,
+      proto,
       "--subdomain",
-      subdomain,
+      assertMatch(subdomain.toLowerCase(), EDGE_NAME_RE, "subdomain"),
       "--domain",
-      this.edgeDomain,
+      assertMatch(this.edgeDomain.toLowerCase(), DOMAIN_RE, "edge domain"),
     ];
-    if (edgeId) args.push("--edge", edgeId);
-    if (basicAuthUser) args.push("--basic-auth-user", basicAuthUser);
+    if (edgeId) args.push("--edge", assertId(edgeId, "edge ID"));
+    if (basicAuthUser) args.push("--basic-auth-user", assertMatch(basicAuthUser, TOKEN_RE, "basic auth user"));
     return this.execJson<WarpTunnel>(this.adminArgs(args), "warp admin tunnel create", signal);
   }
   async deleteTunnel(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["tunnel", "delete", id]), "warp admin tunnel delete", signal);
+    await this.execCmd(this.adminArgs(["tunnel", "delete", "--", assertId(id, "tunnel ID")]), "warp admin tunnel delete", signal);
   }
-  addTunnelRule(
+  async addTunnelRule(
     tunnelId: string,
     kind: "path" | "port",
     matchPattern: string,
@@ -1759,25 +1876,26 @@ export class LiveGateBackend implements GateBackend {
     stripPrefix: boolean,
     signal?: AbortSignal,
   ) {
+    const cleanKind = kind === "port" ? "port" : "path";
     const args = [
       "tunnel",
       "rule-add",
       "--tunnel",
-      tunnelId,
+      assertId(tunnelId, "tunnel ID"),
       "--kind",
-      kind,
+      cleanKind,
       "--match",
-      matchPattern,
+      assertSafeText(matchPattern, "match pattern"),
       "--target-port",
-      String(targetPort),
+      String(assertInt(targetPort, 1, 65535, "target port")),
     ];
     if (stripPrefix) args.push("--strip-prefix");
     return this.execJson<TunnelRoutingRule>(this.adminArgs(args), "warp admin tunnel rule-add", signal);
   }
   async deleteTunnelRule(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["tunnel", "rule-delete", id]), "warp admin tunnel rule-delete", signal);
+    await this.execCmd(this.adminArgs(["tunnel", "rule-delete", "--", assertId(id, "tunnel rule ID")]), "warp admin tunnel rule-delete", signal);
   }
-  createServe(
+  async createServe(
     endpointId: string,
     localPort: number,
     protocol: "https" | "tcp",
@@ -1786,30 +1904,32 @@ export class LiveGateBackend implements GateBackend {
     allowedTags: string[],
     signal?: AbortSignal,
   ) {
+    const proto = protocol === "tcp" ? "tcp" : "https";
+    const access = accessMode === "all_peers" || accessMode === "machines" ? accessMode : "tags";
     const args = [
       "serve",
       "create",
       "--endpoint",
-      endpointId,
+      assertId(endpointId, "endpoint ID"),
       "--local-port",
-      String(localPort),
+      String(assertInt(localPort, 1, 65535, "local port")),
       "--protocol",
-      protocol,
+      proto,
       "--hostname",
-      hostname,
+      assertMatch(hostname.toLowerCase(), HOST_RE, "hostname"),
       "--access-mode",
-      accessMode,
+      access,
     ];
-    for (const tag of allowedTags) args.push("--allowed-tag", tag);
+    for (const tag of allowedTags) args.push("--allowed-tag", assertMatch(tag.toLowerCase(), TAG_RE, "allowed tag"));
     return this.execJson<WarpServe>(this.adminArgs(args), "warp admin serve create", signal);
   }
   async deleteServe(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["serve", "delete", id]), "warp admin serve delete", signal);
+    await this.execCmd(this.adminArgs(["serve", "delete", "--", assertId(id, "serve ID")]), "warp admin serve delete", signal);
   }
   async killSshSession(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["ssh", "kill", id]), "warp admin ssh kill", signal);
+    await this.execCmd(this.adminArgs(["ssh", "kill", "--", assertId(id, "session ID")]), "warp admin ssh kill", signal);
   }
-  addSshPolicy(
+  async addSshPolicy(
     org: string,
     name: string,
     src: string,
@@ -1819,58 +1939,121 @@ export class LiveGateBackend implements GateBackend {
     action: "allow" | "deny",
     signal?: AbortSignal,
   ) {
-    const args = ["ssh", "policy-add", "--org", org, "--name", name, "--src", src, "--dst", dst, "--action", action];
-    for (const user of allowedUsers) args.push("--user", user);
+    const act = action === "deny" ? "deny" : "allow";
+    const args = [
+      "ssh",
+      "policy-add",
+      "--org",
+      assertId(org, "organization"),
+      "--name",
+      assertSafeText(name, "policy name"),
+      "--src",
+      assertMatch(src, SELECTOR_RE, "source selector"),
+      "--dst",
+      assertMatch(dst, SELECTOR_RE, "destination selector"),
+      "--action",
+      act,
+    ];
+    for (const user of allowedUsers) args.push("--user", assertMatch(user, TOKEN_RE, "allowed user"));
     if (recordSession) args.push("--record");
     return this.execJson<SshPolicy>(this.adminArgs(args), "warp admin ssh policy-add", signal);
   }
   async deleteSshPolicy(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["ssh", "policy-delete", id]), "warp admin ssh policy-delete", signal);
+    await this.execCmd(this.adminArgs(["ssh", "policy-delete", "--", assertId(id, "SSH policy ID")]), "warp admin ssh policy-delete", signal);
   }
   async decideTransfer(id: string, decision: "accept" | "reject", signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["transfer", "decide", id, "--decision", decision]), "warp admin transfer decide", signal);
+    const cleanDecision = decision === "accept" ? "accept" : "reject";
+    await this.execCmd(
+      this.adminArgs(["transfer", "decide", "--decision", cleanDecision, "--", assertId(id, "transfer ID")]),
+      "warp admin transfer decide",
+      signal,
+    );
   }
 
   async createEdge(org: string, name: string, domain: string, region: string, capacityLimit: number, ttlMinutes: number, signal?: AbortSignal): Promise<IssuedSecretResult> {
     const res = await this.execJson<{ edge: WarpEdge; registration_token: string; expires_at: string }>(
-      this.adminArgs(["edge", "create", "--org", org, "--name", name, "--domain", domain, "--region", region, "--capacity-limit", String(capacityLimit), "--token-ttl-minutes", String(ttlMinutes)]),
+      this.adminArgs([
+        "edge",
+        "create",
+        "--org",
+        assertId(org, "organization"),
+        "--name",
+        assertMatch(name.toLowerCase(), EDGE_NAME_RE, "edge name"),
+        "--domain",
+        assertMatch(domain.toLowerCase(), DOMAIN_RE, "edge domain"),
+        "--region",
+        assertMatch(region, TOKEN_RE, "region"),
+        "--capacity-limit",
+        String(assertInt(capacityLimit, 1, 100_000, "capacity limit")),
+        "--token-ttl-minutes",
+        String(assertInt(ttlMinutes, 1, 525_600, "TTL minutes")),
+      ]),
       "warp admin edge create",
       signal,
     );
     return { kind: "edge_token", label: `Edge registration token for ${res.edge.name}`, token: res.registration_token, command: buildEdgeRegisterCommand(this.controlUrl, res.registration_token, res.edge.domain), expires_at: res.expires_at };
   }
   async mintEdgeToken(edgeId: string, ttlMinutes: number, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const res = await this.execJson<{ token: string; expires_at: string }>(this.adminArgs(["edge", "token", edgeId, "--ttl-minutes", String(ttlMinutes)]), "warp admin edge token", signal);
+    const res = await this.execJson<{ token: string; expires_at: string }>(
+      this.adminArgs(["edge", "token", "--ttl-minutes", String(assertInt(ttlMinutes, 1, 525_600, "TTL minutes")), "--", assertId(edgeId, "edge ID")]),
+      "warp admin edge token",
+      signal,
+    );
     return { kind: "edge_token", label: "Edge registration token", token: res.token, command: buildEdgeRegisterCommand(this.controlUrl, res.token, this.edgeDomain), expires_at: res.expires_at };
   }
   async deleteEdge(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["edge", "delete", id]), "warp admin edge delete", signal);
+    await this.execCmd(this.adminArgs(["edge", "delete", "--", assertId(id, "edge ID")]), "warp admin edge delete", signal);
   }
-  addDomain(org: string, domain: string, edgeId: string | null, tlsMode: WarpDomain["tls_mode"], signal?: AbortSignal) {
-    const args = ["domain", "add", "--org", org, "--domain", domain, "--tls-mode", tlsMode];
-    if (edgeId) args.push("--edge", edgeId);
+  async addDomain(org: string, domain: string, edgeId: string | null, tlsMode: WarpDomain["tls_mode"], signal?: AbortSignal) {
+    const mode = tlsMode === "acme_http01" || tlsMode === "internal_ca" ? tlsMode : "wildcard_cert";
+    const args = [
+      "domain",
+      "add",
+      "--org",
+      assertId(org, "organization"),
+      "--domain",
+      assertMatch(domain.toLowerCase(), DOMAIN_RE, "domain"),
+      "--tls-mode",
+      mode,
+    ];
+    if (edgeId) args.push("--edge", assertId(edgeId, "edge ID"));
     return this.execJson<WarpDomain>(this.adminArgs(args), "warp admin domain add", signal);
   }
   async deleteDomain(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["domain", "delete", id]), "warp admin domain delete", signal);
+    await this.execCmd(this.adminArgs(["domain", "delete", "--", assertId(id, "domain ID")]), "warp admin domain delete", signal);
   }
-  rotateInternalCa(org: string, signal?: AbortSignal) {
-    return this.execJson<InternalCa>(this.adminArgs(["ca", "rotate", "--org", org]), "warp admin ca rotate", signal);
+  async rotateInternalCa(org: string, signal?: AbortSignal) {
+    return this.execJson<InternalCa>(this.adminArgs(["ca", "rotate", "--org", assertId(org, "organization")]), "warp admin ca rotate", signal);
   }
   async createRelay(org: string | null, name: string, url: string, region: string, ttlMinutes: number, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const args = ["relay", "create", "--name", name, "--url", url, "--region", region, "--token-ttl-minutes", String(ttlMinutes)];
-    if (org) args.push("--org", org);
+    const args = [
+      "relay",
+      "create",
+      "--name",
+      assertMatch(name.toLowerCase(), EDGE_NAME_RE, "relay name"),
+      "--url",
+      assertHttpsUrl(url, "relay URL"),
+      "--region",
+      assertMatch(region, TOKEN_RE, "region"),
+      "--token-ttl-minutes",
+      String(assertInt(ttlMinutes, 1, 525_600, "TTL minutes")),
+    ];
+    if (org) args.push("--org", assertId(org, "organization"));
     const res = await this.execJson<{ relay: WarpRelay; registration_token: string; expires_at: string }>(this.adminArgs(args), "warp admin relay create", signal);
     return { kind: "relay_token", label: `Relay registration token for ${res.relay.name}`, token: res.registration_token, command: buildRelayRunCommand(this.controlUrl, res.registration_token, res.relay.url, res.relay.region), expires_at: res.expires_at };
   }
   async mintRelayToken(relayId: string, ttlMinutes: number, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const res = await this.execJson<{ token: string; expires_at: string }>(this.adminArgs(["relay", "token", relayId, "--ttl-minutes", String(ttlMinutes)]), "warp admin relay token", signal);
+    const res = await this.execJson<{ token: string; expires_at: string }>(
+      this.adminArgs(["relay", "token", "--ttl-minutes", String(assertInt(ttlMinutes, 1, 525_600, "TTL minutes")), "--", assertId(relayId, "relay ID")]),
+      "warp admin relay token",
+      signal,
+    );
     return { kind: "relay_token", label: "Relay registration token", token: res.token, command: buildRelayRunCommand(this.controlUrl, res.token, "https://relay.example", "eu-central"), expires_at: res.expires_at };
   }
   async deleteRelay(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["relay", "delete", id]), "warp admin relay delete", signal);
+    await this.execCmd(this.adminArgs(["relay", "delete", "--", assertId(id, "relay ID")]), "warp admin relay delete", signal);
   }
-  addPolicyRule(
+  async addPolicyRule(
     org: string,
     networkId: string | null,
     name: string,
@@ -1882,33 +2065,34 @@ export class LiveGateBackend implements GateBackend {
     priority: number,
     signal?: AbortSignal,
   ) {
+    const act = action === "deny" ? "deny" : "allow";
     const args = [
       "policy",
       "add",
       "--org",
-      org,
+      assertId(org, "organization"),
       "--name",
-      name,
+      assertSafeText(name, "policy name"),
       "--action",
-      action,
+      act,
       "--src",
-      src,
+      assertMatch(src, SELECTOR_RE, "source selector"),
       "--dst",
-      dst,
+      assertMatch(dst, SELECTOR_RE, "destination selector"),
       "--protocol",
-      protocol,
+      assertMatch(protocol.toLowerCase(), TOKEN_RE, "protocol"),
       "--ports",
-      ports,
+      assertMatch(ports, PORTS_RE, "ports"),
       "--priority",
-      String(priority),
+      String(assertInt(priority, 0, 100_000, "priority")),
     ];
-    if (networkId) args.push("--network", networkId);
+    if (networkId) args.push("--network", assertId(networkId, "network ID"));
     return this.execJson<WarpPolicyRule>(this.adminArgs(args), "warp admin policy add", signal);
   }
   async deletePolicyRule(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["policy", "delete", id]), "warp admin policy delete", signal);
+    await this.execCmd(this.adminArgs(["policy", "delete", "--", assertId(id, "policy ID")]), "warp admin policy delete", signal);
   }
-  addPostureDefinition(
+  async addPostureDefinition(
     org: string,
     networkId: string | null,
     name: string,
@@ -1917,69 +2101,120 @@ export class LiveGateBackend implements GateBackend {
     remediation: string,
     signal?: AbortSignal,
   ) {
+    const enf = enforcement === "monitor" || enforcement === "enforce" ? enforcement : "warn";
     const args = [
       "posture",
       "add",
       "--org",
-      org,
+      assertId(org, "organization"),
       "--name",
-      name,
+      assertSafeText(name, "posture name"),
       "--expression",
-      expression,
+      assertSafeText(expression, "posture expression"),
       "--enforcement",
-      enforcement,
+      enf,
       "--remediation",
-      remediation,
+      assertSafeText(remediation, "remediation", true),
     ];
-    if (networkId) args.push("--network", networkId);
+    if (networkId) args.push("--network", assertId(networkId, "network ID"));
     return this.execJson<PostureDefinition>(this.adminArgs(args), "warp admin posture add", signal);
   }
   async deletePostureDefinition(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["posture", "delete", id]), "warp admin posture delete", signal);
+    await this.execCmd(this.adminArgs(["posture", "delete", "--", assertId(id, "posture ID")]), "warp admin posture delete", signal);
   }
   async setPostureEnforcement(mode: PostureEnforcement, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["posture", "enforcement", "--mode", mode]), "warp admin posture enforcement", signal);
+    const enf = mode === "monitor" || mode === "enforce" ? mode : "warn";
+    await this.execCmd(this.adminArgs(["posture", "enforcement", "--mode", enf]), "warp admin posture enforcement", signal);
   }
-  addTagDefinition(org: string, name: string, description: string, autoApprove: boolean, signal?: AbortSignal) {
-    const args = ["tag", "add", "--org", org, "--name", name, "--description", description];
+  async addTagDefinition(org: string, name: string, description: string, autoApprove: boolean, signal?: AbortSignal) {
+    const args = [
+      "tag",
+      "add",
+      "--org",
+      assertId(org, "organization"),
+      "--name",
+      assertMatch(name.toLowerCase(), TAG_RE, "tag name"),
+      "--description",
+      assertSafeText(description, "description", true),
+    ];
     if (autoApprove) args.push("--auto-approve");
     return this.execJson<TagDefinition>(this.adminArgs(args), "warp admin tag add", signal);
   }
   async deleteTagDefinition(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["tag", "delete", id]), "warp admin tag delete", signal);
+    await this.execCmd(this.adminArgs(["tag", "delete", "--", assertId(id, "tag ID")]), "warp admin tag delete", signal);
   }
-  addNodeGroup(org: string, name: string, description: string, endpointIds: string[], signal?: AbortSignal) {
-    const args = ["group", "add", "--org", org, "--name", name, "--description", description];
-    for (const ep of endpointIds) args.push("--endpoint", ep);
+  async addNodeGroup(org: string, name: string, description: string, endpointIds: string[], signal?: AbortSignal) {
+    const args = [
+      "group",
+      "add",
+      "--org",
+      assertId(org, "organization"),
+      "--name",
+      assertMatch(name.toLowerCase(), TAG_RE, "group name"),
+      "--description",
+      assertSafeText(description, "description", true),
+    ];
+    for (const ep of endpointIds) args.push("--endpoint", assertId(ep, "endpoint ID"));
     return this.execJson<NodeGroup>(this.adminArgs(args), "warp admin group add", signal);
   }
   async deleteNodeGroup(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["group", "delete", id]), "warp admin group delete", signal);
+    await this.execCmd(this.adminArgs(["group", "delete", "--", assertId(id, "group ID")]), "warp admin group delete", signal);
   }
-  inviteUser(name: string, email: string, role: string, signal?: AbortSignal) {
+  async inviteUser(name: string, email: string, role: string, signal?: AbortSignal) {
     return this.execJson<WarpUser>(
-      this.adminArgs(["user", "invite", "--name", name, "--email", email, "--role", role]),
+      this.adminArgs([
+        "user",
+        "invite",
+        "--name",
+        assertSafeText(name, "user name"),
+        "--email",
+        assertMatch(email, TOKEN_RE, "email"),
+        "--role",
+        assertMatch(role, TOKEN_RE, "role"),
+      ]),
       "warp admin user invite",
       signal,
     );
   }
   async setUserRole(userId: string, role: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["user", "set-role", userId, "--role", role]), "warp admin user set-role", signal);
+    await this.execCmd(
+      this.adminArgs(["user", "set-role", "--role", assertMatch(role, TOKEN_RE, "role"), "--", assertId(userId, "user ID")]),
+      "warp admin user set-role",
+      signal,
+    );
   }
   async deleteUser(userId: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["user", "delete", userId]), "warp admin user delete", signal);
+    await this.execCmd(this.adminArgs(["user", "delete", "--", assertId(userId, "user ID")]), "warp admin user delete", signal);
   }
-  addRole(org: string, name: string, position: number, permissions: string[], signal?: AbortSignal) {
-    const args = ["role", "add", "--org", org, "--name", name, "--position", String(position)];
-    for (const perm of permissions) args.push("--permission", perm);
+  async addRole(org: string, name: string, position: number, permissions: string[], signal?: AbortSignal) {
+    const args = [
+      "role",
+      "add",
+      "--org",
+      assertId(org, "organization"),
+      "--name",
+      assertMatch(name, TOKEN_RE, "role name"),
+      "--position",
+      String(assertInt(position, 0, 100_000, "position")),
+    ];
+    for (const perm of permissions) args.push("--permission", assertMatch(perm, TOKEN_RE, "permission"));
     return this.execJson<WarpRole>(this.adminArgs(args), "warp admin role add", signal);
   }
   async deleteRole(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["role", "delete", id]), "warp admin role delete", signal);
+    await this.execCmd(this.adminArgs(["role", "delete", "--", assertId(id, "role ID")]), "warp admin role delete", signal);
   }
   async createApiKey(org: string, name: string, scopes: string[], ttlDays: number, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const args = ["api-key", "create", "--org", org, "--name", name, "--ttl-days", String(ttlDays)];
-    for (const scope of scopes) args.push("--scope", scope);
+    const args = [
+      "api-key",
+      "create",
+      "--org",
+      assertId(org, "organization"),
+      "--name",
+      assertSafeText(name, "API key name"),
+      "--ttl-days",
+      String(assertInt(ttlDays, 1, 3650, "TTL days")),
+    ];
+    for (const scope of scopes) args.push("--scope", assertMatch(scope, TOKEN_RE, "scope"));
     const res = await this.execJson<{ api_key: WarpApiKey; secret: string; expires_at?: string }>(
       this.adminArgs(args),
       "warp admin api-key create",
@@ -1994,7 +2229,7 @@ export class LiveGateBackend implements GateBackend {
     };
   }
   async revokeApiKey(id: string, signal?: AbortSignal) {
-    await this.execCmd(this.adminArgs(["api-key", "revoke", id]), "warp admin api-key revoke", signal);
+    await this.execCmd(this.adminArgs(["api-key", "revoke", "--", assertId(id, "API key ID")]), "warp admin api-key revoke", signal);
   }
   runMigrations(signal?: AbortSignal) {
     return this.execJson<MigrationResult>(this.adminArgs(["db", "migrate"]), "warp admin db migrate", signal);
@@ -2013,46 +2248,66 @@ export class LiveGateBackend implements GateBackend {
       details: { WARP_POLICY_KEY: res.policy_key_base64, WARP_POLICY_PUBKEY: res.policy_pubkey_hex, WARP_SERVICE_SECRET: res.service_secret_hex, WARP_AUDIT_HMAC_KEY: res.audit_hmac_key_hex },
     };
   }
-  verifyAudit(org: string, signal?: AbortSignal) {
-    return this.execJson<AuditVerifyResult>(this.adminArgs(["audit", "verify", "--org", org]), "warp admin audit verify", signal);
+  async verifyAudit(org: string, signal?: AbortSignal) {
+    return this.execJson<AuditVerifyResult>(this.adminArgs(["audit", "verify", "--org", assertId(org, "organization")]), "warp admin audit verify", signal);
   }
   async createP2pMesh(name: string, cidr: string, open: boolean, hostname?: string, signal?: AbortSignal): Promise<DirectMesh> {
-    const args = ["create", "--name", name, "--cidr", cidr];
+    const cleanName = assertMatch(name.toLowerCase(), NET_NAME_RE, "P2P mesh name");
+    const cleanCidr = assertCidr(cidr);
+    const args = ["create", "--name", cleanName, "--cidr", cleanCidr];
     if (open) args.push("--open");
-    if (hostname) args.push("--hostname", hostname);
+    if (hostname) args.push("--hostname", assertMatch(hostname, HOST_RE, "hostname"));
     await this.execCmd(this.clientArgs(args), "warp create", signal);
     const meshes = await this.readLocalDirectMeshes(signal);
-    return meshes.find((m) => m.name === name) ?? { id: `p2p-${name}`, name, cidr, role: "coordinator", open_join: open, local_ip: firstHostIp(cidr, 1), local_endpoint_id: "", data_plane_up: true, peers: [], pending_requests: [], invites: [], firewall_rules: [], created_at: nowIso() };
+    return meshes.find((m) => m.name === cleanName) ?? { id: `p2p-${cleanName}`, name: cleanName, cidr: cleanCidr, role: "coordinator", open_join: open, local_ip: firstHostIp(cleanCidr, 1), local_endpoint_id: "", data_plane_up: true, peers: [], pending_requests: [], invites: [], firewall_rules: [], created_at: nowIso() };
   }
   async mintP2pInvite(network: string, expires: string, reusable: boolean, requireApproval: boolean, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const args = ["invite", network, "--expires", expires];
+    const cleanNet = assertId(network, "network");
+    const cleanExp = assertMatch(expires, DURATION_RE, "expiry duration");
+    const args = ["invite", "--expires", cleanExp];
     if (reusable) args.push("--reusable");
     if (requireApproval) args.push("--require-approval");
+    args.push("--", cleanNet);
     const stdout = await this.execCmd(this.clientArgs(args), "warp invite", signal);
     const code = stdout.trim().split(/\s+/).pop() ?? stdout.trim();
-    return { kind: "p2p_invite", label: `P2P invite for ${network}`, token: code, command: buildP2pJoinCommand(code) };
+    return { kind: "p2p_invite", label: `P2P invite for ${cleanNet}`, token: code, command: buildP2pJoinCommand(code) };
   }
   async joinP2pMesh(inviteCode: string, hostname?: string, signal?: AbortSignal): Promise<DirectMesh> {
-    const args = ["join", inviteCode];
-    if (hostname) args.push("--hostname", hostname);
+    const cleanCode = assertId(inviteCode, "invite code");
+    const args = ["join"];
+    if (hostname) args.push("--hostname", assertMatch(hostname, HOST_RE, "hostname"));
+    args.push("--", cleanCode);
     await this.execCmd(this.clientArgs(args), "warp join", signal);
     const meshes = await this.readLocalDirectMeshes(signal);
     return meshes[0] ?? { id: "p2p-joined", name: "direct", cidr: "10.88.0.0/24", role: "member", open_join: false, local_ip: "", local_endpoint_id: "", data_plane_up: true, peers: [], pending_requests: [], invites: [], firewall_rules: [], created_at: nowIso() };
   }
-  async acceptP2pRequest(network: string, peerId: string, signal?: AbortSignal) { await this.execCmd(this.clientArgs(["accept", peerId, "--network", network]), "warp accept", signal); }
-  async denyP2pRequest(network: string, peerId: string, signal?: AbortSignal) { await this.execCmd(this.clientArgs(["deny", peerId, "--network", network]), "warp deny", signal); }
-  async kickP2pPeer(network: string, peerId: string, signal?: AbortSignal) { await this.execCmd(this.clientArgs(["kick", peerId, "--network", network]), "warp kick", signal); }
+  async acceptP2pRequest(network: string, peerId: string, signal?: AbortSignal) {
+    await this.execCmd(this.clientArgs(["accept", "--network", assertId(network, "network"), "--", assertId(peerId, "peer ID")]), "warp accept", signal);
+  }
+  async denyP2pRequest(network: string, peerId: string, signal?: AbortSignal) {
+    await this.execCmd(this.clientArgs(["deny", "--network", assertId(network, "network"), "--", assertId(peerId, "peer ID")]), "warp deny", signal);
+  }
+  async kickP2pPeer(network: string, peerId: string, signal?: AbortSignal) {
+    await this.execCmd(this.clientArgs(["kick", "--network", assertId(network, "network"), "--", assertId(peerId, "peer ID")]), "warp kick", signal);
+  }
   async addP2pFirewallRule(network: string, direction: "inbound" | "outbound", action: "allow" | "deny", protocol: "tcp" | "udp" | "icmp" | "any", ports: string, peer: string, signal?: AbortSignal) {
-    const args = ["firewall", "add", "--network", network, direction, action, "--protocol", protocol];
-    if (ports && ports !== "*") args.push("--port", ports);
-    if (peer && peer !== "*") args.push("--peer", peer);
+    const dir = direction === "outbound" ? "outbound" : "inbound";
+    const act = action === "deny" ? "deny" : "allow";
+    const proto = protocol === "udp" || protocol === "icmp" || protocol === "any" ? protocol : "tcp";
+    const args = ["firewall", "add", "--network", assertId(network, "network"), dir, act, "--protocol", proto];
+    if (ports && ports !== "*") args.push("--port", assertMatch(ports, PORTS_RE, "ports"));
+    if (peer && peer !== "*") args.push("--peer", assertMatch(peer, SELECTOR_RE, "peer"));
     await this.execCmd(this.clientArgs(args), "warp firewall add", signal);
   }
-  async removeP2pFirewallRule(_network: string, index: number, signal?: AbortSignal) { await this.execCmd(this.clientArgs(["firewall", "remove", String(index)]), "warp firewall remove", signal); }
+  async removeP2pFirewallRule(_network: string, index: number, signal?: AbortSignal) {
+    await this.execCmd(this.clientArgs(["firewall", "remove", "--", String(assertInt(index, 0, 100_000, "rule index"))]), "warp firewall remove", signal);
+  }
   async upgradeP2pToManaged(_network: string, targetNetworkId: string, signal?: AbortSignal): Promise<IssuedSecretResult> {
-    const tok = await this.createEnrollmentToken(targetNetworkId, 60, ["migrated-p2p"], signal);
+    const tok = await this.createEnrollmentToken(assertId(targetNetworkId, "target network ID"), 60, ["migrated-p2p"], signal);
     await this.execCmd(this.clientArgs(["upgrade-to-managed", "--control-url", this.controlUrl, "--token", tok.token]), "warp upgrade-to-managed", signal);
     return { kind: "enrollment_token", label: "Upgraded P2P mesh to managed control plane", token: tok.token, command: buildUpgradeCommand(this.controlUrl, tok.token), expires_at: tok.expires_at };
   }
-  async leaveP2pMesh(network: string, signal?: AbortSignal) { await this.execCmd(this.clientArgs(["leave", "--network", network]), "warp leave", signal); }
+  async leaveP2pMesh(network: string, signal?: AbortSignal) {
+    await this.execCmd(this.clientArgs(["leave", "--network", assertId(network, "network")]), "warp leave", signal);
+  }
 }

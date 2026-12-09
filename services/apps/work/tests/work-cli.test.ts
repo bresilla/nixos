@@ -124,11 +124,20 @@ describe("apps/work WorkCliBackend", () => {
 
       const calls = readFileSync(mock.logFile, "utf8");
       expect(calls).not.toContain("secret-work-token-value");
-      expect(calls).toContain("skill install https://git.bresilla.com/bresilla/s --all --no-pull --ref main --path skills/a --name a");
+      expect(calls).toContain("skill install --all --no-pull --ref main --path skills/a --name a -- https://git.bresilla.com/bresilla/s");
+      expect(calls).toContain("skill update --no-pull -- a");
       const envLog = readFileSync(mock.envFile, "utf8");
       expect(envLog).toContain(`SERVER=http://127.0.0.1:${server.port} HAS_TOKEN=yes`);
       expect(apiLog).toContain("GET /api/projects?summary=1");
       expect(apiLog).toContain("PATCH /api/projects/nixos/tasks/1");
+
+      await expect(backend.importSkillFromGit("--upload-pack=sh", "", "", "")).rejects.toThrow(CliError);
+      await expect(backend.importSkillFromGit("http://example.com/repo", "", "", "")).rejects.toThrow(CliError);
+      await expect(backend.importSkillFromGit("https://git.bresilla.com/bresilla/s", "-bad", "", "")).rejects.toThrow(CliError);
+      await expect(backend.importSkillFromGit("https://git.bresilla.com/bresilla/s", "a..b", "", "")).rejects.toThrow(CliError);
+      await expect(backend.importSkillFromGit("https://git.bresilla.com/bresilla/s", "", "../etc", "")).rejects.toThrow(CliError);
+      await expect(backend.importSkillFromGit("https://git.bresilla.com/bresilla/s", "", "", "-bad")).rejects.toThrow(CliError);
+      await expect(backend.refreshSkill("-bad")).rejects.toThrow(CliError);
     } finally {
       server.stop(true);
       rmSync(mock.dir, { recursive: true, force: true });

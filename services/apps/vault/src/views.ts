@@ -1,5 +1,5 @@
 import VAULT_CSS from "./vault.css" with { type: "text" };
-import { dot, escapeHtml, pill, renderPage, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
+import { dot, escapeHtml, pill, renderPage, safeHttpUrl, type Identity, type NavLink, type SiteUiAssets } from "../../../lib";
 import {
   encodePathSegments,
   folderOf,
@@ -469,14 +469,15 @@ export function renderPasswordsPage(
             : `<a href="${href}"><b>${e(leaf)}</b></a>`;
           const metaParts: string[] = [];
           if (p.username) metaParts.push(`<span>${ico("user")} ${e(p.username)}</span>`);
-          if (p.url) {
-            let host = p.url;
+          const safeUrl = safeHttpUrl(p.url);
+          if (safeUrl) {
+            let host = safeUrl;
             try {
-              host = new URL(p.url).host;
+              host = new URL(safeUrl).host;
             } catch {
-              host = p.url;
+              host = safeUrl;
             }
-            metaParts.push(`<a href="${e(p.url)}" target="_blank" rel="noreferrer noopener">${ico("link")} ${e(host)}</a>`);
+            metaParts.push(`<a href="${e(safeUrl)}" target="_blank" rel="noreferrer noopener">${ico("link")} ${e(host)}</a>`);
           }
           const attrCount = Object.keys(p.attributes ?? {}).length;
           if (attrCount > 0) metaParts.push(`<span>${attrCount} ${attrCount === 1 ? "field" : "fields"}</span>`);
@@ -593,9 +594,11 @@ export function renderPasswordDetailPage(
     ["Username", entry.username ? `<span class="v-mono">${e(entry.username)}</span>` : '<span class="mute">—</span>'],
     [
       "URL",
-      entry.url
-        ? `<a href="${e(entry.url)}" target="_blank" rel="noreferrer noopener">${e(entry.url)}</a>`
-        : '<span class="mute">—</span>',
+      safeHttpUrl(entry.url)
+        ? `<a href="${e(safeHttpUrl(entry.url))}" target="_blank" rel="noreferrer noopener">${e(safeHttpUrl(entry.url))}</a>`
+        : entry.url
+          ? `<span class="mute">${e(entry.url)}</span>`
+          : '<span class="mute">—</span>',
     ],
     ["Created", e(entry.created_at)],
     ["Updated", `${e(entry.updated_at)} (${e(relTime(entry.updated_at))})`],
@@ -731,10 +734,13 @@ export function renderPasskeysPage(
             `</form>` +
             `<form class="v-inline" method="post" action="/passkeys/level">${csrfInput(ctx.csrfToken)}` +
             `<input type="hidden" name="selector" value="${e(pk.id)}">` +
-            `<select name="level" onchange="this.form.submit()" aria-label="Level" style="height:28px;border:1px solid var(--line);border-radius:var(--v-radius-sm);background:var(--panel);color:var(--fg);font-size:var(--site-font-tiny)">` +
+            `<select name="level" data-autosubmit="1" aria-label="Level" style="height:28px;border:1px solid var(--line);border-radius:var(--v-radius-sm);background:var(--panel);color:var(--fg);font-size:var(--site-font-tiny)">` +
             ([0, 1, 2, 3] as const).map((l) => `<option value="${l}"${l === pk.level ? " selected" : ""}>L${l}</option>`).join("") +
             `</select></form>` +
-            `<a class="v-btn ghost" href="/passkeys/${encodeURIComponent(pk.id)}/export" title="Export JSON">${ico("download")}</a>` +
+            (ctx.isAdmin
+              ? `<form class="v-inline" method="post" action="/passkeys/${encodeURIComponent(pk.id)}/export">${csrfInput(ctx.csrfToken)}` +
+                `<button class="v-btn ghost" type="submit" title="Export JSON">${ico("download")}</button></form>`
+              : "") +
             (ctx.isAdmin
               ? `<form class="v-inline" method="post" action="/passkeys/delete">${csrfInput(ctx.csrfToken)}` +
                 `<input type="hidden" name="selector" value="${e(pk.id)}">` +
@@ -890,7 +896,7 @@ export function renderOpsPage(ctx: ViewContext, snap: VaultSnapshot): string {
       `<form class="v-form" method="post" action="/ops/backup">${csrfInput(ctx.csrfToken)}` +
       `<div class="v-form-grid">` +
       `<div class="v-field"><label>Vault</label><select name="kind"><option value="password">Password vault</option><option value="passkey">Passkey vault</option></select></div>` +
-      `<div class="v-field"><label>Output path</label><input name="output" required value="/var/backup/besa/vault.backup"></div>` +
+      `<div class="v-field"><label>Backup filename</label><input name="output" required pattern="[A-Za-z0-9._-]{1,120}" value="vault.backup"></div>` +
       `</div>` +
       `<div class="v-actions"><button class="v-btn" type="submit">${ico("download")}<span>Write encrypted backup</span></button></div>` +
       `</form></div></div>`

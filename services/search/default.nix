@@ -1,15 +1,16 @@
-# search.bresilla.com inside its container: searx on loopback, the page over it, the login
-# proxy in front of both, and Caddy on :8080 for the tunnel. Only signed-in people search.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.search;
   siteUi = import ../ui { inherit pkgs; };
+  searchWeb = import ../apps/search/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
   state = "/var/lib/search";
-  # Off in searx's standard profile, and answering from hive's address (tested 2026-11-27);
-  # Brave, Mojeek, Qwant, Yandex and Swisscows refuse it with a CAPTCHA or a 429.
-  extra = [ "duckduckgo" "bing" "yahoo" "bing_images" "bing news" "duckduckgo_definitions"
-            "duckduckgo_weather" "deviantart" "sepiasearch" "imdb" ];
-  # Layered over searx's own standard profile.
+  extra = [
+    "duckduckgo" "bing" "yahoo" "bing_images" "bing news" "duckduckgo_definitions"
+    "duckduckgo_weather" "deviantart" "sepiasearch" "imdb"
+  ];
   settings = (pkgs.formats.toml { }).generate "searx.toml" {
     engines = map (name: { inherit name; disabled = false; }) extra;
     general = { instance_name = "search"; enable_metrics = false; };
@@ -46,17 +47,17 @@ in
     domain = lib.mkOption { type = lib.types.str; };
     searx = lib.mkOption { type = lib.types.package; };
     own = {
-      gitea = lib.mkOption { type = lib.types.str; default = ""; description = "gitea's address on hive, for its public repositories."; };
+      gitea = lib.mkOption { type = lib.types.str; default = ""; };
       giteaHost = lib.mkOption { type = lib.types.str; default = "git.bresilla.com"; };
-      work = lib.mkOption { type = lib.types.str; default = ""; description = "work's site; its token goes in ${state}/work-token."; };
-      workAddress = lib.mkOption { type = lib.types.str; default = ""; description = "work's address on hive, for its name."; };
+      work = lib.mkOption { type = lib.types.str; default = ""; };
+      workAddress = lib.mkOption { type = lib.types.str; default = ""; };
     };
-    ollama = lib.mkOption { type = lib.types.str; default = ""; description = "Ollama for the quick answer, http://host:port."; };
+    ollama = lib.mkOption { type = lib.types.str; default = ""; };
     model = lib.mkOption { type = lib.types.str; default = "qwen3:8b"; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };
-      envFile = lib.mkOption { type = lib.types.str; description = "Holds the login proxy's client and cookie secrets."; };
+      envFile = lib.mkOption { type = lib.types.str; };
     };
   };
 
@@ -65,11 +66,12 @@ in
     users.users.search = { isSystemUser = true; uid = 952; group = "search"; home = state; };
     users.groups.search.gid = 952;
     networking.firewall.allowedTCPPorts = [ 8080 ];
-    networking.hosts = lib.mkIf (cfg.own.workAddress != "") { ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ]; };
+    networking.hosts = lib.mkIf (cfg.own.workAddress != "") {
+      ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ];
+    };
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
-    # The key searx signs image and favicon addresses with; the page signs with it too.
     systemd.services.search-secret = {
       description = "searx's signing key";
       before = [ "searx.service" "search-ui.service" ];
@@ -100,26 +102,28 @@ in
       after = [ "searx.service" ];
       wantedBy = [ "multi-user.target" ];
       environment = {
-        PYTHONPATH = "${siteUi}";
-        SEARCH_LISTEN = "127.0.0.1:8096";
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8096";
         SEARCH_ENGINE = "127.0.0.1:8095";
+        SEARCH_STATE_DIR = state;
         SEARCH_DOMAIN = cfg.domain;
+        SEARCH_ORIGIN = "https://${cfg.domain}";
         SEARCH_SECRET = "${state}/secret";
         SEARCH_GITEA = cfg.own.gitea;
         SEARCH_GITEA_HOST = cfg.own.giteaHost;
         SEARCH_WORK = cfg.own.work;
         SEARCH_CA = "${../../shared/system/pki/bresilla-root.crt}";
+        NODE_EXTRA_CA_CERTS = "${../../shared/system/pki/bresilla-root.crt}";
         SEARCH_OLLAMA = cfg.ollama;
         SEARCH_MODEL = cfg.model;
       };
       serviceConfig = sandbox // {
-        ExecStart = "${pkgs.python3.withPackages (p: [ p.tzdata ])}/bin/python3 ${./search.py}";
+        ExecStart = "${searchWeb}/bin/bresilla-search-web";
         Restart = "on-failure";
-        RestrictAddressFamilies = [ "AF_INET" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
       };
     };
 
-    # Caddy on :8080, sandboxed like the rest and without the packaged unit's capabilities.
     systemd.services.caddy.serviceConfig = {
       NoNewPrivileges = true;
       PrivateTmp = true;
@@ -128,7 +132,6 @@ in
       CapabilityBoundingSet = [ "" ];
       LockPersonality = true;
     };
-    # Every request is signed in first; searx's own proxies are reached only through it.
     services.caddy = {
       enable = true;
       virtualHosts."http://:8080".extraConfig = ''
@@ -158,7 +161,6 @@ in
       '';
     };
 
-    # It looks the provider up at start, so names must resolve; it keeps trying.
     systemd.services.oauth2-proxy = {
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];

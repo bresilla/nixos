@@ -1,11 +1,11 @@
-# Kanidm: the one login for git, cache and build, as id.bresilla.com. People and
-# groups are declared here; each site signs in through an OAuth2 client of its own.
-# Caddy in front serves Kanidm's own hooks for its look (override.css, style.js,
-# the logo) in the style of the other sites.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.id;
   siteUi = import ../ui { inherit pkgs; };
+  idWeb = import ../apps/id/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
   tls = "/var/lib/kanidm-tls";
   secrets = "/var/lib/kanidm-secrets";
   theme = pkgs.runCommand "id-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
@@ -22,41 +22,41 @@ let
 in
 {
   options.bresilla.services.id = {
-    domain = lib.mkOption { type = lib.types.str; description = "Kanidm's domain; permanent, part of every account name."; };
-    displayName = lib.mkOption { type = lib.types.str; default = "bresilla"; description = "The name every page shows."; };
-    proxy = lib.mkOption { type = lib.types.str; description = "Address of the proxy in front of it, trusted for the client's address."; };
+    domain = lib.mkOption { type = lib.types.str; };
+    displayName = lib.mkOption { type = lib.types.str; default = "bresilla"; };
+    proxy = lib.mkOption { type = lib.types.str; };
     admin = {
       name = lib.mkOption { type = lib.types.str; };
       displayName = lib.mkOption { type = lib.types.str; };
       mail = lib.mkOption { type = lib.types.str; };
+    };
+    login = {
+      client = lib.mkOption { type = lib.types.str; default = "id"; };
+      envFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
     };
   };
 
   config = {
     system.stateVersion = "26.05";
     networking.firewall.allowedTCPPorts = [ 80 ];
-    # The host's resolver listens on its own loopback, which this network can't reach.
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
-    # Kanidm only speaks TLS; Cloudflare holds the real certificate, so inside it is
-    # a self-signed one, made once.
     systemd.services.kanidm-tls = {
-      description = "Kanidm's internal certificate";
-      before = [ "kanidm.service" ];
-      # Runs every start, so a secret hive replaced reaches Kanidm too.
+      description = "Kanidm internal certificate and secrets";
+      before = [ "kanidm.service" "id-ui.service" ];
       requiredBy = [ "kanidm.service" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       script = ''
-        # The admin password, made once and kept only here; provisioning sets it.
         install -d -m 0700 -o kanidm -g kanidm ${secrets}
         for a in admin idm_admin; do
           [ -s ${secrets}/$a ] || (umask 077; ${pkgs.openssl}/bin/openssl rand -hex 24 > ${secrets}/$a)
         done
         chown kanidm:kanidm ${secrets}/admin ${secrets}/idm_admin
-        # The sites' login secrets, as hive delivered them, readable by Kanidm.
         for f in /var/lib/oidc/*; do
-          if [ -f "$f" ]; then install -m 0600 -o kanidm -g kanidm "$f" "${secrets}/$(basename "$f")"; fi
+          [ -f "$f" ] || continue
+          case "$(basename "$f")" in *.env) continue ;; esac
+          install -m 0600 -o kanidm -g kanidm "$f" "${secrets}/$(basename "$f")"
         done
         [ -s ${tls}/key.pem ] && exit 0
         mkdir -p ${tls}
@@ -77,7 +77,6 @@ in
         bindaddress = "127.0.0.1:8443";
         tls_chain = "${tls}/chain.pem";
         tls_key = "${tls}/key.pem";
-        # Caddy is the only client and adds the visitor's address.
         http_client_address_info.x-forward-for = [ "127.0.0.1" ];
         online_backup = { path = "/var/lib/kanidm/backups"; schedule = "00 03 * * *"; versions = 3; };
       };
@@ -94,7 +93,6 @@ in
       };
     };
 
-    # A one-day link where a person sets their passkey or password: `id-enroll <name>`.
     environment.systemPackages = [
       (pkgs.writeShellScriptBin "id-enroll" ''
         name=''${1:?usage: id-enroll <name>}
@@ -107,9 +105,8 @@ in
       '')
     ];
 
-    # The name every page shows, set as admin once Kanidm runs.
     systemd.services.kanidm-domain = {
-      description = "Kanidm's display name";
+      description = "Kanidm display name";
       after = [ "kanidm.service" ];
       requires = [ "kanidm.service" ];
       wantedBy = [ "multi-user.target" ];
@@ -126,11 +123,8 @@ in
       '';
     };
 
-    # Every person signs in with a passkey and nothing weaker: no password, no
-    # password with TOTP. The admin service accounts are not persons, so the
-    # provisioning above keeps working; idm_admin is the one allowed to set this.
     systemd.services.kanidm-policy = {
-      description = "Kanidm: passkeys only for people";
+      description = "Kanidm passkey minimum credential policy";
       after = [ "kanidm.service" ];
       requires = [ "kanidm.service" ];
       wantedBy = [ "multi-user.target" ];
@@ -143,22 +137,86 @@ in
       };
       script = let kanidm = "${config.services.kanidm.package}/bin/kanidm"; in ''
         KANIDM_PASSWORD=$(< ${secrets}/idm_admin) ${kanidm} login
-        ${kanidm} group account-policy enable idm_all_persons
+        ${kanidm} group account-policy enable idm_all_persons || true
         ${kanidm} group account-policy credential-type-minimum idm_all_persons passkey
       '';
     };
 
+    systemd.services.id-ui = {
+      description = "${cfg.domain} web UI";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "kanidm.service" "kanidm-tls.service" ];
+      wants = [ "kanidm.service" ];
+      environment = {
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:4181";
+        KANIDM_URL = "https://127.0.0.1:8443";
+        KANIDM_PUBLIC_ORIGIN = "https://${cfg.domain}";
+        KANIDM_NAME = "idm_admin";
+        KANIDM_PASSWORD_FILE = "${secrets}/idm_admin";
+        KANIDM_SYSADMIN_NAME = "admin";
+        KANIDM_SYSADMIN_PASSWORD_FILE = "${secrets}/admin";
+        KANIDM_ACCEPT_INVALID_CERTS = "true";
+      };
+      serviceConfig = {
+        ExecStart = "${idWeb}/bin/bresilla-id-web";
+        Restart = "on-failure";
+        RestartSec = 3;
+        User = "kanidm";
+        Group = "kanidm";
+        ReadOnlyPaths = [ secrets ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        LockPersonality = true;
+      };
+    };
+
+    systemd.services.oauth2-proxy = {
+      after = [ "kanidm.service" "caddy.service" "network-online.target" "resolvconf.service" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig.RestartSec = 5;
+    };
+
+    services.oauth2-proxy = {
+      enable = true;
+      provider = "oidc";
+      clientID = cfg.login.client;
+      keyFile = cfg.login.envFile;
+      oidcIssuerUrl = "https://${cfg.domain}/oauth2/openid/${cfg.login.client}";
+      redirectURL = "https://${cfg.domain}/_/auth/callback";
+      httpAddress = "http://127.0.0.1:4180";
+      upstream = [ "http://127.0.0.1:4181" ];
+      email.domains = [ "*" ];
+      reverseProxy = true;
+      trustedProxyIP = [ "127.0.0.1" ];
+      scope = "openid email profile";
+      cookie = { name = "_id_login"; secure = true; expire = "24h0m0s"; };
+      approvalPrompt = "auto";
+      passBasicAuth = false;
+      extraConfig = {
+        proxy-prefix = "/_/auth";
+        skip-provider-button = true;
+        whitelist-domain = cfg.domain;
+        code-challenge-method = "S256";
+        oidc-groups-claim = "id_role";
+        set-xauthrequest = true;
+        insecure-oidc-allow-unverified-email = true;
+      };
+    };
+
     services.caddy = {
       enable = true;
-      # The tunnel says who the visitor is and that they used https.
       globalConfig = ''
         servers {
           trusted_proxies static ${cfg.proxy}/32
         }
       '';
       virtualHosts."http://:80".extraConfig = let
-        # Kanidm's own hooks for its look, and the logo. Store files all carry the
-        # same date, so nothing lets Cloudflare or a browser keep an old look.
         file = path: name: ''
           handle ${path} {
             header Cache-Control no-cache
@@ -174,12 +232,36 @@ in
         ${file "/pkg/override.css" "override.css"}
         ${file "/pkg/style.js" "style.js"}
         ${file "/pkg/img/logo-square.svg" "logo.svg"}
-        handle {
+        handle /_/auth/* {
+          reverse_proxy 127.0.0.1:4180
+        }
+        handle /health {
+          reverse_proxy 127.0.0.1:4181
+        }
+        @kanidm path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /pkg/* /status /manifest.webmanifest /robots.txt
+        handle @kanidm {
           reverse_proxy https://127.0.0.1:8443 {
             transport http {
               tls_insecure_skip_verify
               tls_server_name ${cfg.domain}
             }
+          }
+        }
+        handle {
+          route {
+            request_header -X-Forwarded-User
+            request_header -X-Forwarded-Preferred-Username
+            request_header -X-Forwarded-Groups
+            request_header -X-Forwarded-Email
+            forward_auth 127.0.0.1:4180 {
+              uri /_/auth/auth
+              copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+              @out status 401
+              handle_response @out {
+                redir * /_/auth/start?rd={uri}
+              }
+            }
+            reverse_proxy 127.0.0.1:4181
           }
         }
       '';

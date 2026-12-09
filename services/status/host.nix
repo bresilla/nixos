@@ -1,7 +1,3 @@
-# status.bresilla.com on hive: what failed and what is fine on hive, nest and the dump
-# targets. Only the overlay reaches it (overlay.nix), signed in through id.bresilla.com.
-# Every five minutes hive writes its own report and takes nest's over the direct link;
-# the container reads them, and edits dump's target list.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.server.status;
@@ -9,7 +5,6 @@ let
   hostAddress = "10.231.8.1";
   address = "10.231.8.2";
   reports = "/var/lib/status";
-  # The page's own user inside its container (uid 950), as hive sees it: it owns the target list.
   dumpOwner = config.bresilla.server.idBase + 950;
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
@@ -18,7 +13,6 @@ let
     runtimeInputs = with pkgs; [ systemd jq coreutils util-linux openssl findutils gawk gnused gnugrep btrfs-progs smartmontools sqlite curl ];
     text = builtins.readFile ./collect.sh;
   };
-  # Each site as it is served: the overlay's from their containers, the rest from outside.
   certs = [
     "vault.bresilla.com=10.231.5.2:443"
     "cert.bresilla.com=10.231.6.2:8443"
@@ -33,7 +27,6 @@ let
     "work.bresilla.com=10.231.11.2:443"
   ];
   roots = [ "bresilla-root=${pki}/bresilla-root.crt" "bresilla-intermediate=${pki}/bresilla-intermediate.crt" ];
-  # A report, taken only when it is whole; an old one shows its age on the page.
   fetchFrom = url: file: ''
     if curl -sf --max-time 30 ${url} -o ${reports}/${file}.new && jq -e .at ${reports}/${file}.new > /dev/null; then
       chmod 0644 ${reports}/${file}.new && mv ${reports}/${file}.new ${reports}/${file}
@@ -41,7 +34,6 @@ let
     rm -f ${reports}/${file}.new
   '';
   fetch = name: fetchFrom "http://nest.link:9101/${name}" name;
-  # One line per hour of every size, kept 90 days, for the page's growth charts.
   history = pkgs.writeText "status-history.jq" ''
     def by(k; v): map({(k): v}) | add // {};
     {at: now | floor,
@@ -54,14 +46,15 @@ let
      containers: ($hs.container_disk // [] | by(.name; .size))}
   '';
 in {
-  options.bresilla.server.status.enable = lib.mkEnableOption "the status page, status.bresilla.com";
+  options.bresilla.server.status.enable = lib.mkEnableOption "status.bresilla.com";
+
   config = lib.mkIf cfg.enable {
+
     bresilla.server.containers = [ "status" ];
     bresilla.server.overlay.sites.${domain} = "${address}:443";
     networking.nat = { enable = true; internalInterfaces = [ "ve-status" ]; };
     bresilla.server.containerNet.status = { host = hostAddress; local = address; };
     systemd.tmpfiles.rules = [ "d ${reports} 0755 root root -" "d /var/lib/dump 0755 ${toString dumpOwner} ${toString dumpOwner} -" ];
-
 
     systemd.services.status-collect = {
       description = "Write hive's report and fetch nest's, for ${domain}";
@@ -86,8 +79,6 @@ in {
       timerConfig = { OnBootSec = "1min"; OnUnitActiveSec = "5min"; };
     };
 
-    # Every 30 s, the parts that change by the minute: units, containers, timers, load.
-    # Quiet in the journal unless something goes wrong.
     systemd.services.status-live = {
       description = "Write hive's live state and fetch nest's, for ${domain}";
       serviceConfig = { Type = "oneshot"; Nice = 5; TimeoutStartSec = "25s"; LogLevelMax = "notice"; };
@@ -103,7 +94,6 @@ in {
       timerConfig = { OnBootSec = "30s"; OnUnitActiveSec = "30s"; AccuracySec = "1s"; };
     };
 
-    # Hourly at :20, once nest has measured its shares: each container's disk, nest's sizes, a line of history.
     systemd.services.status-sizes = {
       description = "Measure disk use for ${domain} and keep its history";
       after = [ "status-collect.service" ];
@@ -131,7 +121,6 @@ in {
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       bindMounts.${reports} = { hostPath = reports; isReadOnly = true; };
-      # The dump target list, which the page edits (as uid 950 inside, ${toString dumpOwner} here).
       bindMounts."/var/lib/dump" = { hostPath = "/var/lib/dump"; isReadOnly = false; };
       config = {
         imports = [ ./. ];

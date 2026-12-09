@@ -1,13 +1,11 @@
-# innernet's coordinating servers and net.bresilla.com, their page. Every network
-# is skynet<n>, its interface named the same, on a port of its own. The page
-# listens only inside the networks (and, for the CA's check, on the link to hive);
-# signing in goes through id.bresilla.com.
-# Each database is innernet's own; after every change it is encrypted to the backup
-# recipients, which hive copies to nest and out for gopass (README.md).
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.net;
   siteUi = import ../ui { inherit pkgs; };
+  netWeb = import ../apps/net/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
   server = "${pkgs.innernet}/bin/innernet-server";
   sqlite = "${pkgs.sqlite}/bin/sqlite3";
   encrypt = lib.concatMapStringsSep " " (r: "-r ${lib.escapeShellArg r}") cfg.backup.recipients;
@@ -15,38 +13,26 @@ let
   perNetwork = f: lib.mkMerge (lib.mapAttrsToList f cfg.networks);
   network = lib.types.submodule {
     options = {
-      cidr = lib.mkOption { type = lib.types.str; description = "The whole network's range; the server takes its first address."; };
-      endpoint = lib.mkOption { type = lib.types.str; description = "host:port every peer reaches this network's server at."; };
-      port = lib.mkOption { type = lib.types.port; description = "Its WireGuard port, and its API's inside."; };
-      groups = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
-        default = { };
-        description = "Groups made with the network, name to range; the page changes them afterwards.";
-      };
-      access = lib.mkOption {
-        type = lib.types.listOf (lib.types.listOf lib.types.str);
-        default = [ ];
-        description = "Pairs of groups that reach each other, set with the network; the page changes them afterwards.";
-      };
+      cidr = lib.mkOption { type = lib.types.str; };
+      endpoint = lib.mkOption { type = lib.types.str; };
+      port = lib.mkOption { type = lib.types.port; };
+      groups = lib.mkOption { type = lib.types.attrsOf lib.types.str; default = { }; };
+      access = lib.mkOption { type = lib.types.listOf (lib.types.listOf lib.types.str); default = [ ]; };
     };
   };
 in
 {
   options.bresilla.services.net = {
-    networks = lib.mkOption {
-      type = lib.types.attrsOf network;
-      description = "The networks, named skynet0, skynet1, …; each is also its interface's name.";
-    };
-    domain = lib.mkOption { type = lib.types.str; description = "The page's name, resolved only inside."; };
+    networks = lib.mkOption { type = lib.types.attrsOf network; };
+    domain = lib.mkOption { type = lib.types.str; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };
-      envFile = lib.mkOption { type = lib.types.str; description = "Holds the login proxy's client and cookie secrets."; };
-      adminClaim = lib.mkOption { type = lib.types.str; description = "Claim whose value \"admin\" lets a user in."; };
+      envFile = lib.mkOption { type = lib.types.str; };
+      adminClaim = lib.mkOption { type = lib.types.str; };
     };
     ca = lib.mkOption {
       default = null;
-      description = "The CA Caddy gets the certificate from over ACME; without it, Caddy's own internal one.";
       type = lib.types.nullOr (lib.types.submodule {
         options.directory = lib.mkOption { type = lib.types.str; };
         options.root = lib.mkOption { type = lib.types.path; };
@@ -54,24 +40,19 @@ in
         options.address = lib.mkOption { type = lib.types.str; };
       });
     };
-    backup.recipients = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      description = "age recipients the servers' keys and databases are encrypted to, as gopass's.";
-    };
+    backup.recipients = lib.mkOption { type = lib.types.listOf lib.types.str; };
   };
 
   config = lib.mkMerge [ {
-    assertions = [ {
+    assertions = [{
       assertion = lib.all (n: builtins.match "skynet[0-9]+" n != null) names;
       message = "innernet networks are named skynet0, skynet1, …; got ${toString names}";
-    } ];
+    }];
     system.stateVersion = "26.05";
     environment.systemPackages = [ pkgs.innernet pkgs.wireguard-tools pkgs.sqlite ];
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
-
-    # Peers reach the page and coordinator API over their enrolled interface.
     networking.nftables.enable = true;
     networking.firewall = {
       allowedUDPPorts = lib.mapAttrsToList (_: n: n.port) cfg.networks;
@@ -84,8 +65,6 @@ in
     conf = "/etc/innernet-server/${net}.conf";
     backup = "/var/lib/net-backup/${net}";
   in {
-    # Made once: the network, its first groups and their access. Never again, so a
-    # restored database is kept as it is.
     services."innernet-${net}-init" = {
       description = "Create innernet network ${net}";
       before = [ "innernet-server-${net}.service" ];
@@ -112,15 +91,12 @@ in
       wantedBy = [ "multi-user.target" ];
       environment.RUST_LOG = "info";
       serviceConfig = {
-        # /etc/hosts belongs to NixOS.
         ExecStart = "${server} serve ${net} --no-write-hosts";
         Restart = "always";
         RestartSec = 1;
       };
     };
 
-    # After every change worth keeping: the database without the peers' ever-changing
-    # endpoints, and the server's config, each encrypted only when it differs.
     services."net-backup-${net}" = {
       description = "Encrypted copy of ${net}'s key and database";
       after = [ "innernet-${net}-init.service" ];
@@ -163,20 +139,26 @@ in
       wantedBy = [ "multi-user.target" ];
       path = [ pkgs.innernet pkgs.wireguard-tools ];
       environment = {
-        PYTHONPATH = "${siteUi}";
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8092";
         NET_NAMES = toString names;
         NET_SERVER = server;
         NET_WG = "${pkgs.wireguard-tools}/bin/wg";
-        NET_LISTEN = "127.0.0.1:8092";
+        NET_DATA = "/var/lib/innernet-server";
+        NET_CONFIG_DIR = "/etc/innernet-server";
+        NET_BACKUP_DIR = "/var/lib/net-backup";
+        NET_ORIGIN = "https://${cfg.domain}";
+        HOME = "/tmp";
       };
       serviceConfig = {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./net.py}";
+        ExecStart = "${netWeb}/bin/bresilla-net-web";
         Restart = "on-failure";
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [ "/var/lib/innernet-server" "/etc/innernet-server" ];
+        ReadOnlyPaths = [ "-/var/lib/net-backup" ];
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
         RestrictAddressFamilies = [ "AF_UNIX" "AF_NETLINK" "AF_INET" "AF_INET6" ];
         LockPersonality = true;
@@ -188,7 +170,6 @@ in
       globalConfig = "auto_https disable_redirects";
       virtualHosts."${cfg.domain}:443".extraConfig = ''
         ${if cfg.ca == null then "tls internal" else ''
-        # A one-day certificate from bresilla's CA; it checks this very port (TLS-ALPN).
         tls {
           issuer acme {
             dir ${cfg.ca.directory}
@@ -200,8 +181,6 @@ in
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
-        # Signed in or off to id.bresilla.com; the name and role come only from the proxy.
-        # route keeps this order: stripping after forward_auth would drop its headers.
         handle {
           route {
             request_header -X-Forwarded-User

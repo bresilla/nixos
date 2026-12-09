@@ -59,6 +59,5 @@ writeFileSync(join(out, "header.html"), HEADER_MARKUP + "\n");
 writeFileSync(join(out, "theme.js"), themeJs);
 writeFileSync(join(out, "logo.svg"), logoSvg);
 writeFileSync(join(out, "logo-black.svg"), logoBlackSvg);
-writeFileSync(join(out, "site_ui.py"), readFileSync(join(root, "site_ui.py"), "utf8"));
 writeFileSync(join(out, "site-ui.ts"), readFileSync(join(root, "src", "site-ui.ts"), "utf8"));
 writeFileSync(join(out, "tokens.ts"), readFileSync(join(root, "src", "tokens.ts"), "utf8"));

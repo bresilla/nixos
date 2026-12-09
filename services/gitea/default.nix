@@ -1,110 +1,52 @@
-# Gitea with a branded theme and a nightly backup, for a NixOS container. The host adds
-# the container and its storage at /srv/gitea.
+# Container module for git.bresilla.com: Gitea protocol backend + Bun web UI.
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.services.gitea;
   gitea = config.services.gitea;
   siteUi = import ../ui { inherit pkgs; };
-  # The places templates.patch opens in gitea's pages for the add-ons' markup.
-  hooks = [ "repo_settings_menu" "repo_settings_panels" "owner_settings" "clone_tabs" "clone_panels" "profile_rows" ];
-  # Overrides of gitea's own templates and assets, plus PNG icons from the SVG logo.
-  custom = pkgs.runCommand "gitea-custom" { nativeBuildInputs = [ pkgs.librsvg ]; } ''
-    cp -r ${./templates} templates
-    mkdir -p public/assets/img
-    chmod -R u+w templates public${lib.optionalString (cfg.footers != [ ]) "\n    cat ${lib.concatMapStringsSep " " (f: "${f}") cfg.footers} > templates/custom/footer.tmpl"}
-    # The running version's own templates, patched: a change upstream that the patch no
-    # longer fits stops the build here instead of breaking a page.
-    for f in $(sed -n 's|^+++ b/||p' ${./templates.patch}); do
-      install -Dm644 ${gitea.package.src}/templates/$f templates/$f
-    done
-    patch --fuzz=0 --no-backup-if-mismatch -p1 -d templates < ${./templates.patch}
-    ${lib.concatMapStrings (h: "cat ${lib.concatMapStringsSep " " (f: "${f}") (cfg.parts.${h} or [ ])} /dev/null > templates/custom/${h}.tmpl\n    ") hooks}
-    img=public/assets/img
-    install -Dm644 ${./book/book.css} public/assets/css/repo-book.css
-    install -Dm644 ${./book/book.js} public/assets/js/repo-book.js
-    cp ${siteUi}/logo-black.svg $img/logo.svg
-    sed -n '/^@media (max-width: 767.98px) {$/,/^}$/p' ${gitea.package.src}/web_src/css/modules/navbar.css > navbar-compact.css
-    substituteInPlace navbar-compact.css --replace-fail '@media (max-width: 767.98px)' '@container git-navbar (max-width: 767.98px)'
-    substituteInPlace templates/custom/header.tmpl \
-      --replace-fail @SITE_SCRIPT@ "$(cat ${siteUi}/theme.js)" \
-      --replace-fail @SITE_STYLE@ "$(cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/palette.css)" \
-      --replace-fail @GITEA_STYLE@ "$(cat navbar-compact.css ${./theme.css} ${../../packages/shared/gitea-repo-tabs.css})"
-    cp $img/logo.svg $img/favicon.svg
-    rsvg-convert -w 512 $img/logo.svg -o $img/logo.png
-    rsvg-convert -w 180 $img/logo.svg -o $img/apple-touch-icon.png
-    rsvg-convert -w 64 $img/logo.svg -o $img/favicon.png
-    # Gitea reads a custom locale file instead of its own, so it is its own with ours on top.
-    mkdir -p options/locale
-    ${pkgs.jq}/bin/jq -s '.[0] * .[1]' ${gitea.package.src}/options/locale/locale_en-US.json \
-      ${./locale_en-US.json} > options/locale/locale_en-US.json
-    mkdir $out && mv templates public options $out/
-  '';
+  gitWeb = import ../apps/git/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+    gitea = gitea.package;
+    radicle = if cfg.radicle.enable then cfg.radicle.package else null;
+  };
+  giteaCli = "${gitea.package}/bin/gitea --config ${gitea.customDir}/conf/app.ini";
+  uiBot = "/var/lib/git-ui-bot";
+  uiBotUser = "git-ui";
 in {
   imports = [ ./radicle ./mirror ];
 
   options.bresilla.services.gitea = {
-    footers = lib.mkOption {
-      type = lib.types.listOf lib.types.path;
-      default = [ ];
-      internal = true;
-      description = "Pieces of the page footer the add-ons bring, joined into custom/footer.tmpl.";
-    };
-    parts = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.listOf lib.types.path);
-      default = { };
-      internal = true;
-      description = "Markup the add-ons bring for the places templates.patch opens, by name; each joined into custom/<name>.tmpl.";
-    };
-    domain = lib.mkOption {
-      type = lib.types.str;
-      description = "The public domain of the forge.";
-    };
-    appName = lib.mkOption {
-      type = lib.types.str;
-      description = "The name shown across the site.";
-    };
-    uid = lib.mkOption {
-      type = lib.types.int;
-      description = "Fixed gitea user, so files on shared storage keep their owner.";
-    };
-    proxy = lib.mkOption {
-      type = lib.types.str;
-      description = "Address of the proxy in front of it, trusted for the client's address.";
-    };
+    domain = lib.mkOption { type = lib.types.str; };
+    appName = lib.mkOption { type = lib.types.str; };
+    uid = lib.mkOption { type = lib.types.int; };
+    proxy = lib.mkOption { type = lib.types.str; };
     login = lib.mkOption {
       default = null;
-      description = "Sign-in through an OpenID Connect provider such as id.bresilla.com.";
       type = lib.types.nullOr (lib.types.submodule {
         options = {
-          name = lib.mkOption { type = lib.types.str; description = "Login source name; part of the callback URL."; };
-          discovery = lib.mkOption { type = lib.types.str; description = "The provider's openid-configuration URL."; };
+          name = lib.mkOption { type = lib.types.str; };
+          discovery = lib.mkOption { type = lib.types.str; };
+          issuer = lib.mkOption { type = lib.types.str; };
           client = lib.mkOption { type = lib.types.str; };
           secretFile = lib.mkOption { type = lib.types.str; };
-          adminClaim = lib.mkOption { type = lib.types.str; description = "Claim whose value \"admin\" makes a gitea admin."; };
+          proxyEnvFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
+          adminClaim = lib.mkOption { type = lib.types.str; };
         };
       });
     };
   };
 
   config = {
-    # The settings-menu pages the add-ons register with, ahead of their own pieces.
-    bresilla.services.gitea.footers = lib.mkBefore [ ./settings-tabs.tmpl ./sidebar.tmpl ./title.tmpl ];
-    systemd.tmpfiles.rules = [
-      "L+ ${gitea.customDir}/templates - - - - ${custom}/templates"
-      "L+ ${gitea.customDir}/public - - - - ${custom}/public"
-      "L+ ${gitea.customDir}/options - - - - ${custom}/options"
-    ];
-    systemd.services.gitea.restartTriggers = [ custom ];
     system.stateVersion = "26.05";
     networking.firewall.enable = false;
-    # The host's resolver listens on its own loopback, which this network can't reach.
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     users.users.gitea.uid = cfg.uid;
     users.groups.gitea.gid = cfg.uid;
-    # The unit only unlocks repos and LFS; attachments sit beside them.
     systemd.services.gitea.serviceConfig.ReadWritePaths = [ "/srv/gitea" ];
+
     services.gitea = {
       enable = true;
       inherit (cfg) appName;
@@ -112,25 +54,16 @@ in {
       repositoryRoot = "/srv/gitea/repositories";
       lfs = { enable = true; contentDir = "/srv/gitea/lfs"; };
       settings = {
-        # The mirror add-on replaces gitea's own push and pull mirrors.
         mirror.ENABLED = false;
         server = {
           ROOT_URL = "https://${cfg.domain}/";
-          # Only Caddy reaches it; the tunnel comes in there.
           HTTP_ADDR = "127.0.0.1";
           HTTP_PORT = 3000;
           START_SSH_SERVER = true;
-          # Clone URLs use port 22; the host forwards it to 2222.
           SSH_DOMAIN = cfg.domain;
           SSH_PORT = 22;
           SSH_LISTEN_PORT = 2222;
         };
-        # Accounts come only from the login provider (who may sign in is decided
-        # there), and link to an existing one by username. As on cache and build,
-        # anyone may look and clone what is public; signing in goes straight to the
-        # provider, no other way in is offered: no password form, no password over
-        # HTTP basic auth (tokens still work), no gitea passkeys. The local admin is
-        # reachable only through `gitea admin` on the host, for when the provider is down.
         service = if cfg.login == null then { DISABLE_REGISTRATION = true; } else {
           DISABLE_REGISTRATION = false;
           ALLOW_ONLY_EXTERNAL_REGISTRATION = true;
@@ -145,9 +78,7 @@ in {
           ACCOUNT_LINKING = "auto";
           UPDATE_AVATAR = false;
         };
-        # Follows the OS light/dark setting, which the logo and accent also follow.
         ui = { DEFAULT_THEME = "gitea-auto"; THEMES = "gitea-auto"; };
-        # Repositories are what is public: no list of accounts, no API browser.
         "service.explore".DISABLE_USERS_PAGE = true;
         api.ENABLE_SWAGGER = false;
         attachment.PATH = "/srv/gitea/attachments";
@@ -155,28 +86,8 @@ in {
       };
     };
 
-    # In front for the headers gitea cannot send itself; it passes the visitor's
-    # address on, which gitea trusts from loopback.
-    services.caddy = {
-      enable = true;
-      globalConfig = ''
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
-        }
-      '';
-      virtualHosts."http://:80".extraConfig = ''
-        ${import ../headers.nix}
-        # The tunnel hands over plain HTTP, but visitors came in over HTTPS.
-        reverse_proxy 127.0.0.1:3000 {
-          header_up X-Forwarded-Proto https
-        }
-      '';
-    };
-
-    # The login source in gitea's database, kept as declared here on every start.
     systemd.services.gitea-login = lib.mkIf (cfg.login != null) {
       description = "Sign-in through ${cfg.login.name}";
-      # It fetches the provider's configuration, so it needs names resolving first.
       after = [ "gitea.service" "network-online.target" "resolvconf.service" ];
       wants = [ "network-online.target" ];
       requires = [ "gitea.service" ];
@@ -202,10 +113,206 @@ in {
       '';
     };
 
-    # Nightly database copy next to the repos; 3 days kept, snapshots keep more.
+    # Admin API bot account used by bresilla-git-web for Sudo loopback calls.
+    systemd.services.git-ui-bot = {
+      description = "Gitea API token for git web UI";
+      after = [ "gitea.service" ];
+      requires = [ "gitea.service" ];
+      wantedBy = [ "multi-user.target" ];
+      environment.GITEA_WORK_DIR = gitea.stateDir;
+      path = [ pkgs.gawk pkgs.gnugrep pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = gitea.user;
+        Group = gitea.group;
+        StateDirectory = "git-ui-bot";
+        StateDirectoryMode = "0700";
+        ReadWritePaths = [ gitea.stateDir (dirOf gitea.database.path) ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictSUIDSGID = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        LockPersonality = true;
+        CapabilityBoundingSet = "";
+        SystemCallArchitectures = "native";
+        UMask = "0077";
+      };
+      script = ''
+        token=${uiBot}/token
+        [ -s "$token" ] && exit 0
+        if ! ${giteaCli} admin user list | awk 'NR > 1 { print tolower($2) }' | grep -qxF ${uiBotUser}; then
+          ${giteaCli} admin user create --username ${uiBotUser} --random-password --admin \
+            --email ${uiBotUser}@noreply.${cfg.domain} --must-change-password=false >/dev/null
+        fi
+        ${giteaCli} admin user generate-access-token --username ${uiBotUser} --raw \
+          --token-name "git-ui-$(date +%s)" --scopes all > "$token.new"
+        mv "$token.new" "$token"
+      '';
+    };
+
+    systemd.services.git-ui = {
+      description = "${cfg.domain} web UI";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "gitea.service" "git-ui-bot.service" ];
+      wants = [ "gitea.service" "git-ui-bot.service" ];
+      environment = {
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8096";
+        GITEA_DB = gitea.database.path;
+        GIT_REPOS_DIR = gitea.repositoryRoot;
+        GITEA_API = "http://127.0.0.1:3000";
+        GITEA_TOKEN_FILE = "${uiBot}/token";
+        GITEA_CONFIG = "${gitea.customDir}/conf/app.ini";
+        GITEA_WORK_DIR = gitea.stateDir;
+        GITEA_BACKUPS_DIR = "/srv/gitea/backups";
+        GIT_DOMAIN = cfg.domain;
+        GIT_SSH_DOMAIN = cfg.domain;
+        MIRROR_CONFIG = "/var/lib/git-mirror-config";
+        MIRROR_STATE = "/var/lib/git-mirror";
+        RADICLE_SYNC_STATE = "/var/lib/radicle-sync";
+        RADICLE_ALIAS = if cfg.radicle.enable then cfg.radicle.alias else "bresilla";
+      } // lib.optionalAttrs cfg.mirror.enable {
+        MIRROR_KNOWN_HOSTS = cfg.mirror.knownHostsFile;
+      } // lib.optionalAttrs (cfg.radicle.enable && cfg.radicle.bridge.ci != null) {
+        GIT_CI_URL = cfg.radicle.bridge.ci;
+      };
+      serviceConfig = {
+        ExecStart = "${gitWeb}/bin/bresilla-git-web";
+        Restart = "on-failure";
+        RestartSec = 3;
+        User = gitea.user;
+        Group = gitea.group;
+        SupplementaryGroups =
+          lib.optional cfg.mirror.enable "git-mirror"
+          ++ lib.optional cfg.radicle.enable "radicle";
+        ReadWritePaths = [
+          gitea.stateDir
+          (dirOf gitea.database.path)
+          uiBot
+        ]
+        ++ lib.optional cfg.mirror.enable "/var/lib/git-mirror-config"
+        ++ lib.optional cfg.radicle.enable "/var/lib/radicle-sync";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        LockPersonality = true;
+        UMask = "0002";
+      };
+    };
+
+    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      after = [ "network-online.target" "resolvconf.service" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig.RestartSec = 5;
+    };
+
+    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
+      enable = true;
+      provider = "oidc";
+      clientID = cfg.login.client;
+      keyFile = cfg.login.proxyEnvFile;
+      oidcIssuerUrl = cfg.login.issuer;
+      redirectURL = "https://${cfg.domain}/oauth2/callback";
+      httpAddress = "http://127.0.0.1:4180";
+      upstream = [ "http://127.0.0.1:8096" ];
+      email.domains = [ "*" ];
+      reverseProxy = true;
+      trustedProxyIP = [ "127.0.0.1" ];
+      scope = "openid email profile";
+      cookie = { name = "_git_login"; secure = true; expire = "24h0m0s"; };
+      approvalPrompt = "auto";
+      passBasicAuth = false;
+      extraConfig = {
+        skip-provider-button = true;
+        whitelist-domain = cfg.domain;
+        code-challenge-method = "S256";
+        oidc-groups-claim = cfg.login.adminClaim;
+        set-xauthrequest = true;
+        insecure-oidc-allow-unverified-email = true;
+      };
+    };
+
+    services.caddy = {
+      enable = true;
+      globalConfig = ''
+        servers {
+          trusted_proxies static ${cfg.proxy}/32
+        }
+      '';
+      virtualHosts."http://:80".extraConfig = ''
+        ${import ../headers.nix}
+        ${lib.optionalString (cfg.login != null) ''
+        handle /oauth2/* {
+          reverse_proxy 127.0.0.1:4180
+        }
+        ''}
+        handle /health {
+          reverse_proxy 127.0.0.1:8096
+        }
+        @giteaDirect path /api/v1 /api/v1/* /api/packages/* /api/actions/* /user/oauth2/* /login/oauth/* /attachments/* /avatars/* /repo-avatars/* *.git *.git/* */info/refs */git-upload-pack */git-receive-pack */info/lfs/*
+        handle @giteaDirect {
+          reverse_proxy 127.0.0.1:3000 {
+            header_up X-Forwarded-Proto https
+          }
+        }
+        ${lib.optionalString cfg.mirror.enable ''
+        handle_path /-/mirror/* {
+          root * /var/lib/git-mirror/public
+          header Cache-Control "no-cache"
+          try_files {path} /none.json
+          file_server
+        }
+        ''}
+        ${lib.optionalString cfg.radicle.enable ''
+        handle_path /-/radicle/@/* {
+          root * /var/lib/radicle-sync/users
+          header Cache-Control "no-cache"
+          try_files {path} /none.json
+          file_server
+        }
+        @radicleJson path_regexp ^/-/radicle/.+\.json$
+        handle @radicleJson {
+          uri strip_prefix /-/radicle
+          root * /var/lib/radicle-sync/public
+          header Cache-Control "no-cache"
+          try_files {path} /none.json
+          file_server
+        }
+        ''}
+        handle {
+          route {
+            request_header -X-Forwarded-User
+            request_header -X-Forwarded-Preferred-Username
+            request_header -X-Forwarded-Groups
+            request_header -X-Forwarded-Email
+            ${lib.optionalString (cfg.login != null) ''
+            forward_auth 127.0.0.1:4180 {
+              uri /oauth2/auth
+              copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+              @out status 401
+              handle_response @out {
+              }
+            }
+            ''}
+            reverse_proxy 127.0.0.1:8096
+          }
+        }
+      '';
+    };
+
     systemd.services.gitea-backup = {
-      # Confined like gitea itself: it only reads the database and writes the backup.
-      # app.ini and its secrets go out through keep, encrypted.
       serviceConfig = {
         Type = "oneshot";
         User = gitea.user;

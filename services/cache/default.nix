@@ -1,26 +1,23 @@
-# Attic with its web page, nightly backup and pin-aware cleanup, as one service for a
-# NixOS container. The host adds the container, its storage at /srv/attic and its proxy.
 { config, lib, pkgs, ... }:
-
 let
   cfg = config.bresilla.services.cache;
   siteUi = import ../ui { inherit pkgs; };
-  # Databases and pins on the container own disk; chunks on /srv/attic.
+  cacheWeb = import ../apps/cache/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
   dir = "/var/lib/atticd";
   storage = "/srv/attic/storage";
-  # The service's own command line, switched to a single garbage-collection pass.
   gcOnce = let
     cmd = builtins.replaceStrings [ "--mode ${config.services.atticd.mode}" ]
       [ "--mode garbage-collector-once" ] config.systemd.services.atticd.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
-    "attic-gc: could not derive a garbage-collection command from atticd's ExecStart"; cmd;
-  # The same config file for atticadm, which mints tokens.
+    "attic-gc: could not derive garbage-collection command from atticd ExecStart"; cmd;
   atticadm = let
-    cmd = builtins.replaceStrings [ "/bin/atticd " "--mode ${config.services.atticd.mode}" ]
-      [ "/bin/atticadm " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
-  in assert lib.assertMsg (lib.hasInfix "/bin/atticadm -f " cmd)
-    "cache-ui: could not derive an atticadm command from atticd's ExecStart"; cmd;
-  # The same confinement atticd ships with, for the units around it.
+    cmd = builtins.replaceStrings [ "/bin/attic serve " "--mode ${config.services.atticd.mode}" ]
+      [ "/bin/attic admin " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
+  in assert lib.assertMsg (lib.hasInfix "/bin/attic admin -f " cmd)
+    "cache-ui: could not derive attic admin command from atticd ExecStart"; cmd;
   sandbox = {
     NoNewPrivileges = true;
     PrivateTmp = true;
@@ -46,68 +43,47 @@ let
     SystemCallFilter = [ "@system-service" "~@privileged" ];
     UMask = "0077";
   };
-  uiEnv = {
-    PYTHONPATH = "${siteUi}";
-    CACHE_DB = "${dir}/server.db";
-    CACHE_UI_DB = "${dir}/ui.db";
-    CACHE_URL = cfg.url;
-    CACHE_PINS_FILE = "${dir}/pins.json";
-    CACHE_LISTEN = "127.0.0.1:8082";
-    CACHE_API = "http://127.0.0.1:8081";
-    CACHE_ATTICADM = atticadm;
-    CACHE_GC = gcOnce;
-  };
 in {
   options.bresilla.services.cache = {
-    url = lib.mkOption {
-      type = lib.types.str;
-      description = "The public URL of the cache.";
-    };
-    proxy = lib.mkOption {
-      type = lib.types.str;
-      description = "Address of the proxy in front of it, trusted for the client scheme.";
-    };
-    uid = lib.mkOption {
-      type = lib.types.int;
-      description = "Fixed atticd user, so files on shared storage keep their owner.";
-    };
+    url = lib.mkOption { type = lib.types.str; };
+    proxy = lib.mkOption { type = lib.types.str; };
+    uid = lib.mkOption { type = lib.types.int; };
     login = lib.mkOption {
       default = null;
-      description = "Sign-in to the page through an OpenID Connect provider, by a login proxy.";
       type = lib.types.nullOr (lib.types.submodule {
         options = {
           issuer = lib.mkOption { type = lib.types.str; };
           client = lib.mkOption { type = lib.types.str; };
-          envFile = lib.mkOption { type = lib.types.str; description = "OAUTH2_PROXY_CLIENT_SECRET and _COOKIE_SECRET."; };
-          adminClaim = lib.mkOption { type = lib.types.str; description = "Claim whose value \"admin\" lets a user change things."; };
+          envFile = lib.mkOption { type = lib.types.str; };
+          adminClaim = lib.mkOption { type = lib.types.str; };
         };
       });
     };
   };
 
   config = {
-    # Attic binary cache; the signing secret lives only in the container's
-    # /var/lib/atticd.env, never in git.
     services.atticd = {
       enable = true;
       environmentFile = "/var/lib/atticd.env";
       settings = {
         listen = "127.0.0.1:8081";
-        # No api-endpoint: clients would switch every upload to it, so pushes over
-        # NetBird would still go through Cloudflare and its 100 MB cap.
         database.url = "sqlite://${dir}/server.db?mode=rwc";
         storage = { type = "local"; path = storage; };
+        chunking = {
+          nar-size-threshold = 65536;
+          min-size = 16384;
+          avg-size = 65536;
+          max-size = 262144;
+        };
       };
     };
 
-    # A fixed user, so chunk files keep their owner across rebuilds.
     users.users.atticd = { isSystemUser = true; inherit (cfg) uid; group = "atticd"; home = dir; };
     users.groups.atticd.gid = cfg.uid;
     systemd.services.atticd = {
       serviceConfig = {
         DynamicUser = lib.mkForce false;
         ReadWritePaths = [ dir storage ];
-        # The local directory as root; on shared storage only atticd may write.
         ExecStartPre = [
           "+${pkgs.coreutils}/bin/install -d -o atticd -g atticd -m 0750 ${dir}"
           "${pkgs.coreutils}/bin/mkdir -p ${storage}"
@@ -116,9 +92,7 @@ in {
       unitConfig.RequiresMountsFor = [ storage ];
     };
 
-    # Nightly database and pins copy next to the chunks; 3 days kept, snapshots keep more.
     systemd.services.attic-backup = {
-      # As atticd, the only user that may write there. Its secrets go out through keep, encrypted.
       serviceConfig = sandbox // {
         Type = "oneshot";
         User = "atticd";
@@ -140,9 +114,6 @@ in {
       timerConfig = { OnCalendar = "03:30"; Persistent = true; };
     };
 
-    # Nightly, and once on every switch: drop builds that are no longer pinned, then
-    # free their data. Attic frees at most 500 chunk files per pass, so passes repeat
-    # until none is left.
     systemd.services.attic-gc = {
       after = [ "atticd.service" "network-online.target" ];
       wants = [ "network-online.target" ];
@@ -159,15 +130,11 @@ in {
         ReadWritePaths = [ dir storage ];
       };
       script = ''
-        # Every pin lives in the cache UI's own pins file; never prune on an empty one.
         if jq -e 'type == "object" and length > 0' ${dir}/pins.json > /dev/null 2>&1; then
-          # attic may hold the database a moment while it restarts with a switch
           sqlite3 -cmd ".timeout 30000" ${dir}/server.db <<SQL
-        -- every pin, for each pruned cache; a pin only keeps what its own cache holds
         CREATE TEMP TABLE pinned AS
           SELECT c.value AS cache, p.value ->> 'storePath' AS path
           FROM json_each('["bresilla","packages"]') c, json_each(readfile('${dir}/pins.json')) p;
-        -- pinned builds and their whole closure within the same cache
         CREATE TEMP TABLE kept AS
           WITH RECURSIVE k(cache_id, path) AS (
             SELECT o.cache_id, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id
@@ -178,21 +145,15 @@ in {
               JOIN object d ON d.cache_id = k.cache_id
                 AND p."references" LIKE '%' || substr(d.store_path, 12) || '%')
           SELECT * FROM k;
-        -- the other outputs of a kept build (-debug, -dev, -man...): its name plus a suffix,
-        -- whenever they were pushed; CI fetches every output of a cached job. The version
-        -- is in the name, so they go once a newer version is pinned instead.
         INSERT INTO kept
           SELECT DISTINCT o.cache_id, o.store_path FROM kept k
             JOIN object o ON o.cache_id = k.cache_id
               AND substr(o.store_path, 45) LIKE substr(k.path, 45) || '-%';
         CREATE TEMP TABLE doomed AS
           SELECT o.id, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id
-          -- /kernels and /firmwares hold unpinned paths on purpose and are never pruned here.
           WHERE c.name IN ('bresilla', 'packages')
-            -- never on a pins file that matches nothing in this cache
             AND EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id)
             AND NOT EXISTS (SELECT 1 FROM kept WHERE cache_id = o.cache_id AND path = o.store_path)
-            -- CI pushes before it pins; spare anything that fresh
             AND julianday(replace(substr(o.created_at, 1, 19), 'T', ' ')) < julianday('now', '-1 day');
         SELECT 'unpinned, deleting: ' || substr(store_path, 12) FROM doomed;
         DELETE FROM object WHERE id IN (SELECT id FROM doomed);
@@ -210,40 +171,52 @@ in {
       '';
     };
 
-    # The web page (public caches for everyone, management for accounts) and the pins API;
-    # the pin token lives only in the container's /var/lib/cache-ui.env; without it every PUT is refused.
     systemd.services.cache-ui = {
+      description = "${cfg.url} web UI";
       wantedBy = [ "multi-user.target" ];
       after = [ "atticd.service" ];
       unitConfig.RequiresMountsFor = [ storage ];
-      environment = uiEnv;
-      serviceConfig = sandbox // {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./ui.py}";
-        # The pin token, and Attic's signing key for minting tokens.
+      environment = {
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8082";
+        CACHE_DB = "${dir}/server.db";
+        CACHE_UI_DB = "${dir}/ui.db";
+        CACHE_PINS_FILE = "${dir}/pins.json";
+        CACHE_URL = cfg.url;
+        CACHE_ORIGIN = cfg.url;
+        CACHE_API = "http://127.0.0.1:8081";
+        CACHE_ATTICADM = atticadm;
+        CACHE_GC = gcOnce;
+        HOME = "/tmp";
+      };
+      serviceConfig = {
+        ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
         EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/atticd.env" ];
         User = "atticd";
         Group = "atticd";
         Restart = "on-failure";
         ReadWritePaths = [ dir storage ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        CapabilityBoundingSet = [ "" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        LockPersonality = true;
+        UMask = "0077";
       };
     };
 
-    # Port 8080 needs no capabilities; the packaged unit grants two.
     systemd.services.caddy.serviceConfig = sandbox // { ProtectSystem = lib.mkForce "strict"; };
 
-    # One port for both: the page at / and /-/, everything else is Attic itself.
     services.caddy = {
       enable = true;
-      # The proxy says the client used https; Attic builds its endpoint from that.
       globalConfig = ''
         servers {
           trusted_proxies static ${cfg.proxy}/32
         }
       '';
-      # The page is open to everyone. Each request first asks the login proxy whether
-      # someone is signed in; if so, their name and role go along, and nobody can
-      # send those headers themselves. Pins stay open to machines and CI (their own
-      # token guards changes), with no one's name on them.
       virtualHosts."http://:8080".extraConfig = let
         strip = ''
           request_header -X-Forwarded-User
@@ -251,7 +224,6 @@ in {
           request_header -X-Forwarded-Groups
           request_header -X-Forwarded-Email
         '';
-        # Signed out, the empty handle_response lets the request go on without a name.
         who = lib.optionalString (cfg.login != null) ''
           forward_auth 127.0.0.1:4180 {
             uri /oauth2/auth
@@ -262,18 +234,22 @@ in {
         '';
       in ''
         ${import ../headers.nix}
-        handle /-/pins* {
+        @pinsApi path /-/pins /-/pins/*
+        handle @pinsApi {
           route {
             ${strip}
             reverse_proxy 127.0.0.1:8082
           }
+        }
+        handle /health {
+          reverse_proxy 127.0.0.1:8082
         }
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
         @page {
           path / /-/*
-          not path /-/pins*
+          not path /-/pins /-/pins/*
         }
         handle @page {
           route {
@@ -282,8 +258,6 @@ in {
             reverse_proxy 127.0.0.1:8082
           }
         }
-        # Over the tunnel visitors used HTTPS, so Attic hands out https endpoints there;
-        # NetBird clients ask for :8080 and keep their direct plain endpoint.
         @tunnel header Host ${lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url)}
         handle @tunnel {
           reverse_proxy 127.0.0.1:8081 {
@@ -296,7 +270,6 @@ in {
       '';
     };
 
-    # It looks the provider up at start, so names must resolve; it keeps trying.
     systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
       after = [ "network-online.target" "resolvconf.service" ];
       wants = [ "network-online.target" ];
@@ -321,22 +294,17 @@ in {
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
-        # Straight to id.bresilla.com, no page of its own in between.
         skip-provider-button = true;
-        # Signing out ends the session on the provider too, on its own domain.
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
         oidc-groups-claim = cfg.login.adminClaim;
-        # Answers "who is this?" for the page, which is open to everyone.
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;
       };
     };
 
     system.stateVersion = "26.05";
-    # Only the host reaches this network.
     networking.firewall.enable = false;
-    # The host's resolver listens on its own loopback, which this network can't reach.
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
   };

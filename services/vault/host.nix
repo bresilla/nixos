@@ -1,8 +1,4 @@
-# vault.bresilla.com: Vaultwarden, never on the internet. It has no public DNS record
-# and no tunnel route; machines reach it by the name shared/system/hosts.nix gives
-# it, on hive's overlay address (overlay.nix), the only place it is reached.
-# Its certificate comes from bresilla's own CA (services/ca).
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, termworks, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.vault;
@@ -11,33 +7,32 @@ let
   address = "10.231.5.2";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
+  besaPkg = termworks.besa.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in {
-  options.bresilla.server.vault.enable = lib.mkEnableOption "the password vault, vault.bresilla.com";
+  options.bresilla.server.vault.enable = lib.mkEnableOption "the Besa vault, vault.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "vault" ];
-    bresilla.server.keep.vault = [ "/var/lib/nixos-containers/vault/var/lib/vaultwarden/rsa_key.pem" ];
+    bresilla.server.keep.vault = [ "/var/lib/nixos-containers/vault/var/lib/besa/identity.txt" ];
     bresilla.server.keepTo.vault = "${mnt}/vault/config";
-    # Only the overlay reaches it, through the overlay's shared port (overlay.nix).
     bresilla.server.overlay.sites.${domain} = "${address}:443";
 
-    # Outbound only (id.bresilla.com's sign-in); nothing outside hive opens a connection to it.
     networking.nat = { enable = true; internalInterfaces = [ "ve-vault" ]; };
-    # Hive sets this link from outside, so the container needs no network control.
     bresilla.server.containerNet.vault = { host = hostAddress; local = address; };
 
-    # The nightly database copy (made inside) goes to its share on nest, kept 3 days.
     bresilla.server.shares."vault" = "vault";
     systemd.services.vault-backup = {
-      description = "Copy vault.bresilla.com's backups to nest";
+      description = "Copy vault.bresilla.com Besa vaults to nest";
       unitConfig.RequiresMountsFor = [ "${mnt}/vault" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.coreutils pkgs.findutils ];
       script = ''
-        src=/var/lib/nixos-containers/vault/var/backup/vaultwarden
+        src=/var/lib/nixos-containers/vault/var/lib/besa
         dst=${mnt}/vault/data/$(date -u +%F)
         [ -d "$src" ] || exit 0
         install -d -m 0700 "$dst"
-        cp -r --preserve=timestamps "$src"/. "$dst"/
+        for f in "$src"/vault.pkv.password "$src"/vault.pkv.passkey; do
+          [ -f "$f" ] && cp --preserve=timestamps "$f" "$dst/"
+        done
         find ${mnt}/vault/data -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
@@ -48,18 +43,17 @@ in {
 
     containers.vault = {
       autoStart = true;
-      # Maps the container's own files on the fly instead of rewriting their owners.
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
         imports = [ ./. ];
         bresilla.services.vault = {
           inherit domain;
-          # Sign in with id.bresilla.com; hive puts the secret here.
+          besaPackage = besaPkg;
           login = {
-            authority = "https://id.bresilla.com/oauth2/openid/vault";
+            issuer = "https://id.bresilla.com/oauth2/openid/vault";
             client = "vault";
-            envFile = "/var/lib/oidc/vault.env";
+            envFile = "/var/lib/oidc/proxy.env";
           };
           ca = lib.mkIf caReady {
             name = "cert.bresilla.com";

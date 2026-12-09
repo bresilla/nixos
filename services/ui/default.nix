@@ -4,7 +4,6 @@ let
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
       ./src
-      ./site_ui.py
       ./tsconfig.json
     ];
   };

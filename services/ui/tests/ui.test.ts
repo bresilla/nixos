@@ -98,7 +98,6 @@ describe("built Nix package outputs", () => {
     "theme.js",
     "logo.svg",
     "logo-black.svg",
-    "site_ui.py",
     "site-ui.ts",
     "tokens.ts",
   ];

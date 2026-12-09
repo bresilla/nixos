@@ -31,7 +31,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 
-import site_ui
+try:
+    import site_ui
+except ImportError:
+    site_ui = type("site_ui", (), {"STYLE": ""})()
 
 env = os.environ.get
 LISTEN = env("WORK_LISTEN", "127.0.0.1:8098")

@@ -1,10 +1,11 @@
-# status.bresilla.com inside its container: the page, the login proxy in front of it,
-# and Caddy with a certificate from bresilla's CA. It reads the reports hive puts in
-# /var/lib/status, and edits dump's target list in /var/lib/dump.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.status;
   siteUi = import ../ui { inherit pkgs; };
+  statusWeb = import ../apps/status/package.nix {
+    inherit pkgs siteUi;
+    libDir = ../lib;
+  };
 in
 {
   options.bresilla.services.status = {
@@ -27,7 +28,6 @@ in
 
   config = {
     system.stateVersion = "26.05";
-    # btrbk names snapshots in nest's local time; the page reads them in the same.
     time.timeZone = "Europe/Amsterdam";
     users.users.status = { isSystemUser = true; uid = 950; group = "status"; };
     users.groups.status.gid = 950;
@@ -40,15 +40,15 @@ in
       description = cfg.domain;
       wantedBy = [ "multi-user.target" ];
       environment = {
-        PYTHONPATH = "${siteUi}";
+        WEB_MODE = "live";
+        WEB_LISTEN = "127.0.0.1:8093";
         STATUS_DATA = "/var/lib/status";
-        STATUS_LISTEN = "127.0.0.1:8093";
         STATUS_DUMP = "/var/lib/dump";
+        STATUS_ORIGIN = "https://${cfg.domain}";
       };
       serviceConfig = {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./status.py}";
+        ExecStart = "${statusWeb}/bin/bresilla-status-web";
         Restart = "on-failure";
-        # A fixed user, as it writes dump's target list (uid 950 here, idBase + 950 on hive).
         User = "status";
         Group = "status";
         ReadWritePaths = [ "/var/lib/dump" ];
@@ -57,7 +57,7 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" ];
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         LockPersonality = true;
       };
     };
@@ -67,7 +67,6 @@ in
       globalConfig = "auto_https disable_redirects";
       virtualHosts."${cfg.domain}:443".extraConfig = ''
         ${if cfg.ca == null then "tls internal" else ''
-        # A one-day certificate from bresilla's CA; it checks this very port (TLS-ALPN).
         tls {
           issuer acme {
             dir ${cfg.ca.directory}
@@ -79,7 +78,6 @@ in
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
-        # The name comes only from the login proxy; route keeps the stripping first.
         handle {
           route {
             request_header -X-Forwarded-User
@@ -126,7 +124,6 @@ in
         skip-provider-button = true;
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
-        # status_admins on id.bresilla.com carry status_role=admin: they may change dump's targets.
         oidc-groups-claim = "status_role";
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;

@@ -1,5 +1,4 @@
-# A Radicle node beside gitea: every public repository is published on Radicle and
-# kept in step with gitea, which stays the source of truth.
+# Container-side Radicle node, repository sync, bridge, and backup units.
 { config, lib, pkgs, ... }:
 
 let
@@ -10,9 +9,6 @@ let
   bot = "/var/lib/radicle-bot";
   userHomes = "/var/lib/radicle-users";
   json = pkgs.formats.json { };
-  # A node's key: imported from a file when one is given and differs (the key it
-  # replaces goes to retired/, the node's record of its old key is dropped), made
-  # once otherwise; its public half beside it.
   keyInstall = pkgs.writeShellScript "radicle-key-install" ''
     set -euo pipefail
     export PATH=${lib.makeBinPath [ pkgs.openssh pkgs.coreutils ]}
@@ -39,135 +35,65 @@ let
     chmod 0644 "$key.pub.new"
     mv "$key.pub.new" "$key.pub"
   '';
-  # The main node's settings, under the user's name.
   userConfig = name: json.generate "radicle-${name}.json"
     (lib.recursiveUpdate config.services.radicle.settings { node.alias = name; });
-  # Who has a node: the main one first, then each user's, for the sync and the bridge.
   nodes = json.generate "radicle-nodes.json" ([ { user = cfg.user; home = ""; recovery = cfg.recovery; } ]
     ++ lib.mapAttrsToList (name: u: { user = name; home = "${userHomes}/${name}"; inherit (u) recovery; }) cfg.users);
   giteaCli = "${gitea.package}/bin/gitea --config ${gitea.customDir}/conf/app.ini";
   package = pkgs.radicle-node.overrideAttrs (previous: {
-    # The CLI fixture races seed discovery and asserts the resulting status text.
     checkFlags = previous.checkFlags ++ [
       "--skip=commands::patch::rad_patch_merge_unauthorized_branch"
     ];
   });
-  # rad-job writes the job COBs CI results go into; tested against the same node.
   radicleJob = pkgs.radicle-job.override { radicle-node = package; };
 in {
   options.bresilla.services.gitea.radicle = {
     enable = lib.mkEnableOption "publishing public repositories on Radicle";
-    alias = lib.mkOption {
-      type = lib.types.str;
-      description = "The node's name on the network.";
-    };
-    network = lib.mkOption {
-      type = lib.types.enum [ "main" "test" ];
-      default = "main";
-      description = "Radicle network; \"test\" keeps a staging node off the public one.";
-    };
-    externalAddress = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "ddns.example.net:8776";
-      description = "Where peers reach the node from the internet, host:port; the host forwards it here. Null keeps it outbound only.";
-    };
-    hideNodes = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = "Node IDs left out of the seed lists: retired or throwaway nodes the network still remembers.";
-    };
-    optOut = lib.mkOption {
-      type = lib.types.str;
-      default = "no-radicle";
-      description = "Topic that keeps a public repository off Radicle.";
-    };
+    alias = lib.mkOption { type = lib.types.str; };
+    network = lib.mkOption { type = lib.types.enum [ "main" "test" ]; default = "main"; };
+    externalAddress = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    hideNodes = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+    optOut = lib.mkOption { type = lib.types.str; default = "no-radicle"; };
     user = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9._-]+";
       default = cfg.alias;
       defaultText = lib.literalExpression "alias";
-      description = ''
-        Gitea user whose key the node is: it signs their repositories, those of the
-        organisations they own and what they do in gitea.
-      '';
     };
-    identityFrom = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "/run/keys/radicle";
-      description = ''
-        A private key file the node takes as its key when it differs from the current
-        one, which is kept in retired/; without one the key is made once.
-      '';
-    };
+    identityFrom = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     recovery = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "did:key:z6Mk[1-9A-HJ-NP-Za-km-z]+");
       default = [ ];
-      description = ''
-        Offline keys added as further delegates of the node's repositories, threshold 1
-        for branches. Identity revisions need a majority of the delegates, so with one
-        every rename, description or default branch change waits for its vote
-        (`rad id accept`), and it cannot take a repository over alone either.
-      '';
     };
     users = lib.mkOption {
       default = { };
-      example = lib.literalExpression ''{ alice = { }; }'';
-      description = ''
-        Other gitea users, each with a node of their own (`radicle-node@<user>`,
-        outbound only) that signs their repositories and what they do in gitea.
-        Users without one are not published.
-      '';
       type = lib.types.attrsOf (lib.types.submodule {
         options = {
-          identityFrom = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            description = "As the node's own `identityFrom`, for this user's node.";
-          };
+          identityFrom = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
           recovery = lib.mkOption {
             type = lib.types.listOf (lib.types.strMatching "did:key:z6Mk[1-9A-HJ-NP-Za-km-z]+");
             default = [ ];
-            description = "Offline keys added as delegates of this user's repositories.";
           };
         };
       });
     };
     backup = {
-      directory = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/srv/gitea/backups";
-        description = "Where the nightly backup goes, one folder a day beside gitea's; null for none.";
-      };
-      recipients = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        default = [ ];
-        description = "age recipients the private keys are encrypted to; the keys are left out without any.";
-      };
+      directory = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+      recipients = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
     };
     bridge = {
       enable = lib.mkEnableOption "issues, patches and pull requests both ways";
-      bot = lib.mkOption {
-        type = lib.types.str;
-        default = "radicle";
-        description = "Gitea admin account the bridge writes and acts for users as; created with its token on first start.";
-      };
-      ci = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "https://build.bresilla.com";
-        description = ''
-          A muros CI whose public API the bridge reads: each run becomes a gitea commit
-          status, and a Radicle job COB signed by the node for default-branch commits
-          and patch revisions.
-        '';
-      };
+      bot = lib.mkOption { type = lib.types.str; default = "radicle"; };
+      ci = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+    };
+    package = lib.mkOption {
+      type = lib.types.package;
+      internal = true;
+      readOnly = true;
+      default = package;
     };
   };
 
   config = lib.mkIf cfg.enable (lib.mkMerge [ {
-    # Radicle 1.x cannot protect private peer traffic: only public repositories go out.
     nixpkgs.config.permittedInsecurePackages = [ "radicle-node-1.10.3" ];
 
     services.radicle = {
@@ -175,18 +101,15 @@ in {
       inherit package;
       publicKey = "${identity}/radicle.pub";
       privateKey = "${identity}/radicle";
-      # Outbound only unless it has a public address: then peers can connect in too.
       node.listenAddress = if cfg.externalAddress == null then "127.0.0.1" else "0.0.0.0";
       node.openFirewall = cfg.externalAddress != null;
       settings.node = {
         inherit (cfg) alias network;
         externalAddresses = lib.optional (cfg.externalAddress != null) cfg.externalAddress;
-        # Only what the sync publishes is seeded, never what peers offer.
         seedingPolicy.default = "block";
       };
     };
 
-    # The node's key, kept outside the Nix store; restarting this restarts the node.
     systemd.services.radicle-identity = {
       description = "Radicle node identity";
       before = [ "radicle-node.service" ];
@@ -201,22 +124,20 @@ in {
       };
     };
 
-    # Reads repositories and the database through the gitea group, writes only Radicle's storage.
     users.users.radicle.extraGroups = [ gitea.group ];
-    bresilla.services.gitea.footers = [ ./footer.tmpl ];
-    bresilla.services.gitea.parts = lib.genAttrs [ "repo_settings_menu" "repo_settings_panels" "clone_tabs" "clone_panels" "profile_rows" ]
-      (name: [ (./parts + "/${name}.tmpl") ]);
 
-    systemd.tmpfiles.rules = [ "d ${userHomes} 0700 radicle radicle -" ];
+    systemd.tmpfiles.rules = [
+      "d ${userHomes} 0700 radicle radicle -"
+      "d ${state} 0755 radicle radicle -"
+      "d ${state}/settings 2775 radicle radicle -"
+      "d ${state}/users 2775 radicle radicle -"
+    ];
   }
   {
-    # One node per user with a key of their own: own storage, outbound only, the main
-    # node's seeds; the sync and the bridge use its home as theirs for that user.
     systemd.services = lib.mapAttrs' (name: u: lib.nameValuePair "radicle-node@${name}" {
       description = "Radicle node of ${name}";
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      # Started with each sync too; one that is down fails only its user's repositories.
       before = [ "radicle-sync.service" ];
       wantedBy = [ "multi-user.target" "radicle-sync.service" ];
       environment = { RAD_HOME = "${userHomes}/${name}"; HOME = "${userHomes}/${name}"; RUST_LOG = "info"; };
@@ -313,8 +234,6 @@ in {
       timerConfig = { OnCalendar = "*:*:0/30"; AccuracySec = "1s"; };
     };
 
-    # Nightly: storage and sync state as they are, the keys only encrypted. Root packs
-    # them (the keys are root's), gitea's user writes them to the shared backup folder.
     systemd.services.radicle-backup = lib.mkIf (cfg.backup.directory != null) {
       description = "Back up Radicle's state and keys";
       path = [ pkgs.gnutar pkgs.zstd pkgs.age pkgs.age-plugin-yubikey pkgs.coreutils pkgs.findutils ];
@@ -357,7 +276,6 @@ in {
       timerConfig = { OnCalendar = "*-*-* 03:30"; Persistent = true; };
     };
 
-    # The bridge's gitea account and API token, made once and kept outside the Nix store.
     systemd.services.radicle-bot = lib.mkIf cfg.bridge.enable {
       description = "Gitea account of the Radicle bridge";
       after = [ "gitea.service" ];
@@ -395,70 +313,10 @@ in {
           ${giteaCli} admin user create --username ${cfg.bridge.bot} --random-password --admin \
             --email ${cfg.bridge.bot}@noreply.${config.bresilla.services.gitea.domain} --must-change-password=false >/dev/null
         fi
-        # Public repositories only, and only their code, issues and pull requests; as an
-        # admin it may act for a user (sudo), which the bridge does only for linked ones.
         ${giteaCli} admin user generate-access-token --username ${cfg.bridge.bot} --raw \
           --token-name "radicle-bridge-$(date +%s)" --scopes public-only,write:repository,write:issue > "$token.new"
         mv "$token.new" "$token"
       '';
     };
-
-    # The settings page's backend; gitea itself decides who may use it.
-    systemd.services.radicle-settings = {
-      description = "Radicle settings of gitea repositories";
-      after = [ "gitea.service" ];
-      wantedBy = [ "multi-user.target" ];
-      environment = {
-        DATABASE = gitea.database.path;
-        SYNC_STATE = state;
-        ORIGIN = "https://${config.bresilla.services.gitea.domain}";
-        PORT = "3100";
-      };
-      serviceConfig = {
-        ExecStart = "${pkgs.python3}/bin/python3 ${./settings.py}";
-        Restart = "on-failure";
-        User = "radicle";
-        Group = "radicle";
-        SupplementaryGroups = [ gitea.group ];
-        StateDirectory = "radicle-sync";
-        StateDirectoryMode = "0755";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictSUIDSGID = true;
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        CapabilityBoundingSet = "";
-        SystemCallArchitectures = "native";
-        UMask = "0022";
-      };
-    };
-
-    # Each public repository's Radicle ID, read by the clone panel; settings go to their service.
-    services.caddy.virtualHosts."http://:80".extraConfig = ''
-      handle /-/radicle/settings/* {
-        reverse_proxy 127.0.0.1:3100
-      }
-      # Linked Radicle IDs per user; "@" is never part of a gitea name.
-      handle_path /-/radicle/@/* {
-        root * ${state}/users
-        header Cache-Control "no-cache"
-        try_files {path} /none.json
-        file_server
-      }
-      handle_path /-/radicle/* {
-        root * ${state}/public
-        header Cache-Control "no-cache"
-        # An unpublished repository answers with an empty object, not an error.
-        try_files {path} /none.json
-        file_server
-      }
-    '';
   } ]);
 }

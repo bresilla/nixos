@@ -4,7 +4,7 @@ let
   peerPort = 42795;
 in
 {
-  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ../../services2 ];
+  imports = [ ../../device-recipes/minisforum-hm90/software/hardware.nix ../../device-recipes/minisforum-hm90/software/thermal.nix ./storage.nix ../../services ];
   networking.hostName = "hive";
   networking.firewall.interfaces.${config.bresilla.server.uplink}.allowedUDPPorts = [ peerPort ];
   systemd.services.innernet-hive-endpoint = {
@@ -27,25 +27,7 @@ in
     tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
     ca.enable = true;
     net.enable = true;
-    # Tier 1-4 migrated to services2 (uncomment here & disable in server2 to roll back):
-    # gitea.enable = true;
-    # status.enable = true;
-    # search.enable = true;
-    # work.enable = true;
-    # s3.enable = true;
-    # cache.enable = true;
-    # ci.enable = true;
-    # id.enable = true;
-    # vault.enable = true;
-    kernelModules = ./modules.txt;
-    uplink = "enp4s0";
-    storage.host = "nest.link";
-    overlay.address = (lib.importJSON ./device.json).netbird;
-    # The two YubiKeys gopass encrypts to: hive's own secrets go out only this way.
-    recipients = import ../../shared/users/recipients.nix;
-  };
-
-  bresilla.server2 = {
+    gitea.enable = true;
     status.enable = true;
     search.enable = true;
     work.enable = true;
@@ -54,7 +36,12 @@ in
     ci.enable = true;
     id.enable = true;
     vault.enable = true;
-    gitea.enable = true;
+    kernelModules = ./modules.txt;
+    uplink = "enp4s0";
+    storage.host = "nest.link";
+    overlay.address = (lib.importJSON ./device.json).netbird;
+    # The two YubiKeys gopass encrypts to: hive's own secrets go out only this way.
+    recipients = import ../../shared/users/recipients.nix;
   };
 
   # dump's hub, on the cable to nest; the status page edits its target list.

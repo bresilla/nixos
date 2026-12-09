@@ -1,11 +1,10 @@
 {
-  "version": "0.1.2",
+  "version": "0.1.3",
   "system": "x86_64-linux",
-  "path": "/nix/store/kkz41jmsyg8nszbqxbfjwhwf1vj4ijw6-muros-static-x86_64-unknown-linux-musl-0.1.2",
+  "path": "/nix/store/98ky5f3c19h501ygv5yqi6ng0i4m9m8c-muros-static-x86_64-unknown-linux-musl-0.1.3",
   "probe": "/nix/store/hykxlpijr52c2y5b8g431r2y3p0js6v6-muros-worker-probe.nix",
   "steps": {
-    "aarch64-linux": "/nix/store/i31wspl4cp0kpwqvxkgcn06imlzdfdga-muros-static-aarch64-unknown-linux-musl-0.1.2",
-    "riscv64-linux": "/nix/store/cd64624684bicws23mznkc1zisl4abhm-muros-static-riscv64-unknown-linux-musl-0.1.2"
+    "aarch64-linux": "/nix/store/dwnwcj36g02mig7zbry9xxiwnczjq36z-muros-static-aarch64-unknown-linux-musl-0.1.3"
   },
   "cache": "https://cache.bresilla.com/packages"
 }

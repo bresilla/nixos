@@ -1,14 +1,14 @@
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.services2.gate;
+  cfg = config.bresilla.services.gate;
   siteUi = import ../ui { inherit pkgs; };
   gateWeb = import ../apps/gate/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
   };
 in {
-  options.bresilla.services2.gate = {
-    enable = lib.mkEnableOption "gate.bresilla.com (services2 Bun+warp)";
+  options.bresilla.services.gate = {
+    enable = lib.mkEnableOption "gate.bresilla.com";
     domain = lib.mkOption { type = lib.types.str; default = "gate.bresilla.com"; };
     edgeDomain = lib.mkOption { type = lib.types.str; default = "bresilla.app"; };
     warpPkg = lib.mkOption { type = lib.types.package; description = "Pinned warp CLI package."; };

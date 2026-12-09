@@ -22,8 +22,8 @@ in {
     hostAddress = "10.231.7.1";
     localAddress = address;
     config = { lib, pkgs, ... }: {
-      imports = [ ../../services2/net ];
-      bresilla.services2.net = {
+      imports = [ ../../services/net ];
+      bresilla.services.net = {
         networks.skynet0 = {
           cidr = "10.20.0.0/16";
           endpoint = "gate.bresilla.com:42793";

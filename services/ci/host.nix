@@ -4,21 +4,19 @@ let
   cfg = config.bresilla.server.ci;
   address = "10.231.2.2";
 in {
-  options.bresilla.server.ci.enable = lib.mkEnableOption "CI, build.bresilla.com";
+  options.bresilla.server.ci.enable = lib.mkEnableOption "build.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "ci" ];
-    bresilla.server.keep.ci = [ "/var/lib/nixos-containers/ci/var/lib/ci/secrets" "/var/lib/nixos-containers/ci/var/lib/murosd-secrets" ];
+    bresilla.server.keep.ci = [
+      "/var/lib/nixos-containers/ci/var/lib/ci/secrets"
+      "/var/lib/nixos-containers/ci/var/lib/murosd-secrets"
+    ];
     bresilla.server.keepTo.ci = "${mnt}/build/config";
-    # Public through the Cloudflare tunnel.
-    # Its repositories, builders and secrets are set on build.bresilla.com.
     bresilla.server.tunnel.ingress."build.bresilla.com" = "http://${address}:80";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-ci" ]; };
-    # Hive sets this link from outside, so the container needs no network control.
     bresilla.server.containerNet.ci = { host = "10.231.2.1"; local = address; };
 
-    # murosd's and the page's databases, copied whole each night to build's share
-    # on nest for 3 days; SQLite's own backup is safe while they are in use.
     bresilla.server.shares."build" = "build";
     systemd.services.build-backup = {
       description = "Copy build.bresilla.com's databases to nest";
@@ -43,14 +41,12 @@ in {
 
     containers.ci = {
       autoStart = true;
-      # Maps the container's own files on the fly instead of rewriting their owners.
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
         imports = [ ./. ];
         bresilla.services.ci = {
           domain = "build.bresilla.com";
-          # Sign in with id.bresilla.com; hive puts the login secrets here.
           login = {
             issuer = "https://id.bresilla.com/oauth2/openid/build";
             client = "build";

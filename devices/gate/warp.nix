@@ -17,7 +17,7 @@ let
     UMask = "0077";
   };
 in {
-  imports = [ ../../services2/gate ];
+  imports = [ ../../services/gate ];
 
   users.groups.warp = { };
   users.users.warp = { isSystemUser = true; group = "warp"; home = "/var/lib/warp"; };
@@ -192,7 +192,7 @@ in {
     };
   };
 
-  bresilla.services2.gate = {
+  bresilla.services.gate = {
     enable = true;
     inherit warpPkg;
     domain = "gate.bresilla.com";

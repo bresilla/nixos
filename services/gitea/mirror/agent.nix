@@ -1,6 +1,4 @@
-# Host side of the git mirror: ssh-tpm-agent with a key made inside this machine's
-# TPM. The key never leaves the TPM; containers get only the agent's socket, and
-# only the group given here may use it.
+# Host-side TPM SSH agent serving git-mirror via a Unix socket.
 { config, lib, pkgs, ... }:
 
 let
@@ -8,31 +6,25 @@ let
   socket = "${cfg.socketDir}/agent.sock";
 in {
   options.bresilla.services.gitMirrorAgent = {
-    enable = lib.mkEnableOption "an SSH agent for the git mirror, its key in the TPM";
+    enable = lib.mkEnableOption "TPM SSH agent for git-mirror";
     keyDir = lib.mkOption {
       type = lib.types.strMatching "/var/lib/[A-Za-z0-9._-]+";
       default = "/var/lib/git-mirror";
-      description = "Where the TPM-sealed key (*.tpm) is, made with ssh-tpm-keygen.";
     };
     socketDir = lib.mkOption {
       type = lib.types.str;
       default = "/run/git-mirror-agent";
-      description = "Directory of the agent's socket, bound into the container.";
     };
     gid = lib.mkOption {
       type = lib.types.int;
-      description = "Host gid allowed to use the socket: the container's agent group, shifted.";
     };
   };
 
   config = lib.mkIf cfg.enable {
-    # Gives the tss group /dev/tpmrm0.
     security.tpm2.enable = true;
     users.users.git-mirror-agent = { isSystemUser = true; group = "git-mirror-agent"; };
     users.groups.git-mirror-agent = { };
     users.groups.git-mirror-socket.gid = cfg.gid;
-    # Made at boot, before any container, and kept across agent restarts so the
-    # container's bind of it stays the same directory.
     systemd.tmpfiles.rules = [ "d ${cfg.socketDir} 0750 git-mirror-agent git-mirror-socket -" ];
 
     systemd.services.git-mirror-agent = {
@@ -41,7 +33,6 @@ in {
       environment.HOME = cfg.keyDir;
       serviceConfig = {
         User = "git-mirror-agent";
-        # The socket's group, so the container's agent group may connect.
         Group = "git-mirror-socket";
         SupplementaryGroups = [ "tss" ];
         StateDirectory = lib.removePrefix "/var/lib/" cfg.keyDir;

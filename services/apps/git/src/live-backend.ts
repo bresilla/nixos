@@ -1496,22 +1496,6 @@ export class LiveGitBackend implements GitBackend {
 
     await this.runGit(["init", "--bare", "--initial-branch=main", "--", dir], { signal });
     this.installHooks(dir);
-    const readme = `# ${cleanName}\n\n${description.trim() || "Repository initialized with git + rad."}\n`;
-    await this.commitBareTreeMutation(
-      dir,
-      "main",
-      actor,
-      "Initial commit",
-      async (indexFile) => {
-        const blobOid = (await this.runGit(["hash-object", "-w", "--stdin"], { gitDir: dir, stdin: readme, signal })).stdout.trim();
-        await this.runGit(["update-index", "--add", "--cacheinfo", `100644,${blobOid},README.md`], {
-          gitDir: dir,
-          env: { GIT_INDEX_FILE: indexFile },
-          signal,
-        });
-      },
-      signal,
-    );
 
     const meta = defaultRepoMeta(cleanOwner, cleanName);
     meta.description = description.trim();

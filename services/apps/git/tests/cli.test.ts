@@ -103,12 +103,12 @@ describe("apps/git bare git + rad + ssh-keyscan LiveGitBackend", () => {
         domain: "git.bresilla.com",
       });
 
-      // Create real bare repo and verify initial commit + README.md.
+      // Create real empty bare repo (no auto-generated README commit).
       const created = await backend.createRepo("bresilla", "warp", "Sovereign mesh", false, "bresilla");
       expect(existsSync(join(reposDir, "bresilla", "warp.git", "HEAD"))).toBe(true);
-      expect(created.branches).toEqual(["main"]);
-      expect(created.files.map((f) => f.path)).toEqual(["README.md"]);
-      expect(created.commits.length).toBe(1);
+      expect(created.branches).toEqual([]);
+      expect(created.files).toEqual([]);
+      expect(created.commits.length).toBe(0);
 
       // Save and delete files directly in bare repo.
       await backend.saveFile("bresilla", "warp", "src/main.rs", "fn main() {}\n", "feat: add main", "bresilla");

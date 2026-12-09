@@ -1403,7 +1403,7 @@ export class GiteaServerBackend implements GitBackend {
     const isSelf = cleanOwner.toLowerCase() === actor.toLowerCase();
     const endpoint = isSelf ? "/user/repos" : `/orgs/${encodeURIComponent(cleanOwner)}/repos`;
     await this.api("POST", endpoint, {
-      body: { name, description, private: isPrivate, auto_init: true, default_branch: "main" },
+      body: { name, description, private: isPrivate, auto_init: false, default_branch: "main" },
       actor,
       signal,
     });

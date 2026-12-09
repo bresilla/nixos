@@ -24,6 +24,11 @@ let
   tool = cache: name: {
     packages.${system} = { default = package cache name; ${name} = package cache name; };
   };
+  optionalTool = cache: name: {
+    packages.${system} =
+      let p = if (pins.${cache} or { }) ? ${name} then package cache name else null;
+      in { default = p; ${name} = p; };
+  };
   # ai-nerv tools come only from pins; without one they are null, not missing.
   nervMissing = builtins.listToAttrs (map (name: { inherit name; value = null; })
     [ "magi" "casper" "melchior" "balthasar" ]);
@@ -37,6 +42,7 @@ in {
       (builtins.attrValues (builtins.seq pins manifest)));
   aiNerv = nervMissing // builtins.mapAttrs (name: _: package "ai-nerv" name) (pins.ai-nerv or { });
   termworks = builtins.listToAttrs (map (name: { inherit name; value = tool "termworks" name; })
-    [ "oslo" "hexe" "drop" "besa" "pixy" "lule" "geto" "trek" "work" "goku" "midy" ]);
+    [ "oslo" "hexe" "drop" "besa" "pixy" "lule" "geto" "trek" "work" "goku" "midy" ])
+    // { term = optionalTool "termworks" "term"; };
   paneworks = { morf = tool "paneworks" "morf"; eva = tool "paneworks" "eva"; };
 }

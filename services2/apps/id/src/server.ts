@@ -152,12 +152,12 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
           return htmlReply(renderGroupDetailPage(ctx, snap, group), 200, csrfState.setCookie);
         }
 
-        if (path === "/oauth2") {
+        if (path === "/clients") {
           const snap = await deps.backend.snapshot(req.signal);
           return htmlReply(renderOAuth2ListPage(ctx, snap), 200, csrfState.setCookie);
         }
 
-        const oaMatch = /^\/oauth2\/([^/]+)$/.exec(path);
+        const oaMatch = /^\/clients\/([^/]+)$/.exec(path);
         if (oaMatch) {
           const name = decodeURIComponent(oaMatch[1]!);
           const snap = await deps.backend.snapshot(req.signal);
@@ -299,13 +299,13 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
             }
           }
 
-          if (path === "/oauth2/create") {
+          if (path === "/clients/create") {
             await deps.backend.createOAuth2Client(form.name ?? "", form.display_name ?? "", form.origin ?? "", req.signal);
             logAudit("oauth2.create", { name: form.name });
-            return redirectTo(`/oauth2/${encodeURIComponent((form.name ?? "").toLowerCase())}`, `Created OAuth2 client ${form.name}`);
+            return redirectTo(`/clients/${encodeURIComponent((form.name ?? "").toLowerCase())}`, `Created OAuth2 client ${form.name}`);
           }
 
-          const oaAct = /^\/oauth2\/([^/]+)\/(.+)$/.exec(path);
+          const oaAct = /^\/clients\/([^/]+)\/(.+)$/.exec(path);
           if (oaAct) {
             const clientName = decodeURIComponent(oaAct[1]!);
             const act = oaAct[2]!;
@@ -314,12 +314,12 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
             if (act === "scope-map") {
               await deps.backend.updateOAuth2ScopeMap(clientName, form.group ?? "", splitList(form.scopes), req.signal);
               logAudit("oauth2.scope_map.set", { client: clientName, group: form.group });
-              return redirectTo(`/oauth2/${enc}`, `Updated scope map for ${form.group}`);
+              return redirectTo(`/clients/${enc}`, `Updated scope map for ${form.group}`);
             }
             if (act === "scope-map/delete") {
               await deps.backend.deleteOAuth2ScopeMap(clientName, form.group ?? "", req.signal);
               logAudit("oauth2.scope_map.delete", { client: clientName, group: form.group });
-              return redirectTo(`/oauth2/${enc}`, `Removed scope map for ${form.group}`);
+              return redirectTo(`/clients/${enc}`, `Removed scope map for ${form.group}`);
             }
             if (act === "claim-map") {
               await deps.backend.updateOAuth2ClaimMap(
@@ -330,40 +330,40 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
                 req.signal,
               );
               logAudit("oauth2.claim_map.set", { client: clientName, claim: form.claim, group: form.group });
-              return redirectTo(`/oauth2/${enc}`, `Updated claim map ${form.claim}`);
+              return redirectTo(`/clients/${enc}`, `Updated claim map ${form.claim}`);
             }
             if (act === "claim-map/delete") {
               await deps.backend.deleteOAuth2ClaimMap(clientName, form.claim ?? "", form.group ?? "", req.signal);
               logAudit("oauth2.claim_map.delete", { client: clientName, claim: form.claim, group: form.group });
-              return redirectTo(`/oauth2/${enc}`, `Removed claim map ${form.claim}`);
+              return redirectTo(`/clients/${enc}`, `Removed claim map ${form.claim}`);
             }
             if (act === "pkce") {
               await deps.backend.setOAuth2Pkce(clientName, form.enabled === "1", req.signal);
               logAudit("oauth2.pkce", { client: clientName, enabled: form.enabled === "1" });
-              return redirectTo(`/oauth2/${enc}`, form.enabled === "1" ? "Enabled PKCE" : "Disabled PKCE");
+              return redirectTo(`/clients/${enc}`, form.enabled === "1" ? "Enabled PKCE" : "Disabled PKCE");
             }
             if (act === "short-username") {
               await deps.backend.setOAuth2ShortUsername(clientName, form.prefer === "1", req.signal);
               logAudit("oauth2.short_username", { client: clientName, prefer: form.prefer === "1" });
-              return redirectTo(`/oauth2/${enc}`, "Updated username format");
+              return redirectTo(`/clients/${enc}`, "Updated username format");
             }
             if (act === "reset-secret") {
               const issued = await deps.backend.resetOAuth2Secret(clientName, req.signal);
               logAudit("oauth2.secret.reset", { client: clientName });
               const snap = await deps.backend.snapshot(req.signal);
               const client = snap.oauth2_clients.find((c) => c.name.toLowerCase() === clientName.toLowerCase());
-              if (!client) return redirectTo("/oauth2", "Reset client secret");
+              if (!client) return redirectTo("/clients", "Reset client secret");
               return htmlReply(renderOAuth2DetailPage(ctx, snap, client, issued), 200, csrfState.setCookie);
             }
             if (act === "rotate-keys") {
               await deps.backend.rotateOAuth2Keys(clientName, req.signal);
               logAudit("oauth2.keys.rotate", { client: clientName });
-              return redirectTo(`/oauth2/${enc}`, "Rotated OAuth2 signing keys");
+              return redirectTo(`/clients/${enc}`, "Rotated OAuth2 signing keys");
             }
             if (act === "delete") {
               await deps.backend.deleteOAuth2Client(clientName, req.signal);
               logAudit("oauth2.delete", { client: clientName });
-              return redirectTo("/oauth2", `Deleted OAuth2 client ${clientName}`);
+              return redirectTo("/clients", `Deleted OAuth2 client ${clientName}`);
             }
           }
 
@@ -425,8 +425,8 @@ export function createIdApp(deps: IdAppDeps): (req: Request) => Promise<Response
             ? "/people"
             : path.startsWith("/groups")
               ? "/groups"
-              : path.startsWith("/oauth2")
-                ? "/oauth2"
+              : path.startsWith("/clients")
+                ? "/clients"
                 : path.startsWith("/service-accounts")
                   ? "/service-accounts"
                   : path.startsWith("/system")

@@ -109,7 +109,7 @@ function navLinks(isAdmin: boolean): readonly NavLink[] {
     ["apps", "/", "Apps"],
     ["people", "/people", "People"],
     ["groups", "/groups", "Groups"],
-    ["oauth2", "/oauth2", "OAuth2"],
+    ["clients", "/clients", "OAuth2"],
     ["service-accounts", "/service-accounts", "Service Accounts"],
     ["system", "/system", "System"],
   ];
@@ -127,6 +127,7 @@ function layout(ctx: ViewContext, title: string, active: string, body: string): 
     flash: ctx.flash,
     extraCss: ID_CSS,
     extraScript: CLIENT_SCRIPT,
+    authPrefix: "/_/auth",
   });
 }
 
@@ -211,7 +212,7 @@ export function renderAppsPortalPage(ctx: ViewContext, snap: IdSnapshot): string
   const head =
     `<div class="id-head">` +
     `<div class="id-title">${ico("apps")}<span>Applications</span></div>` +
-    (ctx.isAdmin ? `<div class="id-actions"><a class="id-btn" href="/oauth2">${ico("shield")}<span>Configure OAuth2</span></a></div>` : "") +
+    (ctx.isAdmin ? `<div class="id-actions"><a class="id-btn" href="/clients">${ico("shield")}<span>Configure OAuth2</span></a></div>` : "") +
     `</div>`;
 
   return layout(ctx, "apps", "apps", `${myCard}${kpis}${head}${cards}`);
@@ -511,7 +512,7 @@ export function renderGroupDetailPage(ctx: ViewContext, snap: IdSnapshot, group:
   return layout(ctx, group.name, "groups", `${head}<div class="id-grid-2">${membersBox}${policyBox}</div>${dangerBox}`);
 }
 
-/* OAuth2 / OIDC clients list (/oauth2). */
+/* OAuth2 / OIDC clients list (/clients). */
 export function renderOAuth2ListPage(ctx: ViewContext, snap: IdSnapshot): string {
   const e = escapeHtml;
   const head =
@@ -523,7 +524,7 @@ export function renderOAuth2ListPage(ctx: ViewContext, snap: IdSnapshot): string
   const drawer =
     `<div id="id-drawer-oauth2" class="id-drawer" hidden>` +
     `<div class="id-drawer-head"><span>Register OAuth2 / OIDC client</span><button type="button" class="id-btn ghost" data-close-drawer="id-drawer-oauth2">${ico("x")}</button></div>` +
-    `<form class="id-form" method="post" action="/oauth2/create">${csrfInput(ctx.csrfToken)}` +
+    `<form class="id-form" method="post" action="/clients/create">${csrfInput(ctx.csrfToken)}` +
     `<div class="id-form-grid">` +
     `<div class="id-field"><label>Client slug</label><input name="name" required pattern="[A-Za-z0-9._-]{1,64}" placeholder="docs"></div>` +
     `<div class="id-field"><label>Display name</label><input name="display_name" required placeholder="docs"></div>` +
@@ -536,23 +537,23 @@ export function renderOAuth2ListPage(ctx: ViewContext, snap: IdSnapshot): string
           (c) =>
             `<div class="id-row">` +
             `<div class="id-row-info">` +
-            `<div class="id-row-title"><a href="/oauth2/${encodeURIComponent(c.name)}">${e(c.display_name)}</a><span class="id-mono mute">${e(c.name)}</span>` +
+            `<div class="id-row-title"><a href="/clients/${encodeURIComponent(c.name)}">${e(c.display_name)}</a><span class="id-mono mute">${e(c.name)}</span>` +
             `${c.pkce_enabled ? pill("ok", "PKCE") : pill("warn", "No PKCE")}` +
             `${c.legacy_crypto ? pill("warn", "RS256") : pill("none", "ES256")}` +
             `${c.prefer_short_username ? pill("none", "short-user") : ""}` +
             `</div>` +
             `<div class="id-row-sub"><span class="id-mono">${e(c.origin_landing)}</span><span>· ${Object.keys(c.scope_maps).length} scope maps</span><span>· ${Object.keys(c.claim_maps).length} claim maps</span></div>` +
             `</div>` +
-            `<div class="id-row-side"><a class="id-btn ghost" href="/oauth2/${encodeURIComponent(c.name)}">Configure</a></div>` +
+            `<div class="id-row-side"><a class="id-btn ghost" href="/clients/${encodeURIComponent(c.name)}">Configure</a></div>` +
             `</div>`,
         )
         .join("")
     : `<div class="id-empty">No OAuth2 clients registered.</div>`;
 
-  return layout(ctx, "oauth2", "oauth2", `${head}${drawer}<div class="id-box">${rows}</div>`);
+  return layout(ctx, "oauth2", "clients", `${head}${drawer}<div class="id-box">${rows}</div>`);
 }
 
-/* OAuth2 client detail (/oauth2/:name). */
+/* OAuth2 client detail (/clients/:name). */
 export function renderOAuth2DetailPage(
   ctx: ViewContext,
   snap: IdSnapshot,
@@ -564,10 +565,10 @@ export function renderOAuth2DetailPage(
 
   const head =
     `<div class="id-head">` +
-    `<div class="id-title">${ico("shield")}<a href="/oauth2">OAuth2</a><span class="id-sep">/</span><span>${e(client.name)}</span>${client.pkce_enabled ? pill("ok", "PKCE") : pill("warn", "No PKCE")}</div>` +
+    `<div class="id-title">${ico("shield")}<a href="/clients">OAuth2</a><span class="id-sep">/</span><span>${e(client.name)}</span>${client.pkce_enabled ? pill("ok", "PKCE") : pill("warn", "No PKCE")}</div>` +
     `<div class="id-actions">` +
-    `<form class="id-inline" method="post" action="/oauth2/${enc}/reset-secret">${csrfInput(ctx.csrfToken)}<button class="id-btn" type="submit">${ico("key")}<span>Reset client secret</span></button></form>` +
-    `<form class="id-inline" method="post" action="/oauth2/${enc}/rotate-keys">${csrfInput(ctx.csrfToken)}<button class="id-btn" type="submit">${ico("refresh")}<span>Rotate signing keys</span></button></form>` +
+    `<form class="id-inline" method="post" action="/clients/${enc}/reset-secret">${csrfInput(ctx.csrfToken)}<button class="id-btn" type="submit">${ico("key")}<span>Reset client secret</span></button></form>` +
+    `<form class="id-inline" method="post" action="/clients/${enc}/rotate-keys">${csrfInput(ctx.csrfToken)}<button class="id-btn" type="submit">${ico("refresh")}<span>Rotate signing keys</span></button></form>` +
     `</div></div>`;
 
   const secretBanner = issuedSecret
@@ -588,8 +589,8 @@ export function renderOAuth2DetailPage(
     `<dt>Discovery URL</dt><dd class="id-mono">${e(snap.domain.public_origin)}/oauth2/openid/${e(client.name)}/.well-known/openid-configuration</dd>` +
     `</dl>` +
     `<div class="id-actions">` +
-    `<form class="id-inline" method="post" action="/oauth2/${enc}/pkce">${csrfInput(ctx.csrfToken)}<input type="hidden" name="enabled" value="${client.pkce_enabled ? "0" : "1"}"><button class="id-btn" type="submit">${client.pkce_enabled ? "Disable PKCE" : "Enable PKCE"}</button></form>` +
-    `<form class="id-inline" method="post" action="/oauth2/${enc}/short-username">${csrfInput(ctx.csrfToken)}<input type="hidden" name="prefer" value="${client.prefer_short_username ? "0" : "1"}"><button class="id-btn" type="submit">${client.prefer_short_username ? "Use SPN username" : "Prefer short username"}</button></form>` +
+    `<form class="id-inline" method="post" action="/clients/${enc}/pkce">${csrfInput(ctx.csrfToken)}<input type="hidden" name="enabled" value="${client.pkce_enabled ? "0" : "1"}"><button class="id-btn" type="submit">${client.pkce_enabled ? "Disable PKCE" : "Enable PKCE"}</button></form>` +
+    `<form class="id-inline" method="post" action="/clients/${enc}/short-username">${csrfInput(ctx.csrfToken)}<input type="hidden" name="prefer" value="${client.prefer_short_username ? "0" : "1"}"><button class="id-btn" type="submit">${client.prefer_short_username ? "Use SPN username" : "Prefer short username"}</button></form>` +
     `</div></div></div>`;
 
   const scopeRows = Object.entries(client.scope_maps);
@@ -603,12 +604,12 @@ export function renderOAuth2DetailPage(
           .map(
             ([grp, scopes]) =>
               `<tr><td><a href="/groups/${encodeURIComponent(grp)}">${e(grp)}</a></td><td class="id-mono">${e(scopes.join(", "))}</td><td style="text-align:right">` +
-              `<form class="id-inline" method="post" action="/oauth2/${enc}/scope-map/delete">${csrfInput(ctx.csrfToken)}<input type="hidden" name="group" value="${e(grp)}"><button class="id-btn danger" type="submit">${ico("trash")}</button></form></td></tr>`,
+              `<form class="id-inline" method="post" action="/clients/${enc}/scope-map/delete">${csrfInput(ctx.csrfToken)}<input type="hidden" name="group" value="${e(grp)}"><button class="id-btn danger" type="submit">${ico("trash")}</button></form></td></tr>`,
           )
           .join("") +
         `</tbody></table>`
       : `<div class="mute" style="font-size:var(--site-font-small)">No scope maps configured.</div>`) +
-    `<form class="id-form" method="post" action="/oauth2/${enc}/scope-map">${csrfInput(ctx.csrfToken)}` +
+    `<form class="id-form" method="post" action="/clients/${enc}/scope-map">${csrfInput(ctx.csrfToken)}` +
     `<div class="id-form-grid">` +
     `<div class="id-field"><label>Group</label><input name="group" required placeholder="${e(client.name)}_users"></div>` +
     `<div class="id-field"><label>Scopes (space or comma separated)</label><input name="scopes" required value="openid email profile"></div>` +
@@ -628,12 +629,12 @@ export function renderOAuth2DetailPage(
           .map(
             ({ claim, grp, vals }) =>
               `<tr><td class="id-mono"><b>${e(claim)}</b></td><td><a href="/groups/${encodeURIComponent(grp)}">${e(grp)}</a></td><td class="id-mono">${e(vals.join(", "))}</td><td style="text-align:right">` +
-              `<form class="id-inline" method="post" action="/oauth2/${enc}/claim-map/delete">${csrfInput(ctx.csrfToken)}<input type="hidden" name="claim" value="${e(claim)}"><input type="hidden" name="group" value="${e(grp)}"><button class="id-btn danger" type="submit">${ico("trash")}</button></form></td></tr>`,
+              `<form class="id-inline" method="post" action="/clients/${enc}/claim-map/delete">${csrfInput(ctx.csrfToken)}<input type="hidden" name="claim" value="${e(claim)}"><input type="hidden" name="group" value="${e(grp)}"><button class="id-btn danger" type="submit">${ico("trash")}</button></form></td></tr>`,
           )
           .join("") +
         `</tbody></table>`
       : `<div class="mute" style="font-size:var(--site-font-small)">No custom claim maps configured.</div>`) +
-    `<form class="id-form" method="post" action="/oauth2/${enc}/claim-map">${csrfInput(ctx.csrfToken)}` +
+    `<form class="id-form" method="post" action="/clients/${enc}/claim-map">${csrfInput(ctx.csrfToken)}` +
     `<div class="id-form-grid">` +
     `<div class="id-field"><label>Claim name</label><input name="claim" required placeholder="${e(client.name)}_role"></div>` +
     `<div class="id-field"><label>Group</label><input name="group" required placeholder="${e(client.name)}_admins"></div>` +
@@ -646,10 +647,10 @@ export function renderOAuth2DetailPage(
     `<div class="id-box-head"><span>${ico("trash")} Danger Zone</span></div>` +
     `<div class="id-box-body" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap">` +
     `<span class="mute" style="font-size:var(--site-font-small)">Delete OAuth2 client <code>${e(client.name)}</code>.</span>` +
-    `<form class="id-inline" method="post" action="/oauth2/${enc}/delete">${csrfInput(ctx.csrfToken)}<button class="id-btn danger" type="submit">${ico("trash")}<span>Delete client</span></button></form>` +
+    `<form class="id-inline" method="post" action="/clients/${enc}/delete">${csrfInput(ctx.csrfToken)}<button class="id-btn danger" type="submit">${ico("trash")}<span>Delete client</span></button></form>` +
     `</div></div>`;
 
-  return layout(ctx, client.name, "oauth2", `${head}${secretBanner}${metaBox}<div class="id-grid-2">${scopeBox}${claimBox}</div>${dangerBox}`);
+  return layout(ctx, client.name, "clients", `${head}${secretBanner}${metaBox}<div class="id-grid-2">${scopeBox}${claimBox}</div>${dangerBox}`);
 }
 
 /* Service Accounts & API Tokens (/service-accounts). */
@@ -749,8 +750,9 @@ export function renderSystemPage(ctx: ViewContext, snap: IdSnapshot): string {
     `<div class="id-box-head"><span>${ico("shield")} Protocol Split (Caddy ↔ kanidmd)</span></div>` +
     `<div class="id-box-body">` +
     `<dl class="id-kv">` +
-    `<dt>kanidmd (:8443)</dt><dd class="id-mono">/oauth2/*, /.well-known/*, /v1/*, /ui/login*, /ui/reset*, /ui/profile*</dd>` +
-    `<dt>id-web (CLI)</dt><dd class="id-mono">/, /people/*, /groups/*, /oauth2/* (admin), /service-accounts/*, /system/*</dd>` +
+    `<dt>kanidmd (:8443)</dt><dd class="id-mono">/oauth2/*, /.well-known/*, /v1/*, /scim/*, /ui/*, /pkg/*, /status</dd>` +
+    `<dt>oauth2-proxy (:4180)</dt><dd class="id-mono">/_/auth/*</dd>` +
+    `<dt>id-web (CLI)</dt><dd class="id-mono">/, /people/*, /groups/*, /clients/*, /service-accounts/*, /system/*</dd>` +
     `<dt>Auth policy</dt><dd>Passkeys required for <code>idm_all_persons</code></dd>` +
     `</dl>` +
     `</div></div>`;

@@ -446,9 +446,14 @@ export interface KanidmCliOptions {
   adminName?: string;
   passwordFile?: string;
   password?: string;
+  sysAdminName?: string;
+  sysAdminPasswordFile?: string;
+  sysAdminPassword?: string;
   acceptInvalidCerts?: boolean;
   caPath?: string;
 }
+
+type KanidmRole = "idm" | "sys";
 
 type RawKanidmEntry = {
   attrs?: Record<string, unknown[]>;
@@ -472,6 +477,26 @@ function stripSpn(spnOrName: string): string {
   return at > 0 ? spnOrName.slice(0, at) : spnOrName;
 }
 
+function parseYamlRecords(clean: string): RawKanidmEntry[] {
+  const blocks = clean.split(/^---\s*$/m).map((b) => b.trim()).filter(Boolean);
+  const out: RawKanidmEntry[] = [];
+  for (const block of blocks) {
+    const attrs: Record<string, string[]> = {};
+    let hasKey = false;
+    for (const line of block.split(/\r?\n/)) {
+      const m = /^([a-zA-Z0-9_-]+):\s*(.*)$/.exec(line.trim());
+      if (!m) continue;
+      const key = m[1]!;
+      const val = m[2]!.trim();
+      if (!attrs[key]) attrs[key] = [];
+      attrs[key]!.push(val);
+      hasKey = true;
+    }
+    if (hasKey) out.push({ attrs });
+  }
+  return out;
+}
+
 function parseJsonRecords(stdout: string): RawKanidmEntry[] {
   const clean = stdout.trim();
   if (!clean) return [];
@@ -480,7 +505,6 @@ function parseJsonRecords(stdout: string): RawKanidmEntry[] {
     if (Array.isArray(parsed)) return parsed as RawKanidmEntry[];
     if (parsed && typeof parsed === "object") return [parsed as RawKanidmEntry];
   } catch {
-    // Kanidm sometimes emits newline-delimited JSON objects.
     const out: RawKanidmEntry[] = [];
     for (const line of clean.split(/\r?\n/)) {
       const t = line.trim();
@@ -491,7 +515,8 @@ function parseJsonRecords(stdout: string): RawKanidmEntry[] {
         // Ignore non-JSON log lines.
       }
     }
-    return out;
+    if (out.length) return out;
+    return parseYamlRecords(clean);
   }
   return [];
 }
@@ -524,11 +549,15 @@ function parseScopeMaps(raw: string[]): Record<string, string[]> {
 function parseClaimMaps(raw: string[]): Record<string, Record<string, string[]>> {
   const maps: Record<string, Record<string, string[]>> = {};
   for (const item of raw) {
-    const m = /^([^:]+):([^:]+):\s*\{([^}]*)\}/.exec(item) ?? /^([^:]+):([^:]+):\s*(.+)$/.exec(item);
+    const m =
+      /^([^:]+):([^:]+):[^:]*:\s*(.+)$/.exec(item) ??
+      /^([^:]+):([^:]+):\s*\{([^}]*)\}/.exec(item) ??
+      /^([^:]+):([^:]+):\s*(.+)$/.exec(item);
     if (!m) continue;
     const claim = m[1]!.trim();
     const grp = stripSpn(m[2]!.trim());
-    const vals = m[3]!
+    const rawBody = m[3]!.replace(/^\{|\}$/g, "");
+    const vals = rawBody
       .split(/[,\s]+/)
       .map((s) => s.replace(/^["']|["']$/g, "").trim())
       .filter(Boolean);
@@ -538,7 +567,23 @@ function parseClaimMaps(raw: string[]): Record<string, Record<string, string[]>>
   return maps;
 }
 
-/* Live backend driving Kanidm exclusively through the `kanidm` CLI (`-o json`). */
+function parseSessions(raw: string[]): PersonSession[] {
+  const out: PersonSession[] = [];
+  for (const line of raw) {
+    const idMatch = /^([0-9a-f-]{8,}):\s*(.*)$/i.exec(line.trim());
+    if (!idMatch) continue;
+    const id = idMatch[1]!;
+    const rest = idMatch[2]!;
+    const issued = /issued at:\s*([^,]+)/i.exec(rest)?.[1]?.trim() ?? "";
+    const expiry = /state:\s*([^,]+)/i.exec(rest)?.[1]?.trim() ?? null;
+    const scope = /scope:\s*([^,]+)/i.exec(rest)?.[1]?.trim() ?? "ReadOnly";
+    const label = /label:\s*([^,]+)/i.exec(rest)?.[1]?.trim() ?? scope;
+    out.push({ id, label, issued_at: issued, expiry, scope });
+  }
+  return out;
+}
+
+/* Live backend driving Kanidm via the `kanidm` CLI with dual idm_admin and admin roles. */
 export class KanidmCliBackend implements IdBackend {
   private readonly kanidmBin: string;
   private readonly url: string;
@@ -546,10 +591,13 @@ export class KanidmCliBackend implements IdBackend {
   private readonly adminName: string;
   private readonly passwordFile: string;
   private readonly password: string;
+  private readonly sysAdminName: string;
+  private readonly sysAdminPasswordFile: string;
+  private readonly sysAdminPassword: string;
   private readonly acceptInvalidCerts: boolean;
   private readonly caPath: string;
   private sessionHome: string | null = null;
-  private loggedInAt = 0;
+  private loggedInAt: Record<KanidmRole, number> = { idm: 0, sys: 0 };
 
   constructor(opts: KanidmCliOptions = {}) {
     this.kanidmBin = opts.kanidmBin ?? process.env.KANIDM_BIN ?? Bun.which("kanidm") ?? "/run/current-system/sw/bin/kanidm";
@@ -558,26 +606,35 @@ export class KanidmCliBackend implements IdBackend {
     this.adminName = opts.adminName ?? process.env.KANIDM_NAME ?? "idm_admin";
     this.passwordFile = opts.passwordFile ?? process.env.KANIDM_PASSWORD_FILE ?? "";
     this.password = opts.password ?? process.env.KANIDM_PASSWORD ?? "";
+    this.sysAdminName = opts.sysAdminName ?? process.env.KANIDM_SYSADMIN_NAME ?? "admin";
+    this.sysAdminPasswordFile = opts.sysAdminPasswordFile ?? process.env.KANIDM_SYSADMIN_PASSWORD_FILE ?? "";
+    this.sysAdminPassword = opts.sysAdminPassword ?? process.env.KANIDM_SYSADMIN_PASSWORD ?? "";
     this.acceptInvalidCerts = opts.acceptInvalidCerts ?? process.env.KANIDM_ACCEPT_INVALID_CERTS === "true";
     this.caPath = opts.caPath ?? process.env.KANIDM_CA_PATH ?? "";
   }
 
-  private resolvePassword(): string {
-    if (this.password) return this.password;
-    if (this.passwordFile && existsSync(this.passwordFile)) {
-      return readFileSync(this.passwordFile, "utf8").trim();
+  private resolveCreds(role: KanidmRole): { name: string; password: string } {
+    if (role === "sys") {
+      if (this.sysAdminPassword) return { name: this.sysAdminName, password: this.sysAdminPassword };
+      if (this.sysAdminPasswordFile && existsSync(this.sysAdminPasswordFile)) {
+        return { name: this.sysAdminName, password: readFileSync(this.sysAdminPasswordFile, "utf8").trim() };
+      }
     }
-    return "";
+    if (this.password) return { name: this.adminName, password: this.password };
+    if (this.passwordFile && existsSync(this.passwordFile)) {
+      return { name: this.adminName, password: readFileSync(this.passwordFile, "utf8").trim() };
+    }
+    return { name: this.adminName, password: "" };
   }
 
-  private baseEnv(extra: Record<string, string> = {}): Record<string, string> {
+  private baseEnv(name: string, extra: Record<string, string> = {}): Record<string, string> {
     if (!this.sessionHome) {
       this.sessionHome = mkdtempSync(join(tmpdir(), "kanidm-cli-"));
     }
     const env: Record<string, string> = {
       HOME: this.sessionHome,
       KANIDM_URL: this.url,
-      KANIDM_NAME: this.adminName,
+      KANIDM_NAME: name,
       KANIDM_OUTPUT: "json",
       ...extra,
     };
@@ -586,38 +643,54 @@ export class KanidmCliBackend implements IdBackend {
     return env;
   }
 
-  private async ensureSession(signal?: AbortSignal): Promise<void> {
-    const pw = this.resolvePassword();
-    if (!pw) return;
-    if (Date.now() - this.loggedInAt < 10 * 60_000) return;
+  private async ensureSession(role: KanidmRole, signal?: AbortSignal): Promise<string> {
+    const creds = this.resolveCreds(role);
+    const effectiveRole: KanidmRole = creds.name === this.sysAdminName ? "sys" : "idm";
+    if (!creds.password) return creds.name;
+    if (Date.now() - this.loggedInAt[effectiveRole] < 10 * 60_000) return creds.name;
     const res = await runCommand({
       bin: this.kanidmBin,
       args: ["login"],
-      env: this.baseEnv({ KANIDM_PASSWORD: pw }),
+      env: this.baseEnv(creds.name, { KANIDM_PASSWORD: creds.password }),
       timeoutMs: 15_000,
       signal,
     });
-    if (res.exitCode === 0) this.loggedInAt = Date.now();
+    if (res.exitCode === 0) this.loggedInAt[effectiveRole] = Date.now();
+    return creds.name;
   }
 
   private async runKanidm(
     args: string[],
-    opts: { json?: boolean; signal?: AbortSignal; allowFail?: boolean } = {},
+    opts: { json?: boolean; signal?: AbortSignal; allowFail?: boolean; role?: KanidmRole } = {},
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    await this.ensureSession(opts.signal);
+    const role = opts.role ?? "idm";
     const fullArgs = opts.json === false ? args : ["-o", "json", ...args];
-    const res = await runCommand({
-      bin: this.kanidmBin,
-      args: fullArgs,
-      env: this.baseEnv(),
-      timeoutMs: 20_000,
-      signal: opts.signal,
-    });
-    if (res.timedOut) throw new CliError("kanidm command timed out", 504, "unavailable");
-    if (!opts.allowFail && res.exitCode !== 0) {
-      throw classifyCliError(res.stderr || res.stdout, `kanidm ${args[0] ?? ""} failed`);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const name = await this.ensureSession(role, opts.signal);
+      const res = await runCommand({
+        bin: this.kanidmBin,
+        args: fullArgs,
+        env: this.baseEnv(name),
+        timeoutMs: 20_000,
+        signal: opts.signal,
+      });
+      if (res.timedOut) throw new CliError("kanidm command timed out", 504, "unavailable");
+      const authExpired =
+        res.exitCode !== 0 &&
+        attempt === 0 &&
+        /no valid authentication tokens|sessionexpired|401 unauthorized/i.test(res.stderr + res.stdout);
+      if (authExpired) {
+        this.loggedInAt.idm = 0;
+        this.loggedInAt.sys = 0;
+        continue;
+      }
+      if (!opts.allowFail && res.exitCode !== 0) {
+        throw classifyCliError(res.stderr || res.stdout, `kanidm ${args[0] ?? ""} failed`);
+      }
+      return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
     }
-    return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+    throw new CliError(`kanidm ${args[0] ?? ""} failed`, 502, "cli_error");
   }
 
   dispose(): void {
@@ -629,12 +702,12 @@ export class KanidmCliBackend implements IdBackend {
 
   async snapshot(signal?: AbortSignal): Promise<IdSnapshot> {
     const [domRes, persRes, grpRes, oaRes, saRes, recRes] = await Promise.all([
-      this.runKanidm(["system", "domain", "show"], { signal, allowFail: true }),
-      this.runKanidm(["person", "list"], { signal, allowFail: true }),
-      this.runKanidm(["group", "list"], { signal, allowFail: true }),
-      this.runKanidm(["system", "oauth2", "list"], { signal, allowFail: true }),
-      this.runKanidm(["service-account", "list"], { signal, allowFail: true }),
-      this.runKanidm(["recycle-bin", "list"], { signal, allowFail: true }),
+      this.runKanidm(["system", "domain", "show"], { signal, allowFail: true, role: "sys" }),
+      this.runKanidm(["person", "list"], { signal, allowFail: true, role: "idm" }),
+      this.runKanidm(["group", "list"], { signal, allowFail: true, role: "idm" }),
+      this.runKanidm(["system", "oauth2", "list"], { signal, allowFail: true, role: "idm" }),
+      this.runKanidm(["service-account", "list"], { signal, allowFail: true, role: "idm" }),
+      this.runKanidm(["recycle-bin", "list"], { signal, allowFail: true, role: "sys" }),
     ]);
 
     const domEntry = parseJsonRecords(domRes.stdout)[0] ?? {};
@@ -651,15 +724,20 @@ export class KanidmCliBackend implements IdBackend {
     const persons: IdPerson[] = parseJsonRecords(persRes.stdout).map((e) => {
       const name = attrFirst(e, "name");
       const expired = attrFirst(e, "account_expire") || null;
-      const pkCount = attrStrs(e, "passkeys").length + attrStrs(e, "attested_passkeys").length;
-      const credType: IdPerson["credential_type"] = attrStrs(e, "attested_passkeys").length
+      const attestedCount =
+        attrStrs(e, "attested_passkeys").length + attrStrs(e, "attested_passkey_credential").length;
+      const pkCount =
+        attrStrs(e, "passkeys").length + attrStrs(e, "passkey_credential").length + attestedCount;
+      const credType: IdPerson["credential_type"] = attestedCount
         ? "attested_passkey"
         : pkCount > 0
           ? "passkey"
           : attrStrs(e, "primary_credential").length
             ? "password"
             : "none";
-      const rawSessions = Array.isArray(e.sessions) ? (e.sessions as PersonSession[]) : [];
+      const rawSessions = Array.isArray(e.sessions)
+        ? (e.sessions as PersonSession[])
+        : parseSessions(attrStrs(e, "user_auth_token_session"));
       return {
         uuid: attrFirst(e, "uuid"),
         name,
@@ -683,12 +761,13 @@ export class KanidmCliBackend implements IdBackend {
       const minRaw = attrFirst(e, "credential_type_minimum").toLowerCase();
       const min: CredentialMinimum | null =
         minRaw === "any" || minRaw === "mfa" || minRaw === "passkey" || minRaw === "attested_passkey" ? minRaw : null;
+      const members = [...new Set([...attrStrs(e, "member"), ...attrStrs(e, "dynmember")].map(stripSpn))];
       return {
         uuid: attrFirst(e, "uuid"),
         name,
         spn: attrFirst(e, "spn", `${name}@${domain.domain}`),
         description: attrFirst(e, "description"),
-        members: attrStrs(e, "member").map(stripSpn),
+        members,
         account_policy_enabled: classes.includes("account_policy") || min !== null,
         credential_type_minimum: min,
       };
@@ -724,6 +803,45 @@ export class KanidmCliBackend implements IdBackend {
         tokens: [],
       };
     });
+
+    const customSas = service_accounts.filter((s) => !["admin", "idm_admin", "anonymous"].includes(s.name)).slice(0, 12);
+    if (customSas.length > 0) {
+      await Promise.all(
+        customSas.map(async (sa) => {
+          const tokRes = await this.runKanidm(["service-account", "api-token", "status", sa.name], {
+            signal,
+            allowFail: true,
+            role: "idm",
+          });
+          if (tokRes.exitCode !== 0) return;
+          try {
+            const parsed = JSON.parse(tokRes.stdout.trim() || "[]") as Array<{
+              token_id?: string;
+              label?: string;
+              purpose?: string;
+              issued_at?: number | string;
+              expiry?: number | string | null;
+            }>;
+            if (!Array.isArray(parsed)) return;
+            sa.tokens = parsed.map((t) => ({
+              id: String(t.token_id ?? ""),
+              label: String(t.label ?? "token"),
+              read_write: String(t.purpose ?? "").toLowerCase().includes("write"),
+              issued_at:
+                typeof t.issued_at === "number" ? new Date(t.issued_at * 1000).toISOString() : String(t.issued_at ?? ""),
+              expiry:
+                typeof t.expiry === "number"
+                  ? new Date(t.expiry * 1000).toISOString()
+                  : t.expiry
+                    ? String(t.expiry)
+                    : null,
+            }));
+          } catch {
+            // Ignore non-JSON token status output.
+          }
+        }),
+      );
+    }
 
     const recycle_bin: RecycledObject[] = parseJsonRecords(recRes.stdout).map((e) => ({
       uuid: attrFirst(e, "uuid"),
@@ -906,7 +1024,11 @@ export class KanidmCliBackend implements IdBackend {
     const clean = assertSlug(name, "oauth2 client");
     await this.runKanidm(["system", "oauth2", "reset-basic-secret", clean], { signal });
     const show = await this.runKanidm(["system", "oauth2", "show-basic-secret", clean], { json: false, signal });
-    const secret = show.stdout.trim().split(/\s+/).pop() ?? "";
+    const lines = show.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/\bWARN\b/.test(l));
+    const secret = (lines[lines.length - 1] ?? "").split(/\s+/).pop() ?? "";
     return { client: clean, secret };
   }
 
@@ -946,7 +1068,11 @@ export class KanidmCliBackend implements IdBackend {
     args.push(clean, label.trim() || "api-token");
     if (expiry?.trim()) args.push(expiry.trim());
     const res = await this.runKanidm(args, { json: false, signal });
-    const token = res.stdout.trim().split(/\s+/).pop() ?? "";
+    const lines = res.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/\bWARN\b/.test(l));
+    const token = (lines[lines.length - 1] ?? "").split(/\s+/).pop() ?? "";
     return { account: clean, label: label.trim() || "api-token", token, read_write: readWrite };
   }
 
@@ -957,10 +1083,10 @@ export class KanidmCliBackend implements IdBackend {
   }
 
   async setDomainDisplayName(displayName: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["system", "domain", "set-displayname", displayName.trim()], { signal });
+    await this.runKanidm(["system", "domain", "set-displayname", displayName.trim()], { signal, role: "sys" });
   }
 
   async reviveRecycled(name: string, signal?: AbortSignal): Promise<void> {
-    await this.runKanidm(["recycle-bin", "revive", name.trim()], { signal });
+    await this.runKanidm(["recycle-bin", "revive", name.trim()], { signal, role: "sys" });
   }
 }

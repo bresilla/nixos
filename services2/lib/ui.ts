@@ -246,9 +246,12 @@ export function renderPage(
     accountMenu?: string;
     accountMenuItems?: readonly AccountMenuItem[];
     signIn?: boolean;
+    authPrefix?: string;
   },
 ): string {
   const e = escapeHtml;
+  const authPrefix = opts.authPrefix ?? "/oauth2";
+  const signOutHref = `${authPrefix}/sign_out?rd=https%3A%2F%2Fid.bresilla.com%2Fui%2Flogout`;
   const nav = opts.links
     .map(([key, href, label]) => `<a href="${e(href)}" ${key === opts.active ? "class=on aria-current=location" : ""}>${e(label)}</a>`)
     .join("");
@@ -258,9 +261,9 @@ export function renderPage(
   const account =
     (opts.accountExtra || "") +
     (opts.user
-      ? `<details class=site-account><summary aria-label="${e(opts.user)} account">${icon(assets, "user")}</summary><div><span class=mute>${e(opts.user)}</span>${menuHtml}<a href="${SIGN_OUT}" class=item>Sign out</a></div></details>`
+      ? `<details class=site-account><summary aria-label="${e(opts.user)} account">${icon(assets, "user")}</summary><div><span class=mute>${e(opts.user)}</span>${menuHtml}<a href="${signOutHref}" class=item>Sign out</a></div></details>`
       : opts.signIn !== false
-        ? `<a href="/oauth2/start?rd=${encodeURIComponent(opts.here)}" class=item>Sign in</a>`
+        ? `<a href="${authPrefix}/start?rd=${encodeURIComponent(opts.here)}" class=item>Sign in</a>`
         : "");
 
   const values: Record<string, string> = {

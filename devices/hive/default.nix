@@ -26,17 +26,17 @@ in
   bresilla.server = {
     tunnel = { enable = true; id = "12c748bd-aa30-49a8-a0d4-2bb7f21267de"; credentials = "/var/lib/cloudflared-hive-nix.json"; };
     gitea.enable = true;
-    id.enable = true;
-    vault.enable = true;
     ca.enable = true;
     net.enable = true;
-    # Tier 1, 2 & 3 migrated to services2 (uncomment here & disable in server2 to roll back):
+    # Tier 1, 2, 3 & 4 (id, vault) migrated to services2 (uncomment here & disable in server2 to roll back):
     # status.enable = true;
     # search.enable = true;
     # work.enable = true;
     # s3.enable = true;
     # cache.enable = true;
     # ci.enable = true;
+    # id.enable = true;
+    # vault.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";
@@ -52,6 +52,8 @@ in
     s3.enable = true;
     cache.enable = true;
     ci.enable = true;
+    id.enable = true;
+    vault.enable = true;
   };
 
   # dump's hub, on the cable to nest; the status page edits its target list.

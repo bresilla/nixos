@@ -418,6 +418,7 @@ export interface BesaCliOptions {
   besaBin?: string;
   passwordVault?: string;
   passkeyVault?: string;
+  identityFile?: string;
   socketPath?: string;
   local?: boolean;
   syncDir?: string;
@@ -430,6 +431,7 @@ export class BesaCliBackend implements VaultBackend {
   private readonly besaBin: string;
   private readonly passwordVault: string;
   private readonly passkeyVault: string;
+  private readonly identityFile: string;
   private readonly socketPath: string;
   private readonly local: boolean;
   private readonly syncDir: string;
@@ -442,6 +444,7 @@ export class BesaCliBackend implements VaultBackend {
     this.besaBin = opts.besaBin ?? process.env.BESA_BIN ?? Bun.which("besa") ?? "/run/current-system/sw/bin/besa";
     this.passwordVault = opts.passwordVault ?? process.env.BESA_PASSWORD_VAULT ?? "";
     this.passkeyVault = opts.passkeyVault ?? process.env.BESA_PASSKEY_VAULT ?? "";
+    this.identityFile = opts.identityFile ?? process.env.BESA_AGE_IDENTITY ?? "";
     this.socketPath = opts.socketPath ?? process.env.BESA_SOCKET ?? "";
     this.local = opts.local ?? process.env.BESA_LOCAL === "1";
     this.syncDir = opts.syncDir ?? process.env.BESA_SYNC_DIR ?? "";
@@ -459,6 +462,16 @@ export class BesaCliBackend implements VaultBackend {
     return flags;
   }
 
+  private besaEnv(): Record<string, string> | undefined {
+    if (!this.identityFile) return undefined;
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v !== undefined) env[k] = v;
+    }
+    env.BESA_AGE_IDENTITY = this.identityFile;
+    return env;
+  }
+
   private async runBesa(
     args: string[],
     opts: { stdin?: string; signal?: AbortSignal; allowFail?: boolean } = {},
@@ -466,6 +479,7 @@ export class BesaCliBackend implements VaultBackend {
     const res = await runCommand({
       bin: this.besaBin,
       args,
+      env: this.besaEnv(),
       stdin: opts.stdin,
       timeoutMs: 25_000,
       signal: opts.signal,
@@ -593,7 +607,8 @@ export class BesaCliBackend implements VaultBackend {
     if (input.url?.trim()) flags.push("--url", input.url.trim());
     if (input.replace) flags.push("--replace");
     const res = await this.runBesa(["pw", "generate", ...flags, clean], { signal });
-    return res.stdout.trim();
+    const lines = res.stdout.trim().split(/\r?\n/).filter(Boolean);
+    return lines[lines.length - 1] ?? "";
   }
 
   async movePassword(src: string, dst: string, replace = false, signal?: AbortSignal): Promise<void> {

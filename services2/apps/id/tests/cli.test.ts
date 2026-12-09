@@ -21,22 +21,25 @@ case "\${1:-}:\${2:-}:\${3:-}" in
     exit 0
     ;;
   system:domain:show)
-    echo '{"attrs":{"domain_name":["id.bresilla.com"],"domain_display_name":["bresilla"],"domain_uuid":["0000-dom"],"version":["12"]}}'
+    printf '%s\n' '---' 'domain_name: id.bresilla.com' 'domain_display_name: bresilla' 'domain_uuid: 0000-dom' 'version: 16'
     ;;
   person:list:*)
-    echo '[{"attrs":{"uuid":["u-1"],"name":["bresilla"],"spn":["bresilla@id.bresilla.com"],"displayname":["Trim Bresilla"],"mail":["trim@bresilla.com"],"memberof":["idm_admins@id.bresilla.com"],"passkeys":["pk-1"],"ssh_publickey":["yk:ssh-ed25519 AAAA"]}}]'
+    echo '[{"uuid":["u-1"],"name":["bresilla"],"spn":["bresilla@id.bresilla.com"],"displayname":["Trim Bresilla"],"mail":["trim@bresilla.com"],"memberof":["idm_admins@id.bresilla.com"],"passkeys":["pk-1"],"ssh_publickey":["yk:ssh-ed25519 AAAA"]}]'
     ;;
   group:list:*)
-    echo '[{"attrs":{"uuid":["g-1"],"name":["idm_all_persons"],"spn":["idm_all_persons@id.bresilla.com"],"class":["group","account_policy"],"member":["bresilla@id.bresilla.com"],"credential_type_minimum":["passkey"]}}]'
+    echo '[{"uuid":["g-1"],"name":["idm_all_persons"],"spn":["idm_all_persons@id.bresilla.com"],"class":["group","account_policy","dyngroup"],"dynmember":["bresilla@id.bresilla.com"],"credential_type_minimum":["passkey"]}]'
     ;;
   system:oauth2:list)
-    echo '[{"attrs":{"uuid":["o-1"],"name":["git"],"displayname":["git"],"oauth2_rs_origin_landing":["https://git.bresilla.com"],"oauth2_rs_origin":["https://git.bresilla.com/cb"],"oauth2_prefer_short_username":["true"],"oauth2_rs_scope_map":["git_users@id.bresilla.com: {openid, email}"],"oauth2_rs_claim_map":["git_role:git_admins@id.bresilla.com: {admin}"]}}]'
+    echo '[{"uuid":["o-1"],"name":["git"],"displayname":["git"],"oauth2_rs_origin_landing":["https://git.bresilla.com"],"oauth2_rs_origin":["https://git.bresilla.com/cb"],"oauth2_prefer_short_username":["true"],"oauth2_rs_scope_map":["git_users@id.bresilla.com: {\\"openid\\", \\"email\\"}"],"oauth2_rs_claim_map":["git_role:git_admins@id.bresilla.com:;: \\"admin\\""]}]'
     ;;
   service-account:list:*)
     echo '[{"attrs":{"uuid":["s-1"],"name":["ci_bot"],"spn":["ci_bot@id.bresilla.com"],"displayname":["CI Bot"],"entry_managed_by":["idm_admins@id.bresilla.com"]}}]'
     ;;
+  service-account:api-token:status)
+    echo '[{"token_id":"tok-1","label":"ci","purpose":"readwrite","issued_at":1796774399,"expiry":null}]'
+    ;;
   recycle-bin:list:*)
-    echo '[]'
+    printf '%s\n' '---' 'class: person' 'class: recycled' 'name: old_user' 'uuid: r-1'
     ;;
   person:credential:create-reset-token)
     echo 'https://127.0.0.1:8443/ui/reset?token=demoResetTok'
@@ -74,13 +77,17 @@ describe("apps/id KanidmCliBackend", () => {
 
       const snap = await backend.snapshot();
       expect(snap.domain.domain).toBe("id.bresilla.com");
+      expect(snap.domain.level).toBe(16);
       expect(snap.persons[0]?.name).toBe("bresilla");
       expect(snap.persons[0]?.passkey_count).toBe(1);
       expect(snap.persons[0]?.ssh_keys[0]?.tag).toBe("yk");
       expect(snap.groups[0]?.credential_type_minimum).toBe("passkey");
+      expect(snap.groups[0]?.members).toEqual(["bresilla"]);
       expect(snap.oauth2_clients[0]?.scope_maps.git_users).toEqual(["openid", "email"]);
       expect(snap.oauth2_clients[0]?.claim_maps.git_role?.git_admins).toEqual(["admin"]);
       expect(snap.service_accounts[0]?.name).toBe("ci_bot");
+      expect(snap.service_accounts[0]?.tokens[0]?.label).toBe("ci");
+      expect(snap.recycle_bin[0]?.name).toBe("old_user");
 
       const link = await backend.createResetToken("bresilla", 86_400);
       expect(link.url).toBe("https://id.bresilla.com/ui/reset?token=demoResetTok");

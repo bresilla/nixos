@@ -6,5 +6,7 @@
     ./s3/host.nix
     ./cache/host.nix
     ./ci/host.nix
+    ./id/host.nix
+    ./vault/host.nix
   ];
 }

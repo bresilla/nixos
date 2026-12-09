@@ -78,7 +78,7 @@ describe("apps/id routes", () => {
     expect(groups.html).toContain("idm_all_persons");
     expect(groups.html).toContain("min: passkey");
 
-    const oa = await getSession(fetch, "/oauth2/gitea");
+    const oa = await getSession(fetch, "/clients/gitea");
     expect(oa.res.status).toBe(200);
     expect(oa.html).toContain("git_role");
     expect(oa.html).toContain("No PKCE");
@@ -114,11 +114,11 @@ describe("apps/id routes", () => {
     expect((await postForm(fetch, "/groups/labs_users/members/add", cookie, { csrf: token, member: "alice" })).status).toBe(303);
     expect((await postForm(fetch, "/groups/labs_users/policy", cookie, { csrf: token, credential_type_minimum: "attested_passkey" })).status).toBe(303);
 
-    expect((await postForm(fetch, "/oauth2/create", cookie, { csrf: token, name: "labs", display_name: "labs", origin: "https://labs.bresilla.com" })).status).toBe(303);
-    expect((await postForm(fetch, "/oauth2/labs/scope-map", cookie, { csrf: token, group: "labs_users", scopes: "openid profile" })).status).toBe(303);
-    expect((await postForm(fetch, "/oauth2/labs/claim-map", cookie, { csrf: token, claim: "labs_role", group: "labs_users", values: "member" })).status).toBe(303);
+    expect((await postForm(fetch, "/clients/create", cookie, { csrf: token, name: "labs", display_name: "labs", origin: "https://labs.bresilla.com" })).status).toBe(303);
+    expect((await postForm(fetch, "/clients/labs/scope-map", cookie, { csrf: token, group: "labs_users", scopes: "openid profile" })).status).toBe(303);
+    expect((await postForm(fetch, "/clients/labs/claim-map", cookie, { csrf: token, claim: "labs_role", group: "labs_users", values: "member" })).status).toBe(303);
 
-    const secRes = await postForm(fetch, "/oauth2/labs/reset-secret", cookie, { csrf: token });
+    const secRes = await postForm(fetch, "/clients/labs/reset-secret", cookie, { csrf: token });
     expect(secRes.status).toBe(200);
     expect(await secRes.text()).toContain("New OAuth2 basic client secret");
 

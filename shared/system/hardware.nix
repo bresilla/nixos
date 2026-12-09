@@ -160,12 +160,15 @@ in
     (lib.mkIf cfg.system.nvidia.enable {
       nixpkgs.config.allowUnfreePredicate =
         pkg:
-        builtins.elem (lib.getName pkg) [
-          "nvidia-x11"
-          "nvidia-kernel-modules"
-          "nvidia-settings"
-          "nvidia-persistenced"
-        ];
+        builtins.elem (lib.getName pkg) (
+          [
+            "nvidia-x11"
+            "nvidia-kernel-modules"
+            "nvidia-settings"
+            "nvidia-persistenced"
+          ]
+          ++ lib.optional config.bresilla.programs.isaacsim.enable "isaacsim"
+        );
       hardware.graphics.enable = true;
       services.xserver.videoDrivers = [ "nvidia" ];
       hardware.nvidia = {

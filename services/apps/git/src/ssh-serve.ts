@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const reposDir = process.env.GIT_REPOS_DIR || "/srv/gitea/repositories";
@@ -115,6 +115,21 @@ if (mode === "deploy") {
 if (isWrite && hooksDir && existsSync(hooksDir)) {
   const dstHooks = join(gitDir, "hooks");
   mkdirSync(dstHooks, { recursive: true });
+  for (const stale of ["update", "proc-receive"]) {
+    const p = join(dstHooks, stale);
+    if (existsSync(p)) {
+      try {
+        const body = readFileSync(p, "utf8");
+        if (body.includes("gitea") || body.includes(`${stale}.d`)) rmSync(p, { force: true });
+      } catch {}
+    }
+  }
+  for (const dir of ["pre-receive.d", "update.d", "post-receive.d", "proc-receive.d"]) {
+    const g = join(dstHooks, dir, "gitea");
+    if (existsSync(g)) {
+      try { rmSync(g, { force: true }); } catch {}
+    }
+  }
   for (const hook of ["pre-receive", "post-receive"]) {
     const src = join(hooksDir, hook);
     if (!existsSync(src)) continue;

@@ -439,12 +439,38 @@ export class LiveGitBackend implements GitBackend {
     if (!this.hooksDir || !existsSync(this.hooksDir)) return;
     const dstHooks = join(gitDir, "hooks");
     mkdirSync(dstHooks, { recursive: true });
+    for (const stale of ["update", "proc-receive"]) {
+      const p = join(dstHooks, stale);
+      if (existsSync(p)) {
+        try {
+          const body = readFileSync(p, "utf8");
+          if (body.includes("gitea") || body.includes(`${stale}.d`)) rmSync(p, { force: true });
+        } catch {}
+      }
+    }
+    for (const dir of ["pre-receive.d", "update.d", "post-receive.d", "proc-receive.d"]) {
+      const g = join(dstHooks, dir, "gitea");
+      if (existsSync(g)) {
+        try { rmSync(g, { force: true }); } catch {}
+      }
+    }
     for (const hook of ["pre-receive", "post-receive"]) {
       const src = join(this.hooksDir, hook);
       if (!existsSync(src)) continue;
       const dst = join(dstHooks, hook);
-      copyFileSync(src, dst);
-      chmodSync(dst, 0o755);
+      const srcBuf = readFileSync(src);
+      let same = false;
+      if (existsSync(dst)) {
+        try {
+          same = Buffer.compare(readFileSync(dst), srcBuf) === 0;
+        } catch {}
+      }
+      if (!same) {
+        const tmp = `${dst}.tmp.${process.pid}`;
+        writeFileSync(tmp, srcBuf, { mode: 0o775 });
+        chmodSync(tmp, 0o775);
+        renameSync(tmp, dst);
+      }
     }
   }
 

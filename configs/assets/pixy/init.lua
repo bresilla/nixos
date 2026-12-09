@@ -762,6 +762,123 @@ pixy.zone("oslo.direnv", {
   pixy.segment("report", direnv_report),
 })
 
+local function trek_header(ctx)
+  local tab = tostring(value(ctx, "tab") or "tree")
+  local title = tostring(value(ctx, "title") or "")
+  local detail = tostring(value(ctx, "detail") or "")
+  local meta = tostring(value(ctx, "meta") or "")
+  local flat = value(ctx, "flat") == true
+  local hidden = value(ctx, "hidden") == true
+  local preview = value(ctx, "preview") == true
+  local branch = tostring(value(ctx, "branch") or "")
+  local has_repo = value(ctx, "has_repo") == true
+  local ahead = tonumber(value(ctx, "ahead")) or 0
+  local behind = tonumber(value(ctx, "behind")) or 0
+
+  local parts = { pixy.text(" ", {}) }
+  if tab == "tree" then
+    local label = flat and fish_path(title) or title:upper()
+    parts[#parts + 1] = pixy.text(label, { fg = 1, bold = true })
+    if flat then
+      parts[#parts + 1] = pixy.text(" ▸", { fg = 245, dim = true })
+    end
+  else
+    parts[#parts + 1] = pixy.text("▾ " .. title, { fg = 1, bold = true })
+    if detail ~= "" then
+      parts[#parts + 1] = pixy.text("  " .. detail, { fg = 6 })
+    end
+    if meta ~= "" then
+      parts[#parts + 1] = pixy.text(" · " .. meta, { fg = 245, dim = true })
+    end
+  end
+
+  if tab == "tree" and has_repo and branch ~= "" then
+    parts[#parts + 1] = pixy.text("  " .. branch, { fg = 6 })
+    if ahead > 0 then
+      parts[#parts + 1] = pixy.text(" ↑" .. tostring(ahead), { fg = 2 })
+    end
+    if behind > 0 then
+      parts[#parts + 1] = pixy.text(" ↓" .. tostring(behind), { fg = 3 })
+    end
+  end
+
+  parts[#parts + 1] = pixy.spacer()
+  if preview then
+    parts[#parts + 1] = pixy.text("◉ ", { fg = 2 })
+  end
+  if hidden then
+    parts[#parts + 1] = pixy.text("◌ ", { fg = 3 })
+  end
+  local actions = (tab == "tree") and "     " or "   "
+  parts[#parts + 1] = pixy.text(actions, { fg = 245, dim = true })
+  return pixy.row(parts)
+end
+
+local function trek_footer(ctx)
+  local footer = tostring(value(ctx, "footer") or "")
+  local sel = tostring(value(ctx, "selected_name") or "")
+  local kind = tostring(value(ctx, "selected_kind") or "")
+  local staged = tonumber(value(ctx, "staged")) or 0
+  local modified = tonumber(value(ctx, "modified")) or 0
+  local untracked = tonumber(value(ctx, "untracked")) or 0
+  local cursor = tonumber(value(ctx, "cursor")) or 0
+  local total = tonumber(value(ctx, "row_count")) or 0
+  local has_repo = value(ctx, "has_repo") == true
+
+  local parts = { pixy.text(" ", {}) }
+  if footer ~= "" then
+    local is_err = footer:find("failed") or footer:find("could not") or footer:find("invalid") or footer:find("timed out")
+    parts[#parts + 1] = pixy.text(footer, { fg = is_err and 1 or 250, italic = true })
+  elseif sel ~= "" then
+    parts[#parts + 1] = pixy.text(sel, { fg = 250 })
+    if kind ~= "" and kind ~= "code" then
+      local kfg = kind == "video" and 5 or (kind == "pdf" and 3 or (kind == "image" and 6 or (kind == "audio" and 2 or 245)))
+      parts[#parts + 1] = pixy.text(" [" .. kind .. "]", { fg = kfg, dim = true })
+    end
+  end
+
+  parts[#parts + 1] = pixy.spacer()
+  if has_repo then
+    if staged > 0 then
+      parts[#parts + 1] = pixy.text("+" .. tostring(staged) .. " ", { fg = 2 })
+    end
+    if modified > 0 then
+      parts[#parts + 1] = pixy.text("~" .. tostring(modified) .. " ", { fg = 3 })
+    end
+    if untracked > 0 then
+      parts[#parts + 1] = pixy.text("?" .. tostring(untracked) .. " ", { fg = 6 })
+    end
+  end
+  if total > 0 then
+    parts[#parts + 1] = pixy.text(tostring(cursor) .. "/" .. tostring(total) .. " ", { fg = 245, dim = true })
+  end
+  return pixy.row(parts)
+end
+
+local function trek_dialog(ctx)
+  local title = tostring(value(ctx, "dialog_title") or "")
+  local danger = value(ctx, "danger") == true
+  if danger then
+    return pixy.text(" ◆ " .. title .. " ", { fg = 1, bg = 236, bold = true })
+  end
+  return pixy.text(" " .. title .. " ", { fg = 1, bg = 236, bold = true })
+end
+
+local function trek_empty(ctx)
+  local tab = tostring(value(ctx, "tab") or "tree")
+  local label = tab == "changes" and "✓ working tree clean" or (tab == "graph" and "◇ no commits" or "◇ empty directory")
+  return pixy.row({
+    pixy.spacer(),
+    pixy.text(label, { fg = 245, dim = true, italic = true }),
+    pixy.spacer(),
+  })
+end
+
+pixy.zone("trek.header", { pixy.segment("bar", trek_header) })
+pixy.zone("trek.footer", { pixy.segment("bar", trek_footer) })
+pixy.zone("trek.dialog", { pixy.segment("title", trek_dialog) })
+pixy.zone("trek.empty", { pixy.segment("banner", trek_empty) })
+
 if pixy.spark then
   pixy.spark({
     enabled = true,
@@ -927,6 +1044,21 @@ if pixy.spark then
       ["rewrite-wink"]    = true,
       ["idle-drift"]      = true,
       ["user-spark"]      = true,
+      -- Trek file-explorer sparks (14)
+      ["trek-glide"]      = true,
+      ["trek-warp"]       = true,
+      ["trek-fold"]       = true,
+      ["trek-tab"]        = true,
+      ["trek-preview"]    = true,
+      ["trek-create"]     = true,
+      ["trek-rename"]     = true,
+      ["trek-yank"]       = true,
+      ["trek-danger"]     = true,
+      ["trek-delete"]     = true,
+      ["trek-git"]        = true,
+      ["trek-scan"]       = true,
+      ["trek-bounce"]     = true,
+      ["trek-mode"]       = true,
     },
   })
 end

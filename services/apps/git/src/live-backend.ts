@@ -667,7 +667,27 @@ export class LiveGitBackend implements GitBackend {
           ...parsed,
           owner,
           name,
-          radicle: { ...base.radicle, ...(parsed.radicle ?? {}) },
+          description: typeof parsed.description === "string" ? parsed.description : base.description,
+          website: typeof parsed.website === "string" ? parsed.website : base.website,
+          topics: Array.isArray(parsed.topics) ? parsed.topics.filter((t): t is string => typeof t === "string") : [],
+          stars: Array.isArray(parsed.stars) ? parsed.stars : [],
+          watchers: Array.isArray(parsed.watchers) ? parsed.watchers : [],
+          issues: Array.isArray(parsed.issues) ? parsed.issues : [],
+          patches: Array.isArray(parsed.patches) ? parsed.patches : [],
+          labels: Array.isArray(parsed.labels) ? parsed.labels : base.labels,
+          milestones: Array.isArray(parsed.milestones) ? parsed.milestones : [],
+          collaborators: Array.isArray(parsed.collaborators) ? parsed.collaborators : [],
+          branch_protections: Array.isArray(parsed.branch_protections) ? parsed.branch_protections : [],
+          webhooks: Array.isArray(parsed.webhooks) ? parsed.webhooks : [],
+          deploy_keys: Array.isArray(parsed.deploy_keys) ? parsed.deploy_keys : [],
+          mirror_links: Array.isArray(parsed.mirror_links) ? parsed.mirror_links : [],
+          releases_meta: parsed.releases_meta && typeof parsed.releases_meta === "object" ? parsed.releases_meta : {},
+          radicle: {
+            ...base.radicle,
+            ...(parsed.radicle && typeof parsed.radicle === "object" ? parsed.radicle : {}),
+            seeds: Array.isArray(parsed.radicle?.seeds) ? parsed.radicle.seeds : [],
+            blocked: Array.isArray(parsed.radicle?.blocked) ? parsed.radicle.blocked : [],
+          },
         };
       } catch {
         // Fall through to git config defaults.

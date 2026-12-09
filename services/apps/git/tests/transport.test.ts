@@ -108,6 +108,21 @@ describe("Gitea-free transport, auth, and nested forge store", () => {
         );
         const snapJson = (await snapRes.json()) as { users: Array<{ tokens: Array<Record<string, unknown>> }> };
         expect(snapJson.users.every((u) => u.tokens.every((t) => !("token_hash" in t)))).toBe(true);
+
+        // Guard against null arrays (e.g. topics: null from legacy gitea.db migration) in refs/forge/meta.
+        const busDir = join(reposDir, "robolibs", "core", "net", "bus.git");
+        const badMeta = JSON.stringify({ topics: null, issues: null, patches: null, mirror_links: null });
+        const oid = Bun.spawnSync(["git", "--git-dir", busDir, "hash-object", "-w", "--stdin"], {
+          stdin: Buffer.from(badMeta),
+          stdout: "pipe",
+        }).stdout
+          .toString("utf8")
+          .trim();
+        Bun.spawnSync(["git", "--git-dir", busDir, "update-ref", "refs/forge/meta", oid]);
+        const exploreRes = await fetchApp(new Request("http://127.0.0.1/explore"));
+        expect(exploreRes.status).toBe(200);
+        const homeRes = await fetchApp(new Request("http://127.0.0.1/"));
+        expect(homeRes.status).toBe(200);
       }
 
       // Suppress unused warning for writeFileSync if needed.

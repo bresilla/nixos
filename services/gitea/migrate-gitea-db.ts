@@ -156,7 +156,8 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
 
       let topics: string[] = [];
       try {
-        topics = JSON.parse(r.topics || "[]");
+        const parsed = JSON.parse(r.topics || "[]");
+        if (Array.isArray(parsed)) topics = parsed.filter((t): t is string => typeof t === "string");
       } catch {}
 
       const labelRows = db
@@ -302,7 +303,10 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
         issues,
         patches,
         releases_meta: {},
-        labels: labelRows.map((l) => ({ name: l.name, color: l.color.startsWith("#") ? l.color : `#${l.color}`, description: l.description })),
+        labels: labelRows.map((l) => {
+          const c = String(l.color || "2f81f7");
+          return { name: String(l.name || ""), color: c.startsWith("#") ? c : `#${c}`, description: String(l.description || "") };
+        }),
         milestones: msRows.map((m) => ({ title: m.name, state: m.is_closed ? "closed" : "open", due_on: m.deadline_unix ? iso(m.deadline_unix) : null })),
         collaborators: collabs,
         branch_protections: [],

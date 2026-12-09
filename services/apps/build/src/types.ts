@@ -66,6 +66,7 @@ export interface JobPublication {
   status: string;
   attempts: number;
   lastError: string | null;
+  nextAttemptAt: string | null;
 }
 
 export interface EvalWarning {

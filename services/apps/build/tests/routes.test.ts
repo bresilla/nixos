@@ -403,4 +403,46 @@ describe("apps/build routes", () => {
     );
     expect(tooBig.status).toBe(413);
   });
+
+  test("renders /-/queues and lets admins stop individual or all active builds", async () => {
+    const app = makeApp();
+    const anonRes = await app(new Request("http://127.0.0.1:8091/-/queues"));
+    expect(anonRes.status).toBe(200);
+    const anonHtml = await anonRes.text();
+    expect(anonHtml).toContain("Active builds");
+    expect(anonHtml).toContain("Publish queue");
+    expect(anonHtml).toContain("Build jobs");
+    expect(anonHtml).toContain("01J9RUN002");
+    expect(anonHtml).not.toContain("/-/queues/cancel/");
+
+    const { cookie, token } = await getAdminCsrf(app);
+    const adminHeaders = {
+      "x-forwarded-preferred-username": "bresilla",
+      "x-forwarded-groups": "admin",
+      origin: "http://127.0.0.1:8091",
+      cookie,
+      "content-type": "application/x-www-form-urlencoded",
+    };
+
+    const adminRes = await app(new Request("http://127.0.0.1:8091/-/queues", { headers: adminHeaders }));
+    expect(adminRes.status).toBe(200);
+    const adminHtml = await adminRes.text();
+    expect(adminHtml).toContain("/-/queues/cancel/01J9RUN002");
+    expect(adminHtml).toContain("/-/queues/cancel-all");
+    expect(adminHtml).toContain('data-confirm="Stop ');
+
+    const stopOne = await app(
+      new Request("http://127.0.0.1:8091/-/queues/cancel/01J9RUN002", {
+        method: "POST",
+        headers: adminHeaders,
+        body: `csrf=${token}`,
+      }),
+    );
+    expect(stopOne.status).toBe(303);
+    expect(stopOne.headers.get("location")).toContain("/-/queues?m=stopped%20build");
+
+    const afterHtml = await (await app(new Request("http://127.0.0.1:8091/-/queues", { headers: adminHeaders }))).text();
+    expect(afterHtml).toContain("no active builds");
+    expect(afterHtml).not.toContain("01J9RUN002");
+  });
 });

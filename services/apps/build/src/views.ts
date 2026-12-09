@@ -107,8 +107,16 @@ function postButton(action: string, label: string, cls = "ghost small", confirmM
   return `<form class=inline method=post action="${e(action)}"${check}><button class="${cls}">${e(label)}</button></form>`;
 }
 
+export interface ActiveRunEntry {
+  repo: RepoSummary;
+  detail: RunDetail;
+}
+
 export function buildNavLinks(isAdminUser: boolean): NavLink[] {
-  const links: NavLink[] = [["repos", "/", "Repositories"]];
+  const links: NavLink[] = [
+    ["repos", "/", "Repositories"],
+    ["queues", "/-/queues", "Queues"],
+  ];
   if (isAdminUser) {
     links.push(["builders", "/-/builders", "Builders"]);
   }
@@ -701,6 +709,156 @@ export function renderRulesPage(
     title: `${repo.owner}/${repo.name} rules`,
     body: rulesForm + allowedForm,
     nav: "repos",
+    bandHtml,
+  });
+}
+
+function whenNext(iso: string | null): string {
+  if (!iso) return "—";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const diff = Math.round((ms - Date.now()) / 1000);
+  if (diff <= 0) return "now";
+  return diff >= 60 ? `in ${Math.floor(diff / 60)}m ${diff % 60}s` : `in ${diff}s`;
+}
+
+/* Renders /-/queues — active runs, build jobs, and cache publish queue with stop controls. */
+export function renderQueuesPage(
+  assets: SiteUiAssets,
+  activeRuns: readonly ActiveRunEntry[],
+  ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
+): string {
+  const e = escapeHtml;
+
+  const runRows = activeRuns.map(({ repo, detail }) => {
+    const base = pageUrl(repo.forge, repo.owner, repo.name);
+    const slug = runSlug(detail);
+    const label = runLabel(detail);
+    const target = detail.prNumber ? `PR #${detail.prNumber}` : detail.branch;
+    let activeJobs = 0;
+    let okJobs = 0;
+    let failJobs = 0;
+    let pendingPubs = 0;
+    for (const j of detail.jobs) {
+      const st = stateOf(j.status);
+      if (st === "warn") activeJobs++;
+      else if (st === "ok") okJobs++;
+      else if (st === "fail") failJobs++;
+      for (const p of j.publications) {
+        if (p.status && p.status !== "succeeded" && p.status !== "published") pendingPubs++;
+      }
+    }
+    const progress = [
+      activeJobs ? `${activeJobs} active` : "",
+      pendingPubs ? `${pendingPubs} publish` : "",
+      okJobs ? `${okJobs} ok` : "",
+      failJobs ? `${failJobs} failed` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "evaluating";
+    const stop = ctx.isAdmin
+      ? postButton(`/-/queues/cancel/${encodeURIComponent(detail.id)}`, "Stop", "danger small", `Stop ${repo.fullName} ${label}?`)
+      : "";
+    return [
+      `<a href="${e(base)}">${e(repo.fullName)}</a>`,
+      `<a href="${e(base)}/${slug}">${e(label)}</a>`,
+      statusPill(detail.status),
+      e(target),
+      `<span class=mute>${e(progress)}</span>`,
+      `<span class=mute>${e(when(detail.createdAt))}</span>`,
+      e(took(detail.startedAt, detail.finishedAt, true) || "—"),
+      stop,
+    ];
+  });
+
+  const jobRows: string[][] = [];
+  const pubRows: string[][] = [];
+  let pubErrors = 0;
+
+  for (const { repo, detail } of activeRuns) {
+    const base = pageUrl(repo.forge, repo.owner, repo.name);
+    const slug = runSlug(detail);
+    const label = runLabel(detail);
+    for (const j of detail.jobs) {
+      const logHref = `${base}/${slug}/log/${encodeURIComponent(j.attr)}`;
+      const stopRun = ctx.isAdmin
+        ? postButton(`/-/queues/cancel/${encodeURIComponent(detail.id)}`, "Stop run", "danger small", `Stop ${repo.fullName} ${label}?`)
+        : "";
+      const pendingPubs = j.publications.filter((p) => p.status && p.status !== "succeeded" && p.status !== "published");
+      if (isActiveStatus(j.status)) {
+        const pubNote = pendingPubs.length ? ` <span class=mute>publish ${e(pendingPubs[0].status)}</span>` : "";
+        jobRows.push([
+          `<a href="${e(base)}/${slug}">${e(repo.fullName)}</a> <span class=mute>${e(label)}</span>`,
+          `${dot(stateOf(j.status))}<code>${e(j.attr)}</code>`,
+          `<span class=nowrap>${e(j.system)}</span>`,
+          j.builder ? e(j.builder) : '<span class=mute>—</span>',
+          statusPill(j.status) + pubNote,
+          e(took(j.startedAt, j.finishedAt, true) || "—"),
+          `<span class=actions><a href="${e(logHref)}">log</a>${stopRun}</span>`,
+        ]);
+      }
+      for (const p of pendingPubs) {
+        const pubState: State = p.lastError ? "fail" : "warn";
+        if (p.lastError) pubErrors++;
+        const cacheLabel = `<code>${e(p.targetCache || "default")}</code>` + (p.pinName ? ` <span class=mute>pin ${e(p.pinName)}</span>` : "");
+        const attemptsText = p.attempts ? ` #${p.attempts}` : "";
+        const errHtml = p.lastError ? `<div class="mute attr-error">${e(shortError(p.lastError))}</div>` : "";
+        pubRows.push([
+          `<a href="${e(base)}/${slug}">${e(repo.fullName)}</a> <span class=mute>${e(label)}</span>`,
+          `<code>${e(j.attr)}</code>${errHtml}`,
+          cacheLabel,
+          `${pill(pubState, `${p.status}${attemptsText}`)}`,
+          `<span class=mute>${e(whenNext(p.nextAttemptAt))}</span>`,
+          stopRun,
+        ]);
+      }
+    }
+  }
+
+  const summary = pills([
+    [activeRuns.length ? "warn" : "none", plural(activeRuns.length, "active build")],
+    [jobRows.length ? "warn" : "none", plural(jobRows.length, "active job")],
+    [pubErrors ? "fail" : pubRows.length ? "warn" : "none", plural(pubRows.length, "queued upload")],
+  ]);
+  const bandHtml = band(assets, "Queues", "builds", { summary });
+
+  const actions =
+    '<div class=actions>' +
+    '<a class="btn ghost sm" href="/-/queues">Refresh</a>' +
+    (ctx.isAdmin && activeRuns.length
+      ? postButton("/-/queues/cancel-all", `Stop all (${activeRuns.length})`, "danger small", `Stop all ${activeRuns.length} active builds?`)
+      : "") +
+    "</div>";
+
+  const runsSection = section(
+    "Active builds",
+    runRows.length
+      ? table(["repository", "build", "status", "for", "progress", "started", "elapsed", ""], runRows, [6, 7])
+      : '<div class=empty>no active builds</div>',
+    activeRuns.length ? "warn" : undefined,
+    "queued, evaluating, building, and publishing runs",
+  );
+  const pubSection = section(
+    "Publish queue",
+    pubRows.length
+      ? table(["repository", "attribute", "cache", "status", "retry", ""], pubRows, [5])
+      : '<div class=empty>no pending cache uploads</div>',
+    pubErrors ? "fail" : pubRows.length ? "warn" : undefined,
+    "pending and retrying uploads to cache.bresilla.com",
+  );
+  const jobsSection = section(
+    "Build jobs",
+    jobRows.length
+      ? table(["repository", "attribute", "system", "builder", "status", "elapsed", ""], jobRows, [5, 6])
+      : '<div class=empty>no active jobs</div>',
+    jobRows.length ? "warn" : undefined,
+  );
+
+  return layout(assets, {
+    ...ctx,
+    title: "queues",
+    body: actions + runsSection + pubSection + jobsSection,
+    nav: "queues",
     bandHtml,
   });
 }

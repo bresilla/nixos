@@ -31,12 +31,13 @@ import {
   GIT_URL_RE,
   HOST_KEY_RE,
   IDENTIFIER_RE,
+  isActiveStatus,
   NAME_RE,
   parseRepoNameFromUrl,
   SEGMENT_RE,
   SYSTEM_RE,
 } from "./types";
-import type { RepoWithRuns } from "./views";
+import type { ActiveRunEntry, RepoWithRuns } from "./views";
 import {
   layout,
   pageUrl,
@@ -44,6 +45,7 @@ import {
   renderBuildPage,
   renderLogPage,
   renderOwnerPage,
+  renderQueuesPage,
   renderRepoPage,
   renderReposPage,
   renderRulesPage,
@@ -290,6 +292,34 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             const visible = filterVisible(repos, runs);
             const entries = groupReposWithRuns(visible.repos, visible.runs, legacyMap);
             return replyPage(renderReposPage(deps.assets, entries, { user: identity.user, isAdmin: admin, here: path, flash }));
+          }
+
+          if (parts[0] === "-" && parts[1] === "queues" && parts.length === 2) {
+            const [repos, runs] = await Promise.all([
+              deps.backend.listRepos(req.signal),
+              deps.backend.listRuns({}, req.signal),
+            ]);
+            const visible = filterVisible(repos, runs);
+            const repoByName = new Map(visible.repos.map((r) => [r.fullName, r]));
+            const repoById = new Map(visible.repos.map((r) => [r.id, r]));
+            const active = visible.runs
+              .filter((r) => isActiveStatus(r.status))
+              .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+            const loaded = await Promise.all(
+              active.map(async (run) => {
+                const repo = repoByName.get(run.repo) ?? repoById.get(run.repoId);
+                if (!repo) return null;
+                try {
+                  const detail = await deps.backend.showRun(run.id, req.signal);
+                  if (detail.number === null) detail.number = legacyMap.resolveNumber(repo.fullName, detail.id);
+                  return { repo, detail } as ActiveRunEntry;
+                } catch {
+                  return null;
+                }
+              }),
+            );
+            const entries = loaded.filter((e): e is ActiveRunEntry => Boolean(e));
+            return replyPage(renderQueuesPage(deps.assets, entries, { user: identity.user, isAdmin: admin, here: path, flash }));
           }
 
           if (parts[0] === "-" && (parts[1] === "builders" || parts[1] === "settings") && parts.length === 2) {
@@ -582,6 +612,23 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               await backend.restartJob(job.id, req.signal);
               audit({ action: "job.restart", resource: job.id, attr, actor: identity.user, outcome: "ok" });
               return redirect(`${base}/${encodeURIComponent(rest[0])}`, `${attr}: restart sent`);
+            }
+          }
+
+          if (parts[0] === "-" && parts[1] === "queues") {
+            if (parts.length === 4 && parts[2] === "cancel") {
+              const runId = parts[3];
+              if (!IDENTIFIER_RE.test(runId)) return redirect("/-/queues", "invalid build identifier");
+              await backend.cancelRun(runId, req.signal);
+              audit({ action: "queue.cancel", resource: runId, actor: identity.user, outcome: "ok" });
+              return redirect("/-/queues", `stopped build ${runId.slice(0, 8)}`);
+            }
+            if (parts.length === 3 && parts[2] === "cancel-all") {
+              const runs = await backend.listRuns({}, req.signal);
+              const active = runs.filter((r) => isActiveStatus(r.status));
+              await Promise.all(active.map((r) => backend.cancelRun(r.id, req.signal).catch(() => {})));
+              audit({ action: "queue.cancel_all", count: active.length, actor: identity.user, outcome: "ok" });
+              return redirect("/-/queues", active.length ? `stopped ${active.length} active build(s)` : "no active builds");
             }
           }
 

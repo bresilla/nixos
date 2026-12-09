@@ -162,6 +162,7 @@ function normalizePub(raw: Record<string, unknown>): JobPublication {
     status: String(raw.status ?? ""),
     attempts: Number(raw.attempts ?? 0),
     lastError: raw.last_error != null ? String(raw.last_error) : null,
+    nextAttemptAt: toIso(raw.next_attempt_at ?? raw.nextAttemptAt),
   };
 }
 

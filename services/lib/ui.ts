@@ -27,6 +27,7 @@ export const RANK: Record<State, number> = { ok: 0, none: 0, warn: 1, fail: 2 };
 const PAGE_NAMES = new Set([
   "caches",
   "repositories",
+  "queues",
   "builders",
   "settings",
   "new cache",

@@ -124,31 +124,7 @@ in {
       requires = [ "builder-key.service" ];
     };
 
-    services.muros-forge = {
-      enable = true;
-      package = murosPackage;
-      credentials = forgeSecrets;
-      settings = {
-        listen = "127.0.0.1:8092";
-        murosd = "http://127.0.0.1:8090/";
-        public-url = "https://${cfg.domain}/";
-        token-file = "/run/credentials/muros-forge.service/integration";
-        forges.gitea = {
-          kind = "gitea";
-          origin = "https://git.bresilla.com/";
-          api-endpoint = "https://git.bresilla.com/api/v1/";
-          webhook-secret-file = "/run/credentials/muros-forge.service/gitea-hook";
-          token-file = "/run/credentials/muros-forge.service/gitea-token";
-          status-context = "muros";
-          job-statuses = true;
-        };
-      };
-    };
-    systemd.services.muros-forge = {
-      after = [ "murosd.service" "muros-ui-permissions.service" ];
-      requires = [ "muros-ui-permissions.service" ];
-      unitConfig.ConditionPathExists = builtins.attrValues forgeSecrets;
-    };
+    services.muros-forge.enable = false;
 
     systemd.tmpfiles.rules = [
       "d /var/lib/muros-ui 0700 murosd murosd -"

@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { classifyCliError, CliError, runCommand, safeHttpUrl, streamCommand } from "../../../lib";
@@ -47,6 +47,9 @@ import {
 export interface LiveGitOptions {
   reposDir?: string;
   stateDir?: string;
+  hooksDir?: string;
+  authorizedKeysPath?: string;
+  sshServeBin?: string;
   gitBin?: string;
   radBin?: string;
   sshKeyscanBin?: string;
@@ -57,6 +60,7 @@ export interface LiveGitOptions {
 
 interface RepoForgeMeta {
   id: number;
+  uuid?: string;
   owner: string;
   name: string;
   description: string;
@@ -195,9 +199,25 @@ function detectLanguage(path: string): string | null {
   return map[ext] ?? null;
 }
 
+function normalizeSshPublicKey(raw: string): { keyType: string; publicKey: string } {
+  const cleaned = raw.trim().replace(/\r?\n/g, "");
+  const parts = cleaned.split(/\s+/);
+  const keyType = parts[0] ?? "";
+  const keyBody = parts[1] ?? "";
+  if (!HOST_KEY_TYPES.has(keyType) || !/^[A-Za-z0-9+/=]{16,8192}$/.test(keyBody)) {
+    throw new CliError("Invalid SSH public key", 400, "invalid_input");
+  }
+  return { keyType, publicKey: `${keyType} ${keyBody}` };
+}
+
+function sha256Hex(raw: string): string {
+  return createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
 function defaultRepoMeta(owner: string, name: string): RepoForgeMeta {
   return {
     id: stableRepoId(owner, name),
+    uuid: randomUUID(),
     owner,
     name,
     description: "",
@@ -370,6 +390,9 @@ function parseNumstatDiff(numstatOut: string, fullDiffOut: string): PatchFileDif
 export class LiveGitBackend implements GitBackend {
   private readonly reposDir: string;
   private readonly stateDir: string;
+  private readonly hooksDir: string | null;
+  private readonly authorizedKeysPath: string | null;
+  private readonly sshServeBin: string | null;
   private readonly gitBin: string;
   private readonly radBin: string;
   private readonly sshKeyscanBin: string;
@@ -388,6 +411,9 @@ export class LiveGitBackend implements GitBackend {
   constructor(opts: LiveGitOptions = {}) {
     this.reposDir = opts.reposDir ?? process.env.GIT_REPOS_DIR ?? "/srv/git";
     this.stateDir = opts.stateDir ?? process.env.GIT_STATE_DIR ?? join(this.reposDir, ".forge");
+    this.hooksDir = opts.hooksDir ?? (process.env.GIT_HOOKS_DIR || null);
+    this.authorizedKeysPath = opts.authorizedKeysPath ?? (process.env.GIT_AUTHORIZED_KEYS || null);
+    this.sshServeBin = opts.sshServeBin ?? (process.env.GIT_SSH_SERVE_BIN || null);
     this.gitBin = opts.gitBin ?? process.env.GIT_BIN ?? Bun.which("git") ?? "/run/current-system/sw/bin/git";
     this.radBin = opts.radBin ?? process.env.RAD_BIN ?? Bun.which("rad") ?? "/run/current-system/sw/bin/rad";
     this.sshKeyscanBin =
@@ -395,6 +421,109 @@ export class LiveGitBackend implements GitBackend {
     this.domain = opts.domain ?? process.env.GIT_DOMAIN ?? "git.bresilla.com";
     this.sshDomain = opts.sshDomain ?? process.env.GIT_SSH_DOMAIN ?? this.domain;
     this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://build.bresilla.com";
+  }
+
+  getReposDir(): string {
+    return this.reposDir;
+  }
+
+  getStateDir(): string {
+    return this.stateDir;
+  }
+
+  getGitBin(): string {
+    return this.gitBin;
+  }
+
+  installHooks(gitDir: string): void {
+    if (!this.hooksDir || !existsSync(this.hooksDir)) return;
+    const dstHooks = join(gitDir, "hooks");
+    mkdirSync(dstHooks, { recursive: true });
+    for (const hook of ["pre-receive", "post-receive"]) {
+      const src = join(this.hooksDir, hook);
+      if (!existsSync(src)) continue;
+      const dst = join(dstHooks, hook);
+      copyFileSync(src, dst);
+      chmodSync(dst, 0o755);
+    }
+  }
+
+  async syncAuthorizedKeys(signal?: AbortSignal): Promise<void> {
+    if (!this.authorizedKeysPath || !this.sshServeBin) return;
+    const lines: string[] = [];
+    const opts = "no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty";
+    for (const user of this.readUsers()) {
+      for (const k of user.ssh_keys) {
+        if (!k.public_key) continue;
+        lines.push(`command="${this.sshServeBin} user ${user.username}",${opts} ${k.public_key}`);
+      }
+    }
+    const walkDeployKeys = async (relOwner: string, dirPath: string): Promise<void> => {
+      if (!existsSync(dirPath)) return;
+      for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.endsWith(".wiki.git")) continue;
+        const full = join(dirPath, entry.name);
+        if (entry.name.endsWith(".git")) {
+          const rName = entry.name.slice(0, -4);
+          const meta = await this.readRepoMeta(full, relOwner, rName, signal);
+          for (const dk of meta.deploy_keys) {
+            if (!dk.public_key) continue;
+            const perm = dk.read_only ? "ro" : "rw";
+            lines.push(`command="${this.sshServeBin} deploy ${relOwner}/${rName} ${perm}",${opts} ${dk.public_key}`);
+          }
+          continue;
+        }
+        await walkDeployKeys(relOwner ? `${relOwner}/${entry.name}` : entry.name, full);
+      }
+    };
+    await walkDeployKeys("", this.reposDir);
+    mkdirSync(dirname(this.authorizedKeysPath), { recursive: true });
+    const tmp = `${this.authorizedKeysPath}.tmp.${process.pid}`;
+    writeFileSync(tmp, lines.length ? `${lines.join("\n")}\n` : "", { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, this.authorizedKeysPath);
+  }
+
+  ensureSignedInUser(username: string, isAdmin: boolean): void {
+    const users = this.readUsers();
+    const existing = users.find((u) => u.username.toLowerCase() === username.toLowerCase());
+    if (existing) {
+      if (isAdmin && !existing.is_admin) {
+        existing.is_admin = true;
+        this.writeUsers(users);
+      }
+      return;
+    }
+    const created: GitUser = {
+      username,
+      full_name: username,
+      email: `${username}@${this.domain}`,
+      bio: "",
+      is_admin: isAdmin || users.length === 0,
+      radicle_did: null,
+      mirror_namespace: null,
+      created_at: nowIso(),
+      ssh_keys: [],
+      gpg_keys: [],
+      tokens: [],
+    };
+    users.push(created);
+    this.writeUsers(users);
+  }
+
+  verifyAccessToken(rawToken: string): { username: string; scopes: string[]; is_admin: boolean } | null {
+    const candidate = rawToken.trim();
+    if (!candidate) return null;
+    const candidateBuf = Buffer.from(sha256Hex(candidate), "utf8");
+    for (const user of this.readUsers()) {
+      for (const tok of user.tokens) {
+        if (!tok.token_hash) continue;
+        const expectedBuf = Buffer.from(tok.token_hash, "utf8");
+        if (expectedBuf.length === candidateBuf.length && timingSafeEqual(expectedBuf, candidateBuf)) {
+          return { username: user.username, scopes: tok.scopes, is_admin: user.is_admin };
+        }
+      }
+    }
+    return null;
   }
 
   private assertSegment(value: string, label: string): string {
@@ -553,13 +682,20 @@ export class LiveGitBackend implements GitBackend {
   }
 
   private async writeRepoMeta(gitDir: string, meta: RepoForgeMeta, signal?: AbortSignal): Promise<void> {
+    if (!meta.uuid) meta.uuid = randomUUID();
+    const curRef = await this.runGit(["rev-parse", "--verify", "--quiet", FORGE_REF], { gitDir, signal, allowFail: true });
+    const oldOid = curRef.exitCode === 0 ? curRef.stdout.trim() : "";
     const hashRes = await this.runGit(["hash-object", "-w", "--stdin"], {
       gitDir,
       stdin: JSON.stringify(meta, null, 2),
       signal,
     });
     const oid = hashRes.stdout.trim();
-    await this.runGit(["update-ref", FORGE_REF, oid], { gitDir, signal });
+    const refArgs = oldOid ? ["update-ref", FORGE_REF, oid, oldOid] : ["update-ref", FORGE_REF, oid];
+    const upd = await this.runGit(refArgs, { gitDir, signal, allowFail: true });
+    if (upd.exitCode !== 0) {
+      await this.runGit(["update-ref", FORGE_REF, oid], { gitDir, signal });
+    }
     if (meta.description) writeFileSync(join(gitDir, "description"), `${meta.description}\n`, "utf8");
     await this.runGit(["config", "--", "forge.description", meta.description], { gitDir, signal, allowFail: true });
     await this.runGit(["config", "--", "forge.private", meta.private ? "true" : "false"], { gitDir, signal, allowFail: true });
@@ -1225,6 +1361,7 @@ export class LiveGitBackend implements GitBackend {
       }
     };
     await rewriteMetaWalk(newSegs.join("/"), newDir);
+    await this.syncAuthorizedKeys(signal);
   }
 
   async deleteFolder(rootOwner: string, folderPath: string, _actor: string): Promise<void> {
@@ -1279,6 +1416,7 @@ export class LiveGitBackend implements GitBackend {
     meta.name = cleanDstName;
     meta.id = stableRepoId(cleanDstOwner, cleanDstName);
     await this.writeRepoMeta(dstDir, meta, signal);
+    await this.syncAuthorizedKeys(signal);
     this.recordActivity({
       actor,
       kind: "push",
@@ -1313,6 +1451,7 @@ export class LiveGitBackend implements GitBackend {
     this.ensureUser(actor);
 
     await this.runGit(["init", "--bare", "--initial-branch=main", "--", dir], { signal });
+    this.installHooks(dir);
     const readme = `# ${cleanName}\n\n${description.trim() || "Repository initialized with git + rad."}\n`;
     await this.commitBareTreeMutation(
       dir,
@@ -2305,15 +2444,18 @@ export class LiveGitBackend implements GitBackend {
   ): Promise<DeployKey> {
     const dir = this.ensureRepoExists(owner, name);
     const meta = await this.readRepoMeta(dir, owner, name, signal);
+    const { publicKey } = normalizeSshPublicKey(key);
     const dk: DeployKey = {
       id: `dk-${randomBytes(6).toString("hex")}`,
       title: title.trim(),
-      fingerprint: sha256Fingerprint(key.trim()),
+      fingerprint: sha256Fingerprint(publicKey),
+      public_key: publicKey,
       read_only: readOnly,
       created_at: nowIso(),
     };
     meta.deploy_keys.push(dk);
     await this.writeRepoMeta(dir, meta, signal);
+    await this.syncAuthorizedKeys(signal);
     return dk;
   }
 
@@ -2322,6 +2464,7 @@ export class LiveGitBackend implements GitBackend {
     const meta = await this.readRepoMeta(dir, owner, name, signal);
     meta.deploy_keys = meta.deploy_keys.filter((k) => k.id !== id);
     await this.writeRepoMeta(dir, meta, signal);
+    await this.syncAuthorizedKeys(signal);
   }
 
   async updateUserProfile(
@@ -2347,16 +2490,18 @@ export class LiveGitBackend implements GitBackend {
     this.ensureUser(username);
     const users = this.readUsers();
     const user = users.find((u) => u.username.toLowerCase() === username.toLowerCase())!;
-    const keyType = key.trim().split(/\s+/)[0] || "ssh-ed25519";
+    const { keyType, publicKey } = normalizeSshPublicKey(key);
     const entry: SshKey = {
       id: `ssh-${randomBytes(6).toString("hex")}`,
       title: title.trim(),
-      fingerprint: sha256Fingerprint(key.trim()),
+      fingerprint: sha256Fingerprint(publicKey),
       key_type: keyType,
+      public_key: publicKey,
       created_at: nowIso(),
     };
     user.ssh_keys.push(entry);
     this.writeUsers(users);
+    await this.syncAuthorizedKeys();
     return entry;
   }
 
@@ -2366,6 +2511,7 @@ export class LiveGitBackend implements GitBackend {
     if (!user) return;
     user.ssh_keys = user.ssh_keys.filter((k) => k.id !== id);
     this.writeUsers(users);
+    await this.syncAuthorizedKeys();
   }
 
   async addGpgKey(username: string, keyId: string, email: string): Promise<GpgKey> {
@@ -2400,6 +2546,7 @@ export class LiveGitBackend implements GitBackend {
       id: `tok-${randomBytes(6).toString("hex")}`,
       name: name.trim(),
       sha1_last_eight: createHash("sha1").update(raw).digest("hex").slice(-8),
+      token_hash: sha256Hex(raw),
       scopes: scopes.length ? scopes : ["read:repository"],
       created_at: nowIso(),
     };

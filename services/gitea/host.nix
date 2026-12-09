@@ -1,5 +1,5 @@
 # Host module for git.bresilla.com container, storage, overlay, and TPM agent.
-{ config, lib, pkgs, pkgsUnstable, ... }:
+{ config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.gitea;
@@ -16,9 +16,7 @@ in {
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "gitea" ];
     bresilla.server.keep.gitea = [
-      "/var/lib/nixos-containers/gitea/var/lib/gitea/custom/conf"
-      "/var/lib/nixos-containers/gitea/var/lib/git-mirror-bot"
-      "/var/lib/nixos-containers/gitea/var/lib/git-ui-bot"
+      "/var/lib/nixos-containers/gitea/var/lib/git-ssh"
       "/var/lib/nixos-containers/gitea/var/lib/radicle-identity"
     ];
     bresilla.server.keepTo.gitea = "${mnt}/git/config";
@@ -69,7 +67,6 @@ in {
       config = {
         imports = [ ./. ];
         networking.hosts."10.231.2.2" = [ "build.bresilla.com" ];
-        services.gitea.package = pkgsUnstable.gitea;
         services.radicle.settings.node.connect = [
           "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
           "z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo@rosa.radicle.network:8776"
@@ -106,11 +103,8 @@ in {
           };
           login = {
             name = "id";
-            discovery = "https://id.bresilla.com/oauth2/openid/gitea/.well-known/openid-configuration";
             issuer = "https://id.bresilla.com/oauth2/openid/git";
             client = "git";
-            giteaClient = "gitea";
-            secretFile = "/var/lib/oidc/gitea";
             proxyEnvFile = "/var/lib/oidc/proxy.env";
             adminClaim = "git_role";
           };

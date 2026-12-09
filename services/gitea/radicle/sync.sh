@@ -1,6 +1,5 @@
 set -euo pipefail
 
-# The main node's home: its storage and sockets, the key from the credential.
 home=$RUNTIME_DIRECTORY/home
 mkdir -p "$home/keys" "$RAD_STATE"/{storage,node,cobs}
 for d in storage node cobs; do ln -sfn "$RAD_STATE/$d" "$home/$d"; done
@@ -8,9 +7,6 @@ ln -sfn "$RAD_CONFIG" "$home/config.json"
 install -m 0600 "$CREDENTIALS_DIRECTORY/key" "$home/keys/radicle"
 ssh-keygen -y -f "$home/keys/radicle" > "$home/keys/radicle.pub"
 
-# Every node by the gitea user it signs for: the main one, then each user's own, with
-# its own key and storage. Gitea owns the repositories; git-remote-rad's libgit2 reads
-# only the config file, not -c.
 declare -A home_of nid_of recovery_of
 order=()
 known='{}'
@@ -27,12 +23,8 @@ done < <(jq -r '.[] | [.user, (if .home == "" then "-" else .home end), (.recove
 printf '%s' "$known" > "$RUNTIME_DIRECTORY/nodes.json"
 export RAD_HOME=$home HOME=$home
 
-# rad and git in the repository's node.
 r() { RAD_HOME=${home_of[$who]} HOME=${home_of[$who]} "$@"; }
 
-# Sets who to the node a repository goes out from: its owner's, or for an organisation
-# the first node (the main one first) whose user is in its owners team; none means
-# it stays unpublished.
 declare -A node_for
 node_of() {
   local u owners
@@ -41,13 +33,7 @@ node_of() {
     if [ -n "${home_of[$1]:-}" ]; then
       node_for[$1]=$1
     else
-      if [[ "$1" =~ ^[a-z0-9._-]+$ ]]; then
-        owners=$(sqlite3 -cmd '.timeout 5000' -cmd ".param set :owner '$1'" "file:$DATABASE?mode=ro" "select m.lower_name from user o
-          join team t on t.org_id = o.id and t.lower_name = 'owners' join team_user tu on tu.team_id = t.id
-          join user m on m.id = tu.uid where o.lower_name = :owner and o.type = 1")
-      else
-        owners=""
-      fi
+      owners=$(bun "$FORGE_STORE" owners "$1" 2>/dev/null || true)
       for u in "${order[@]}"; do
         if grep -qx "$u" <<< "$owners"; then node_for[$1]=$u; break; fi
       done
@@ -62,33 +48,25 @@ rm -rf "$out"
 mkdir -p "$repos" "$out"
 echo '{}' > "$out/none.json"
 
-# Owner visibility 0 is public; a private or limited owner hides its repositories.
-query="select r.id, lower(r.owner_name) as owner, r.lower_name as lower, r.name,
-  coalesce(r.description, '') as description, coalesce(r.default_branch, '') as branch,
-  coalesce(r.topics, '[]') as topics, coalesce(r.website, '') as website, r.is_mirror as mirror,
-  (r.is_private = 0 and r.is_empty = 0 and u.visibility = 0) as public
-  from repository r join user u on u.id = r.owner_id"
-listing=$(sqlite3 -json -cmd '.timeout 5000' "file:$DATABASE?mode=ro" "$query")
+listing=$(bun "$FORGE_STORE" list)
 [ -n "$listing" ] || listing='[]'
 
-# Creates the Radicle repository from a throwaway clone, the only step that needs a work tree.
 publish() {
   local tmp
   tmp=$(mktemp -d)
   git clone -q --no-checkout -- "$repo" "$tmp/work" || return 1
   git -C "$tmp/work" show-ref -q --verify -- "refs/heads/$branch" \
     || git -C "$tmp/work" branch -q -- "$branch" "origin/$branch" || return 1
-  r rad init "$tmp/work" --name "$name" --description "$ORIGIN/$owner/$lower #$id" \
+  r rad init "$tmp/work" --name "$name" --description "$ORIGIN/$owner/$lower" \
     --default-branch "$branch" --public --no-confirm >/dev/null || return 1
   (cd "$tmp/work" && r rad .) > "$dir/rid.new" || return 1
   echo "$who" > "$dir/node"
   mv "$dir/rid.new" "$dir/rid"
   rm -rf "$tmp"
+  bun "$FORGE_STORE" set-rid "$repo" "$(cat "$dir/rid")" 1 || true
   echo "$owner/$lower: published as $(cat "$dir/rid") by $who's node"
 }
 
-# A repository published before nodes were per user is taken on by the node whose key
-# is already its delegate; one never moves to another node's storage.
 adopt() {
   local had
   had=$(cat "$dir/node" 2>/dev/null || true)
@@ -104,11 +82,8 @@ adopt() {
   fi
 }
 
-# Mirrors branches and tags, deletions included, straight from gitea's repository;
-# the bridge's patch branches stay on their own side.
 fingerprint() {
   local ns=refs/namespaces/$nid/refs
-  # The node's copy counts too, so anything that diverged from gitea is put back.
   { git -C "$repo" for-each-ref --format='%(objectname) %(refname)' \
       --exclude=refs/heads/rad/patch --exclude=refs/heads/patches refs/heads refs/tags
     git -C "$storage" for-each-ref --format='%(objectname) %(refname)' \
@@ -117,17 +92,12 @@ fingerprint() {
 
 mirror() {
   local ns=refs/namespaces/$nid/refs stale="" prune=--prune current mine canonical
-  # The node's rad/id is the identity it vouches for, which seeds read to follow a
-  # change of delegates: it catches up with the canonical one when behind, and is
-  # left alone when ahead, holding the node's own proposal.
   mine=$(git -C "$storage" rev-parse -q --verify "$ns/rad/id" || true)
   canonical=$(git -C "$storage" rev-parse refs/rad/id)
   if [ "$mine" != "$canonical" ] && { [ -z "$mine" ] || git -C "$storage" merge-base --is-ancestor "$mine" "$canonical"; }; then
     stale=1
   fi
   [ -n "$stale" ] || [ "$(fingerprint)" != "$(cat "$dir/refs" 2>/dev/null)" ] || return 0
-  # Radicle refuses to delete its default branch: while gitea's is another one, this
-  # pass only adds and updates, describe() moves the default, the next pass prunes.
   current=$(printf '%s' "$payload" | jq -r '."xyz.radicle.project".defaultBranch // empty')
   if [ -n "$current" ] && ! git -C "$repo" show-ref -q --verify "refs/heads/$current"; then prune=""; fi
   # shellcheck disable=SC2086
@@ -135,7 +105,6 @@ mirror() {
     '^refs/heads/rad/patch/*' '^refs/heads/patches/*' '+refs/tags/*:refs/tags/*' || return 1
   if [ -n "$stale" ]; then
     git -C "$storage" update-ref "$ns/rad/id" refs/rad/id
-    # A push through git-remote-rad signs the namespace again, rad/id included.
     r git -C "$repo" push -q "rad://${rid#rad:}/$nid" "$(git -C "$repo" rev-parse HEAD):refs/heads/radicle-sign" 2>/dev/null || true
     r git -C "$repo" push -q "rad://${rid#rad:}/$nid" ":refs/heads/radicle-sign" 2>/dev/null || true
     echo "$owner/$lower: rad/id signed"
@@ -145,21 +114,16 @@ mirror() {
   echo "$owner/$lower: pushed"
 }
 
-# Name, description, default branch and gitea's other settings as the identity holds them.
 held() {
   printf '%s' "$payload" | jq -cS '{name: ."xyz.radicle.project".name,
     description: ."xyz.radicle.project".description, defaultBranch: ."xyz.radicle.project".defaultBranch,
-    gitea: ((."com.bresilla.gitea" // {}) | {url, website, topics, mirror})}'
+    forge: ((."com.bresilla.gitea" // {}) | {url, website, topics, mirror})}'
 }
 
-# The identity follows gitea's settings, compared with what it really holds: one
-# revision per change. A revision needs a majority of the delegates, so with recovery
-# keys it waits for one of their votes; it is proposed once and the pass fails until
-# it is in effect.
 describe() {
   local want rev extra=() key
   want=$(jq -cS -n --arg n "$name" --arg d "$description" --arg b "$branch" --argjson g "$settings_doc" \
-    '{name: $n, description: $d, defaultBranch: $b, gitea: $g}')
+    '{name: $n, description: $d, defaultBranch: $b, forge: $g}')
   if [ "$want" = "$(held)" ]; then
     if [ -e "$dir/pending" ]; then rm -f "$dir/pending" "$dir/refs"; fi
     return 0
@@ -171,15 +135,13 @@ describe() {
   for key in url website topics mirror; do
     extra+=(--payload com.bresilla.gitea "$key" "$(printf '%s' "$settings_doc" | jq -c ".$key")")
   done
-  local args=(--repo "$rid" --title "Follow gitea" --no-confirm -q
+  local args=(--repo "$rid" --title "Follow forge" --no-confirm -q
     --payload xyz.radicle.project name "$(jq -n --arg v "$name" '$v')"
     --payload xyz.radicle.project description "$(jq -n --arg v "$description" '$v')"
     --payload xyz.radicle.project defaultBranch "$(jq -n --arg v "$branch" '$v')"
     "${extra[@]}")
   local old
-  # rad says its errors on stdout.
   if ! rev=$(r rad id update "${args[@]}" 2>&1); then
-    # The node's own older proposal blocks a new one: it is redacted, then proposed again.
     old=$(grep -o "sibling revision '[0-9a-f]\{40\}'" <<< "$rev" | grep -o '[0-9a-f]\{40\}' || true)
     if [ -z "$old" ] || ! r rad id redact "$old" --repo "$rid" --no-confirm -q \
         || ! rev=$(r rad id update "${args[@]}" 2>&1); then
@@ -195,7 +157,6 @@ describe() {
     waiting "$rev"
     return 0
   fi
-  # A new default lets the next mirror prune the old one.
   rm -f "$dir/refs"
   echo "$owner/$lower: identity updated"
 }
@@ -205,7 +166,6 @@ waiting() {
   failed=1
 }
 
-# Copies already on the network stay there; the node only stops serving them.
 withdraw() {
   [ -s "$dir/rid" ] && [ ! -e "$dir/withdrawn" ] || return 0
   local had
@@ -216,10 +176,10 @@ withdraw() {
     echo "$owner/$lower: $had has no node any more" >&2
   fi
   touch "$dir/withdrawn"
+  [ -d "${repo:-}" ] && bun "$FORGE_STORE" set-rid "$repo" "$(cat "$dir/rid")" 0 || true
   echo "$owner/$lower: withdrawn"
 }
 
-# The node's recovery keys join its repositories, threshold 1.
 recover() {
   local did
   for did in ${recovery_of[$who]}; do
@@ -235,11 +195,13 @@ recover() {
 
 sync_one() {
   dir="$repos/$id" changed=""
-  repo="$REPOSITORIES/$owner/$lower.git"
   mkdir -p "$dir"
-  node_of "$owner"
-  [ "$public" = 1 ] && [ -n "$who" ] || { withdraw; return; }
+  node_of "$root_owner"
+  [ "$public" = true ] && [ -n "$who" ] || { withdraw; return; }
   nid=${nid_of[$who]}
+  if [ ! -s "$dir/rid" ] && [ -n "$meta_rid" ]; then
+    echo "$meta_rid" > "$dir/rid"
+  fi
   [ -s "$dir/rid" ] || publish || return 1
   rid=$(cat "$dir/rid")
   storage=${home_of[$who]}/storage/${rid#rad:}
@@ -248,9 +210,9 @@ sync_one() {
     r rad seed "$rid" --scope "$scope" >/dev/null || return 1
     rm "$dir/withdrawn"
     echo "$scope" > "$dir/scope"
+    bun "$FORGE_STORE" set-rid "$repo" "$rid" 1 || true
     echo "$owner/$lower: seeded again"
   fi
-  # Whose changes the node fetches: anyone's, or only from nodes it follows.
   if [ "$scope" != "$(cat "$dir/scope" 2>/dev/null || echo all)" ]; then
     r rad seed "$rid" --scope "$scope" >/dev/null || return 1
     echo "$scope" > "$dir/scope"
@@ -260,10 +222,8 @@ sync_one() {
   mirror || return 1
   describe || return 1
   recover || return 1
-  # Seeds fetch a namespace when its own node announces it.
   [ -z "$changed" ] || r timeout 60 rad sync --announce "$rid" >/dev/null 2>&1 || true
   mkdir -p "$out/$owner"
-  # Open patches and issues with their gitea twins, as the bridge last saw them.
   network=$(jq -c . "$SYNC_STATE/bridge/$id.network.json" 2>/dev/null || echo null)
   status | jq -n --arg rid "$rid" --arg node "$nid" --arg alias "$who" \
     --argjson delegates "$(delegates)" --arg updated "$(date -u +%FT%TZ)" --argjson network "${network:-null}" \
@@ -271,7 +231,6 @@ sync_one() {
       network: $network}' > "$out/$owner/$lower.json"
 }
 
-# Every other node holding the repository, from the node's own table of who has which refs.
 status() {
   r rad sync status "$rid" 2>/dev/null | awk -F '  +' '/^│ /{ sub(/^│ +/, ""); sub(/ +│$/, ""); print }' \
     | tail -n +2 | grep -v '^(you)' | jq -R -c 'split("  +"; null) | {
@@ -280,8 +239,6 @@ status() {
         when: (.[4] // "")}' | hidden || true
 }
 
-# Leaves out nodes listed in HIDE_NODES (retired or throwaway ones). rad shortens
-# each ID to its start and end, cut to fit its table: matched on both parts.
 hidden() {
   jq -c --arg hide "${HIDE_NODES:-}" '
     ($hide | split(" ") | map(select(. != "") | sub("^did:key:"; "") | ascii_downcase)) as $ids
@@ -289,7 +246,6 @@ hidden() {
         | [$ids[] | select(startswith($a) and (.[-8:] | contains($b // "")))] | length == 0)'
 }
 
-# The keys that sign the repository's identity, with their aliases.
 delegates() {
   r rad inspect "$rid" --delegates 2>/dev/null \
     | jq -R -s -c 'split("\n") | map(select(. != "") | capture("^(?<did>\\S+)( \\((?<alias>.*)\\))?$"))' || echo '[]'
@@ -299,25 +255,22 @@ field() { printf '%s' "$row" | jq -r "$1"; }
 
 failed=0
 while IFS= read -r row; do
-  id=$(field .id) owner=$(field .owner) lower=$(field .lower) name=$(field .name)
-  description=$(field '.description[0:255]') branch=$(field .branch)
+  id=$(field .id) owner=$(field .owner) root_owner=$(field .rootOwner) lower=$(field .lower) name=$(field .name)
+  repo=$(field .gitDir) description=$(field '.description[0:255]') branch=$(field .branch)
+  meta_rid=$(field '.rid // ""')
   settings_doc=$(printf '%s' "$row" | jq -c --arg url "$ORIGIN/$owner/$lower" \
-    '{url: $url, website: .website, topics: (.topics | fromjson? // []), mirror: (.mirror == 1)}')
+    '{url: $url, website: .website, topics: .topics, mirror: .mirror}')
   public=$(printf '%s' "$row" | jq -r --arg t "$OPT_OUT" \
-    'if ((.topics | fromjson? // []) | index($t)) then 0 else .public end')
-  # The repository's own settings page, saved by the settings service.
-  settings=$(cat "$SYNC_STATE/settings/$id.json" 2>/dev/null || echo '{}')
-  [ "$(printf '%s' "$settings" | jq -r '.publish != false')" = true ] || public=0
-  scope=$(printf '%s' "$settings" | jq -r 'if .scope == "followed" then "followed" else "all" end')
+    'if (.topics | index($t)) or (.publish == false) then "false" else (.public | tostring) end')
+  scope=$(field '.scope')
   sync_one || { echo "$owner/$lower: sync failed" >&2; failed=1; }
 done < <(printf '%s' "$listing" | jq -c '.[]')
 
-# Repositories gone from gitea.
 for dir in "$repos"/*; do
   [ -d "$dir" ] || continue
   id=$(basename "$dir")
-  printf '%s' "$listing" | jq -e --argjson id "$id" 'any(.[]; .id == $id)' >/dev/null && continue
-  owner=deleted lower=$id
+  printf '%s' "$listing" | jq -e --arg id "$id" 'any(.[]; .id == $id or (.numericId | tostring) == $id)' >/dev/null && continue
+  owner=deleted lower=$id repo=""
   withdraw || { echo "repository $id: withdraw failed" >&2; failed=1; }
 done
 
@@ -326,8 +279,7 @@ rm -rf "$SYNC_STATE/public.old"
 mv "$out" "$SYNC_STATE/public"
 rm -rf "$SYNC_STATE/public.old"
 
-# Patches and issues, once everything is published.
 if [ -n "${BRIDGE:-}" ]; then
-  NODES_FILE=$RUNTIME_DIRECTORY/nodes.json python3 "$BRIDGE" || failed=1
+  NODES_FILE=$RUNTIME_DIRECTORY/nodes.json bun "$BRIDGE" || failed=1
 fi
 exit "$failed"

@@ -19,6 +19,7 @@ import {
 } from "../../../lib";
 import { buildTarGz, buildZip } from "./archive";
 import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend, type GitBackend } from "./backend";
+import { handleGitHttp } from "./git-http";
 import {
   folderHref,
   joinOwnerPath,
@@ -117,8 +118,16 @@ export function canAdminRepo(snap: GitSnapshot, repo: GitRepo, user: string | nu
   return false;
 }
 
+function stripTokenHashes(users: GitSnapshot["users"]): GitSnapshot["users"] {
+  return users.map((entry) => ({
+    ...entry,
+    tokens: entry.tokens.map(({ token_hash: _drop, ...rest }) => rest),
+  }));
+}
+
 function filterSnapshotForCaller(rawSnap: GitSnapshot, user: string | null, admin: boolean): GitSnapshot {
-  if (admin) return rawSnap;
+  const safeUsers = stripTokenHashes(rawSnap.users);
+  if (admin) return { ...rawSnap, users: safeUsers };
   const u = user?.toLowerCase() ?? "";
   const visibleRepos = rawSnap.repos
     .filter((r) => canReadRepo(rawSnap, r, user, false))
@@ -126,7 +135,7 @@ function filterSnapshotForCaller(rawSnap: GitSnapshot, user: string | null, admi
   const visibleRepoKeys = new Set(visibleRepos.map((r) => `${r.owner.toLowerCase()}/${r.name.toLowerCase()}`));
   return {
     ...rawSnap,
-    users: rawSnap.users.map((entry) =>
+    users: safeUsers.map((entry) =>
       u && entry.username.toLowerCase() === u
         ? entry
         : { ...entry, email: "", ssh_keys: [], gpg_keys: [], tokens: [] },
@@ -237,6 +246,14 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
     async ({ req, url, identity, audit }) => {
       const admin = isAdmin(identity, "git_admin");
       const signedIn = Boolean(identity.user);
+
+      if (deps.backend instanceof LiveGitBackend) {
+        const gitHttpRes = await handleGitHttp(req, url, identity, admin, deps.backend, canReadRepo);
+        if (gitHttpRes) return gitHttpRes;
+        if (signedIn && identity.user) {
+          deps.backend.ensureSignedInUser(identity.user, admin);
+        }
+      }
       const secure = (deps.origin ?? url.origin).startsWith("https:");
       const flash = url.searchParams.get("msg") ?? "";
       const csrfState = signedIn ? csrf.forRequest(req, identity.user, secure) : { token: "", setCookie: null };

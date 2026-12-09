@@ -1,12 +1,11 @@
-# Container-side Radicle node, repository sync, bridge, and backup units.
+# Container-side Radicle node, repository sync, bridge, and backup units (bare git + refs/forge/meta).
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.services.gitea.radicle;
-  gitea = config.services.gitea;
+  reposDir = "/srv/gitea/repositories";
   identity = "/var/lib/radicle-identity";
   state = "/var/lib/radicle-sync";
-  bot = "/var/lib/radicle-bot";
   userHomes = "/var/lib/radicle-users";
   json = pkgs.formats.json { };
   keyInstall = pkgs.writeShellScript "radicle-key-install" ''
@@ -39,7 +38,10 @@ let
     (lib.recursiveUpdate config.services.radicle.settings { node.alias = name; });
   nodes = json.generate "radicle-nodes.json" ([ { user = cfg.user; home = ""; recovery = cfg.recovery; } ]
     ++ lib.mapAttrsToList (name: u: { user = name; home = "${userHomes}/${name}"; inherit (u) recovery; }) cfg.users);
-  giteaCli = "${gitea.package}/bin/gitea --config ${gitea.customDir}/conf/app.ini";
+  radicleSrc = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [ ./forge-store.ts ./bridge.ts ];
+  };
   package = pkgs.radicle-node.overrideAttrs (previous: {
     checkFlags = previous.checkFlags ++ [
       "--skip=commands::patch::rad_patch_merge_unauthorized_branch"
@@ -82,7 +84,6 @@ in {
     };
     bridge = {
       enable = lib.mkEnableOption "issues, patches and pull requests both ways";
-      bot = lib.mkOption { type = lib.types.str; default = "radicle"; };
       ci = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     };
     package = lib.mkOption {
@@ -124,7 +125,7 @@ in {
       };
     };
 
-    users.users.radicle.extraGroups = [ gitea.group ];
+    users.users.radicle.extraGroups = [ "git" ];
 
     systemd.tmpfiles.rules = [
       "d ${userHomes} 0700 radicle radicle -"
@@ -177,15 +178,16 @@ in {
   }
   {
     systemd.services.radicle-sync = {
-      description = "Publish gitea's public repositories on Radicle";
-      requires = [ "radicle-node.service" ] ++ lib.optional cfg.bridge.enable "radicle-bot.service";
-      after = [ "radicle-node.service" "gitea.service" ] ++ lib.optional cfg.bridge.enable "radicle-bot.service";
-      path = [ package pkgs.gitMinimal pkgs.openssh pkgs.sqlite pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep ]
-        ++ lib.optional cfg.bridge.enable pkgs.python3
+      description = "Publish public git repositories on Radicle";
+      requires = [ "radicle-node.service" ];
+      after = [ "radicle-node.service" ];
+      path = [ package pkgs.bun pkgs.gitMinimal pkgs.openssh pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep ]
         ++ lib.optional (cfg.bridge.enable && cfg.bridge.ci != null) radicleJob;
       environment = {
-        DATABASE = gitea.database.path;
-        REPOSITORIES = gitea.repositoryRoot;
+        REPOSITORIES = reposDir;
+        GIT_REPOS_DIR = reposDir;
+        GIT_STATE_DIR = "${reposDir}/.forge";
+        FORGE_STORE = "${radicleSrc}/forge-store.ts";
         RADICLE = config.services.radicle.settings.node.alias;
         RAD_STATE = "/var/lib/radicle";
         RAD_CONFIG = "${config.services.radicle.configFile}";
@@ -195,9 +197,7 @@ in {
         ORIGIN = "https://${config.bresilla.services.gitea.domain}";
         NODES = "${nodes}";
       } // lib.optionalAttrs cfg.bridge.enable {
-        BRIDGE = "${./bridge.py}";
-        GITEA_URL = "http://127.0.0.1:3000";
-        BOT = cfg.bridge.bot;
+        BRIDGE = "${radicleSrc}/bridge.ts";
       } // lib.optionalAttrs (cfg.bridge.enable && cfg.bridge.ci != null) {
         CI_URL = cfg.bridge.ci;
       };
@@ -205,13 +205,13 @@ in {
         Type = "oneshot";
         User = "radicle";
         Group = "radicle";
-        SupplementaryGroups = [ gitea.group ];
-        LoadCredential = [ "key:${identity}/radicle" ] ++ lib.optional cfg.bridge.enable "token:${bot}/token";
+        SupplementaryGroups = [ "git" ];
+        LoadCredential = [ "key:${identity}/radicle" ];
         StateDirectory = "radicle-sync";
         StateDirectoryMode = "0755";
         RuntimeDirectory = "radicle-sync";
         RuntimeDirectoryMode = "0700";
-        ReadWritePaths = [ "/var/lib/radicle" "-${userHomes}" ];
+        ReadWritePaths = [ "/var/lib/radicle" "-${userHomes}" reposDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;
@@ -225,7 +225,7 @@ in {
         LockPersonality = true;
         CapabilityBoundingSet = "";
         SystemCallArchitectures = "native";
-        UMask = "0022";
+        UMask = "0002";
       };
       script = builtins.readFile ./sync.sh;
     };
@@ -239,8 +239,8 @@ in {
       path = [ pkgs.gnutar pkgs.zstd pkgs.age pkgs.age-plugin-yubikey pkgs.coreutils pkgs.findutils ];
       serviceConfig = {
         Type = "oneshot";
-        User = gitea.user;
-        Group = gitea.group;
+        User = "git";
+        Group = "git";
         RuntimeDirectory = "radicle-backup";
         RuntimeDirectoryMode = "0700";
         ReadWritePaths = [ cfg.backup.directory ];
@@ -262,7 +262,7 @@ in {
               | age ${lib.concatMapStringsSep " " (r: "-r ${lib.escapeShellArg r}") cfg.backup.recipients} \
               > "$out/radicle-keys.tar.zst.age"
           ''}
-          chown -R ${gitea.user}:${gitea.group} "$out"
+          chown -R git:git "$out"
         ''}";
       };
       script = ''
@@ -274,49 +274,6 @@ in {
     systemd.timers.radicle-backup = lib.mkIf (cfg.backup.directory != null) {
       wantedBy = [ "timers.target" ];
       timerConfig = { OnCalendar = "*-*-* 03:30"; Persistent = true; };
-    };
-
-    systemd.services.radicle-bot = lib.mkIf cfg.bridge.enable {
-      description = "Gitea account of the Radicle bridge";
-      after = [ "gitea.service" ];
-      requires = [ "gitea.service" ];
-      environment.GITEA_WORK_DIR = gitea.stateDir;
-      path = [ pkgs.gawk pkgs.gnugrep pkgs.coreutils ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        User = gitea.user;
-        Group = gitea.group;
-        StateDirectory = "radicle-bot";
-        StateDirectoryMode = "0700";
-        ReadWritePaths = [ gitea.stateDir (dirOf gitea.database.path) ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        PrivateNetwork = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictSUIDSGID = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        LockPersonality = true;
-        CapabilityBoundingSet = "";
-        SystemCallArchitectures = "native";
-        UMask = "0077";
-      };
-      script = ''
-        token=${bot}/token
-        [ -s "$token" ] && exit 0
-        if ! ${giteaCli} admin user list | awk 'NR > 1 { print tolower($2) }' | grep -qxF ${lib.toLower cfg.bridge.bot}; then
-          ${giteaCli} admin user create --username ${cfg.bridge.bot} --random-password --admin \
-            --email ${cfg.bridge.bot}@noreply.${config.bresilla.services.gitea.domain} --must-change-password=false >/dev/null
-        fi
-        ${giteaCli} admin user generate-access-token --username ${cfg.bridge.bot} --raw \
-          --token-name "radicle-bridge-$(date +%s)" --scopes public-only,write:repository,write:issue > "$token.new"
-        mv "$token.new" "$token"
-      '';
     };
   } ]);
 }

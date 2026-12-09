@@ -1,20 +1,20 @@
-# Container-side git-mirror sync and probe units.
+# Container-side git-mirror sync and probe units (bare git + refs/forge/meta).
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.services.gitea.mirror;
-  gitea = config.services.gitea;
+  reposDir = "/srv/gitea/repositories";
   configDir = "/var/lib/git-mirror-config";
   state = "/var/lib/git-mirror";
-  bot = "/var/lib/git-mirror-bot";
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./common.py ./mirror.py ];
+    fileset = lib.fileset.unions [ ./common.ts ./mirror.ts ];
   };
   knownHosts = pkgs.writeText "git-mirror-known-hosts" (lib.concatLines cfg.knownHosts);
-  giteaCli = "${gitea.package}/bin/gitea --config ${gitea.customDir}/conf/app.ini";
   common = {
-    DATABASE = gitea.database.path;
+    REPOSITORIES = reposDir;
+    GIT_REPOS_DIR = reposDir;
+    GIT_STATE_DIR = "${reposDir}/.forge";
     MIRROR_CONFIG = configDir;
     MIRROR_STATE = state;
     KNOWN_HOSTS = "${knownHosts}";
@@ -34,29 +34,25 @@ let
     SystemCallArchitectures = "native";
   };
   runner = what: {
-    description = if what == "sync" then "Mirror gitea repositories" else "Probe mirror targets";
-    after = [ "gitea.service" "network-online.target" ];
+    description = if what == "sync" then "Mirror git repositories" else "Probe mirror targets";
+    after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     unitConfig.StartLimitIntervalSec = 0;
     path = [ pkgs.gitMinimal pkgs.openssh ];
     environment = common // {
-      REPOSITORIES = gitea.repositoryRoot;
-      GITEA = "http://127.0.0.1:3000";
-      BOT = cfg.bot;
       SSH_AUTH_SOCK = cfg.agentSocket;
     };
     serviceConfig = confined // {
       Type = "oneshot";
       User = "git-mirror";
       Group = "git-mirror";
-      SupplementaryGroups = [ gitea.group "git-mirror-agent" ];
-      ExecStart = "${pkgs.python3}/bin/python3 ${src}/mirror.py ${what}";
-      LoadCredential = lib.optional (what == "sync") "token:${bot}/token";
+      SupplementaryGroups = [ "git" "git-mirror-agent" ];
+      ExecStart = "${pkgs.util-linux}/bin/flock -x ${state}/.lock-${what} ${pkgs.bun}/bin/bun ${src}/mirror.ts ${what}";
       StateDirectory = "git-mirror";
       StateDirectoryMode = "0755";
       RuntimeDirectory = "git-mirror-${what}";
       RuntimeDirectoryMode = "0700";
-      ReadWritePaths = [ configDir ];
+      ReadWritePaths = [ configDir reposDir ];
       TimeoutStartSec = "1h";
       RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
       UMask = "0002";
@@ -72,10 +68,6 @@ in {
     uid = lib.mkOption {
       type = lib.types.int;
       default = 3010;
-    };
-    bot = lib.mkOption {
-      type = lib.types.str;
-      default = "git-mirror";
     };
     knownHosts = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -108,10 +100,7 @@ in {
       "d ${configDir}/spool/sync 2770 git-mirror-ui git-mirror -"
     ];
 
-    systemd.services.git-mirror = runner "sync" // {
-      requires = [ "git-mirror-bot.service" ];
-      after = [ "gitea.service" "network-online.target" "git-mirror-bot.service" ];
-    };
+    systemd.services.git-mirror = runner "sync";
     systemd.services.git-mirror-probe = runner "probe";
     systemd.timers.git-mirror = {
       wantedBy = [ "timers.target" ];
@@ -124,37 +113,6 @@ in {
     systemd.paths.git-mirror-probe = {
       wantedBy = [ "paths.target" ];
       pathConfig.DirectoryNotEmpty = "${configDir}/spool/probe";
-    };
-
-    systemd.services.git-mirror-bot = {
-      description = "Gitea account of the git mirror";
-      after = [ "gitea.service" ];
-      requires = [ "gitea.service" ];
-      environment.GITEA_WORK_DIR = gitea.stateDir;
-      path = [ pkgs.gawk pkgs.gnugrep pkgs.coreutils ];
-      serviceConfig = confined // {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        User = gitea.user;
-        Group = gitea.group;
-        StateDirectory = "git-mirror-bot";
-        StateDirectoryMode = "0700";
-        ReadWritePaths = [ gitea.stateDir (dirOf gitea.database.path) ];
-        PrivateNetwork = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        UMask = "0077";
-      };
-      script = ''
-        token=${bot}/token
-        [ -s "$token" ] && exit 0
-        if ! ${giteaCli} admin user list | awk 'NR > 1 { print tolower($2) }' | grep -qxF ${lib.toLower cfg.bot}; then
-          ${giteaCli} admin user create --username ${cfg.bot} --random-password --admin \
-            --email ${cfg.bot}@noreply.${lib.head (lib.splitString ":" config.bresilla.services.gitea.domain)} --must-change-password=false >/dev/null
-        fi
-        ${giteaCli} admin user generate-access-token --username ${cfg.bot} --raw \
-          --token-name "git-mirror-$(date +%s)" --scopes public-only,write:repository > "$token.new"
-        mv "$token.new" "$token"
-      '';
     };
   };
 }

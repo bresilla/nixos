@@ -12,7 +12,6 @@ let
     id = { name = "id"; landing = "https://id.bresilla.com"; callback = "https://id.bresilla.com/_/auth/callback"; group = "id"; };
     gate = { name = "gate"; landing = "https://gate.bresilla.com"; callback = [ "https://gate.bresilla.com/oauth2/callback" "https://gate.bresilla.com/api/auth/sso/callback/kanidm" ]; group = "gate"; };
     git = { name = "git"; landing = "https://git.bresilla.com"; callback = "https://git.bresilla.com/oauth2/callback"; group = "git"; };
-    gitea = { name = "gitea"; landing = "https://git.bresilla.com"; callback = "https://git.bresilla.com/user/oauth2/id/callback"; group = "git"; };
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };
     s3 = { name = "storage"; landing = "https://storage.bresilla.com"; callback = [ "https://storage.bresilla.com/oauth2/callback" "https://storage.bresilla.com/rustfs/admin/v3/oidc/callback/default" ]; group = "s3"; };
@@ -43,7 +42,7 @@ in {
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 -o root -g root "$d" "$d/containers"
-        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie gitea-cookie vault-cookie cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie work-cookie; do
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie vault-cookie cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie work-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
         for c in ${lib.concatStringsSep " " oidcContainers}; do
@@ -52,7 +51,6 @@ in {
         for s in ${lib.concatStringsSep " " (builtins.attrNames sites)}; do
           install -m 0640 -o root -g ${toString idBase} "$d/$s" "${root "id"}/$s"
         done
-        install -m 0640 -o root -g ${toString idBase} "$d/gitea" "${root "gitea"}/gitea"
         (umask 077; printf 'RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=%s\n' "$(< "$d/s3")" > "${root "s3"}/s3.env")
         chown root:${toString idBase} "${root "s3"}/s3.env"
         chmod 0640 "${root "s3"}/s3.env"
@@ -135,9 +133,6 @@ in {
             } // lib.optionalAttrs (client == "s3") {
               s3_policy.valuesByGroup = { s3_users = [ "readwrite" ]; s3_admins = [ "consoleAdmin" ]; };
             };
-          } // lib.optionalAttrs (client == "gitea") {
-            allowInsecureClientDisablePkce = true;
-            enableLegacyCrypto = true;
           }) sites;
         };
       };

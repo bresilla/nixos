@@ -77,6 +77,7 @@ export interface SshKey {
   title: string;
   fingerprint: string;
   key_type: string;
+  public_key?: string;
   created_at: string;
 }
 
@@ -91,6 +92,7 @@ export interface AccessToken {
   id: string;
   name: string;
   sha1_last_eight: string;
+  token_hash?: string;
   scopes: string[];
   created_at: string;
 }
@@ -308,6 +310,7 @@ export interface DeployKey {
   id: string;
   title: string;
   fingerprint: string;
+  public_key?: string;
   read_only: boolean;
   created_at: string;
 }

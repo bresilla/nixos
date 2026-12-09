@@ -36,7 +36,7 @@ in {
       requires = [ "container@cache.service" ];
       after = [ "container@cache.service" ];
       serviceConfig = {
-        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8082";
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8083";
         DynamicUser = true;
         NoNewPrivileges = true;
         PrivateTmp = true;
@@ -64,7 +64,7 @@ in {
       requires = [ "container@cache.service" ];
       after = [ "container@cache.service" ];
       serviceConfig = {
-        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8082";
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8083";
         DynamicUser = true;
         NoNewPrivileges = true;
         PrivateTmp = true;

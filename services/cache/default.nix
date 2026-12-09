@@ -281,7 +281,7 @@ in {
           reverse_proxy 127.0.0.1:8081
         }
       '';
-      virtualHosts."http://:8082".extraConfig = ''
+      virtualHosts."http://:8083".extraConfig = ''
         handle /-/* {
           respond 404
         }

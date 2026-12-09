@@ -103,11 +103,7 @@ in {
             originLanding = s.landing;
             basicSecretFile = "/var/lib/kanidm-secrets/${client}";
             preferShortUsername = true;
-            scopeMaps = {
-              "${s.group}_users" = [ "openid" "email" "profile" ];
-            } // lib.optionalAttrs (client == "id") {
-              idm_all_persons = [ "openid" "email" "profile" ];
-            };
+            scopeMaps."${s.group}_users" = [ "openid" "email" "profile" ];
             claimMaps = {
               "${s.group}_role".valuesByGroup =
                 { "${s.group}_admins" = [ "admin" ]; }

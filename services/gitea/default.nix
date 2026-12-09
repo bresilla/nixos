@@ -63,13 +63,19 @@ in {
       home = sshDir;
       shell = pkgs.bashInteractive;
     };
+    users.users.gitea = {
+      isSystemUser = true;
+      group = "git";
+      home = sshDir;
+      shell = pkgs.bashInteractive;
+    };
     users.groups.git.gid = cfg.uid;
 
     systemd.tmpfiles.rules = [
       "d ${reposDir} 2775 git git -"
       "d ${reposDir}/.forge 2775 git git -"
       "d ${sshDir} 0750 git git -"
-      "f ${sshDir}/authorized_keys 0600 git git -"
+      "f ${sshDir}/authorized_keys 0640 git git -"
     ];
 
     services.openssh = {
@@ -82,7 +88,8 @@ in {
         PermitRootLogin = "no";
         PasswordAuthentication = false;
         KbdInteractiveAuthentication = false;
-        AllowUsers = [ "git" ];
+        AllowUsers = [ "git" "gitea" ];
+        StrictModes = false;
         AuthorizedKeysFile = "${sshDir}/authorized_keys";
         AllowTcpForwarding = false;
         X11Forwarding = false;
@@ -90,11 +97,56 @@ in {
       };
     };
 
+    systemd.services.git-migrate-gitea = {
+      description = "One-time migration from legacy gitea.db into bare git .forge state";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "git-ui.service" ]
+        ++ lib.optional cfg.mirror.enable "git-mirror.service"
+        ++ lib.optional cfg.radicle.enable "radicle-sync.service";
+      path = [ pkgs.bun pkgs.gitMinimal pkgs.coreutils pkgs.findutils ];
+      environment = {
+        MIRROR_CONFIG = "/var/lib/git-mirror-config";
+        RADICLE_SYNC_STATE = "/var/lib/radicle-sync";
+        GIT_AUTHORIZED_KEYS = "${sshDir}/authorized_keys";
+        GIT_SSH_SERVE_BIN = "${sshServeWrapper}";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = "git";
+        Group = "git";
+        SupplementaryGroups =
+          lib.optional cfg.mirror.enable "git-mirror"
+          ++ lib.optional cfg.radicle.enable "radicle";
+        ReadWritePaths = [ reposDir sshDir ];
+        ReadOnlyPaths = [ "-/var/lib/gitea" "-/srv/gitea/backups" ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        UMask = "0002";
+      };
+      script = ''
+        marker=${reposDir}/.forge/.gitea-migrated
+        [ -f "$marker" ] && exit 0
+        db=""
+        if [ -r /var/lib/gitea/data/gitea.db ]; then
+          db=/var/lib/gitea/data/gitea.db
+        else
+          db=$(find /srv/gitea/backups -maxdepth 2 -name gitea.db 2>/dev/null | sort -r | head -n 1 || true)
+        fi
+        if [ -n "$db" ] && [ -r "$db" ]; then
+          bun ${./migrate-gitea-db.ts} "$db" ${reposDir}
+          date -u +%FT%TZ > "$marker"
+        fi
+      '';
+    };
+
     systemd.services.git-ui = {
       description = "${cfg.domain} web UI and smart HTTP git";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "git-migrate-gitea.service" ];
+      wants = [ "network-online.target" "git-migrate-gitea.service" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8096";

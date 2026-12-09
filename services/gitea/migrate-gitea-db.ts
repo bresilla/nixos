@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 function sha256Fingerprint(pubKey: string): string {
   const parts = pubKey.trim().split(/\s+/);
@@ -45,9 +45,19 @@ function iso(unix: number | null | undefined): string {
   return unix ? new Date(unix * 1000).toISOString().replace(/\.\d{3}Z$/, "Z") : new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+function readJsonSafe<T>(path: string, fallback: T): T {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export function migrateGiteaDb(dbPath: string, reposDir: string): { users: number; orgs: number; repos: number } {
   const stateDir = join(reposDir, ".forge");
   mkdirSync(stateDir, { recursive: true });
+  const mirrorCfg = process.env.MIRROR_CONFIG || "/var/lib/git-mirror-config";
+  const radSync = process.env.RADICLE_SYNC_STATE || "/var/lib/radicle-sync";
 
   const db = new Database(dbPath, { readonly: true });
   try {
@@ -84,13 +94,14 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
           return { name: t.name, permission: perm, members: tMembers };
         });
         const vis = u.visibility === 2 ? "private" : u.visibility === 1 ? "limited" : "public";
+        const mirrorNs = readJsonSafe<{ namespace?: string }>(join(mirrorCfg, "owners", `${u.lower_name}.json`), {}).namespace ?? null;
         orgs.push({
           name: u.name,
           full_name: u.full_name,
           description: u.bio,
           website: u.website,
           visibility: vis,
-          mirror_namespace: null,
+          mirror_namespace: mirrorNs,
           members,
           teams,
         });
@@ -109,6 +120,7 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
               created_at: iso(k.created_unix),
             };
           });
+        const mirrorNs = readJsonSafe<{ namespace?: string }>(join(mirrorCfg, "owners", `${u.lower_name}.json`), {}).namespace ?? null;
         users.push({
           username: u.name,
           full_name: u.full_name || u.name,
@@ -118,7 +130,7 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
           website: u.website,
           is_admin: Boolean(u.is_admin),
           radicle_did: null,
-          mirror_namespace: null,
+          mirror_namespace: mirrorNs,
           created_at: iso(u.created_unix),
           ssh_keys: sshKeys,
           gpg_keys: [],
@@ -251,8 +263,30 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
         };
       });
 
+      const mirrorRaw = readJsonSafe<{ links?: Array<{ url: string; mode: string; added?: number }> }>(
+        join(mirrorCfg, "links", `${r.id}.json`),
+        {},
+      );
+      const mirrorLinks = (mirrorRaw.links ?? []).map((l) => ({
+        id: createHash("sha256").update(l.url, "utf8").digest("hex").slice(0, 12),
+        url: l.url,
+        mode: l.mode === "pull" || l.mode === "two-way" ? l.mode : "push",
+        status: "pending",
+        message: "migrated from gitea",
+        last_sync: null,
+        diverged: [],
+        ahead: [],
+        extra: [],
+        added_at: iso(l.added),
+      }));
+
+      const ridFile = join(radSync, "repos", String(r.id), "rid");
+      const withdrawnFile = join(radSync, "repos", String(r.id), "withdrawn");
+      const radSettings = readJsonSafe<{ publish?: boolean; scope?: string }>(join(radSync, "settings", `${r.id}.json`), {});
+      const radRid = existsSync(ridFile) ? readFileSync(ridFile, "utf8").trim() || null : null;
+
       const meta = {
-        id: stableRepoId(r.owner_name, r.name),
+        id: Number(r.id) || stableRepoId(r.owner_name, r.name),
         uuid: randomUUID(),
         owner: r.owner_name,
         name: r.name,
@@ -274,11 +308,35 @@ export function migrateGiteaDb(dbPath: string, reposDir: string): { users: numbe
         branch_protections: [],
         webhooks: [],
         deploy_keys: deployKeys,
-        mirror_links: [],
-        radicle: { publish: true, scope: "all", rid: null, published: false, seeds: [], updated: null, blocked: [] },
+        mirror_links: mirrorLinks,
+        radicle: {
+          publish: radSettings.publish !== false,
+          scope: radSettings.scope === "followed" ? "followed" : "all",
+          rid: radRid,
+          published: Boolean(radRid) && !existsSync(withdrawnFile),
+          seeds: [],
+          updated: null,
+          blocked: [],
+        },
       };
       writeForgeMeta(gitDir, meta);
       migratedRepos++;
+    }
+
+    const authKeysPath = process.env.GIT_AUTHORIZED_KEYS;
+    const sshServeBin = process.env.GIT_SSH_SERVE_BIN;
+    if (authKeysPath && sshServeBin) {
+      const opts = "no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty";
+      const lines: string[] = [];
+      for (const u of users) {
+        for (const k of u.ssh_keys) {
+          if (k.public_key) lines.push(`command="${sshServeBin} user ${u.username}",${opts} ${k.public_key}`);
+        }
+      }
+      mkdirSync(dirname(authKeysPath), { recursive: true });
+      const tmp = `${authKeysPath}.tmp.${process.pid}`;
+      writeFileSync(tmp, lines.length ? `${lines.join("\n")}\n` : "", { encoding: "utf8", mode: 0o640 });
+      renameSync(tmp, authKeysPath);
     }
 
     return { users: users.length, orgs: orgs.length, repos: migratedRepos };

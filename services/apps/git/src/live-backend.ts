@@ -479,7 +479,7 @@ export class LiveGitBackend implements GitBackend {
     await walkDeployKeys("", this.reposDir);
     mkdirSync(dirname(this.authorizedKeysPath), { recursive: true });
     const tmp = `${this.authorizedKeysPath}.tmp.${process.pid}`;
-    writeFileSync(tmp, lines.length ? `${lines.join("\n")}\n` : "", { encoding: "utf8", mode: 0o600 });
+    writeFileSync(tmp, lines.length ? `${lines.join("\n")}\n` : "", { encoding: "utf8", mode: 0o640 });
     renameSync(tmp, this.authorizedKeysPath);
   }
 
@@ -1294,6 +1294,30 @@ export class LiveGitBackend implements GitBackend {
       users[0]!.radicle_did = radDid;
     }
 
+    const orgs = this.readOrgs();
+    const knownUsers = new Set(users.map((u) => u.username.toLowerCase()));
+    const knownOrgs = new Set(orgs.map((o) => o.name.toLowerCase()));
+    const adminNames = users.filter((u) => u.is_admin).map((u) => u.username);
+    if (existsSync(this.reposDir)) {
+      for (const rootEntry of readdirSync(this.reposDir, { withFileTypes: true })) {
+        if (!rootEntry.isDirectory() || rootEntry.name.startsWith(".") || !isValidSegment(rootEntry.name)) continue;
+        const lower = rootEntry.name.toLowerCase();
+        if (knownUsers.has(lower) || knownOrgs.has(lower)) continue;
+        knownOrgs.add(lower);
+        orgs.push({
+          name: rootEntry.name,
+          full_name: "",
+          description: "",
+          website: "",
+          visibility: "public",
+          mirror_namespace: null,
+          members: [...adminNames],
+          teams: adminNames.length ? [{ name: "Owners", permission: "admin", members: [...adminNames] }] : [],
+        });
+      }
+    }
+    orgs.sort((a, b) => a.name.localeCompare(b.name));
+
     return {
       meta: {
         domain: this.domain,
@@ -1306,7 +1330,7 @@ export class LiveGitBackend implements GitBackend {
         known_hosts: parseKnownHosts(this.knownHostsPath()),
       },
       users,
-      orgs: this.readOrgs(),
+      orgs,
       folders,
       repos,
       probes: this.readProbes(),

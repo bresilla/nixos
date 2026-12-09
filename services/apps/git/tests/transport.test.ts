@@ -49,6 +49,12 @@ describe("Gitea-free transport, auth, and nested forge store", () => {
       expect(radRepos.some((r) => r.owner === "robolibs/core/net" && r.rootOwner === "robolibs" && r.name === "bus")).toBe(true);
       expect(orgOwnersOf("robolibs", stateDir)).toContain("bresilla");
 
+      // Auto-discovers org directories on disk even if orgs.json is absent.
+      rmSync(join(stateDir, "orgs.json"), { force: true });
+      const snapAuto = await backend.snapshot();
+      expect(snapAuto.orgs.some((o) => o.name === "robolibs")).toBe(true);
+      expect(snapAuto.orgs.some((o) => o.name === "bresilla")).toBe(false);
+
       // Smart HTTP git routes + OIDC auto-provisioning + token_hash stripping.
       if (siteUiDir && existsSync(join(siteUiDir, "tokens.css"))) {
         const config: BaseConfig = {

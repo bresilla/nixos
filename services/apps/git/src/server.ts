@@ -1300,6 +1300,9 @@ if (import.meta.main) {
         : new LiveGitBackend()
       : new FixtureGitBackend(config.fixturesDir);
   const origin = process.env.GIT_ORIGIN || (process.env.GIT_DOMAIN ? `https://${process.env.GIT_DOMAIN}` : undefined);
+  if (backend instanceof LiveGitBackend) {
+    void backend.syncAuthorizedKeys().catch(() => {});
+  }
   const handler = createGitApp({ config, assets, backend, origin });
   serveWebApp(config, handler);
 }

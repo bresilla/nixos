@@ -19,8 +19,10 @@ stdenvNoCC.mkDerivation rec {
   # post_install.sh without its desktop icon: the module ships its own launcher.
   installPhase = ''
     mkdir -p $out
-    unzip -q $src -d $out
-    ln -s exts/isaacsim.examples.interactive/isaacsim/examples/interactive $out/extension_examples
+    rc=0
+    unzip -q $src -d $out || rc=$?
+    [ "$rc" -le 1 ]
+    ln -sfn exts/isaacsim.examples.interactive/isaacsim/examples/interactive $out/extension_examples
   '';
 
   meta = {

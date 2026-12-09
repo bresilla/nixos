@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const reposDir = process.env.GIT_REPOS_DIR || "/srv/gitea/repositories";
@@ -119,8 +119,19 @@ if (isWrite && hooksDir && existsSync(hooksDir)) {
     const src = join(hooksDir, hook);
     if (!existsSync(src)) continue;
     const dst = join(dstHooks, hook);
-    copyFileSync(src, dst);
-    chmodSync(dst, 0o755);
+    const srcBuf = readFileSync(src);
+    let same = false;
+    if (existsSync(dst)) {
+      try {
+        same = Buffer.compare(readFileSync(dst), srcBuf) === 0;
+      } catch {}
+    }
+    if (!same) {
+      const tmp = `${dst}.tmp.${process.pid}`;
+      writeFileSync(tmp, srcBuf, { mode: 0o775 });
+      chmodSync(tmp, 0o775);
+      renameSync(tmp, dst);
+    }
   }
 }
 

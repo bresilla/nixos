@@ -129,11 +129,11 @@ in
     services.fail2ban = { enable = lib.mkDefault true; ignoreIP = [ "100.64.0.0/10" "10.99.0.0/24" ]; };
   })
 
-  # Gitea's SSH on hive, reached over the NetBird overlay.
+  # Pure git SSH on hive, reached over the NetBird overlay.
   {
     programs.ssh.extraConfig = ''
       Host git.bresilla.com
-        User gitea
+        User git
         Port 2222
     '';
   }

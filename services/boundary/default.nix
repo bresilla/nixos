@@ -20,17 +20,16 @@ let
     work = { MemoryMax = "512M"; TasksMax = 256; };
   };
   names = lib.attrNames limits;
-  # Containers that run their own Nix daemon, for CI: a throwaway writable store
-  # over their store view, emptied on every start, and builds sent to builders.
+  # Containers that run their own Nix daemon, for CI: a persistent writable store
+  # over their store view, kept across restarts so queued publications survive.
   ownNix = [ "ci" ];
   ownNixFlags = name: [
     "--overlay=/var/lib/nixos-containers/${name}.store/lower:/var/lib/nixos-containers/${name}.store/upper:/nix/store"
     "--bind-ro=/var/lib/nixos-containers/${name}.store/reg:/var/lib/container-store"
     "--tmpfs=/nix/var/nix/daemon-socket"
-    "--tmpfs=/nix/var/nix/gcroots"
   ];
-  # Inside such a container: register the paths it runs on, never build locally,
-  # and take builders per system from a file the builders page writes.
+  # Inside such a container: keep the store database in sync with the lower layer,
+  # prune stale entries after host upgrades, and send builds to builders.
   ownNixConfig = { config, pkgs, ... }: {
     systemd.services.store-register = {
       description = "Register the container's own paths in its store";
@@ -39,7 +38,34 @@ let
       before = [ "nix-daemon.socket" "sockets.target" ];
       wantedBy = [ "sockets.target" ];
       serviceConfig.Type = "oneshot";
-      script = "${config.nix.package}/bin/nix-store --load-db < /var/lib/container-store/registration";
+      script = ''
+        db=/nix/var/nix/db/db.sqlite
+        if [ -f "$db" ]; then
+          missing=$(${pkgs.coreutils}/bin/mktemp /nix/var/nix/db/.missing.XXXXXX)
+          ${pkgs.sqlite}/bin/sqlite3 "$db" "SELECT path FROM ValidPaths;" | while IFS= read -r p; do
+            [ -e "$p" ] || printf '%s\n' "$p"
+          done > "$missing"
+          if [ -s "$missing" ]; then
+            ${pkgs.sqlite}/bin/sqlite3 "$db" <<SQL
+        PRAGMA foreign_keys = OFF;
+        CREATE TEMP TABLE gone(path TEXT PRIMARY KEY);
+        .import $missing gone
+        CREATE TEMP TABLE doomed(id INTEGER PRIMARY KEY);
+        WITH RECURSIVE d(id) AS (
+          SELECT v.id FROM ValidPaths v JOIN gone g ON v.path = g.path
+          UNION
+          SELECT r.referrer FROM Refs r JOIN d ON r.reference = d.id
+        )
+        INSERT OR IGNORE INTO doomed SELECT id FROM d;
+        DELETE FROM Refs WHERE referrer IN (SELECT id FROM doomed) OR reference IN (SELECT id FROM doomed);
+        DELETE FROM DerivationOutputs WHERE drv IN (SELECT id FROM doomed);
+        DELETE FROM ValidPaths WHERE id IN (SELECT id FROM doomed);
+        SQL
+          fi
+          ${pkgs.coreutils}/bin/rm -f "$missing"
+        fi
+        ${config.nix.package}/bin/nix-store --load-db < /var/lib/container-store/registration
+      '';
     };
     systemd.services.builder-key = {
       description = "Key this container signs in to builders with";
@@ -55,6 +81,11 @@ let
     # which logrotate refuses (the journal keeps the logs).
     boot.nixStoreMountOpts = [ "nodev" "nosuid" ];
     services.logrotate.enable = false;
+    nix.gc = {
+      automatic = true;
+      dates = "daily";
+      options = "--delete-older-than 3d";
+    };
     nix.settings = {
       max-jobs = 0;
       builders = lib.mkForce "@/var/lib/murosd/machines";
@@ -184,6 +215,7 @@ in {
       extraFlags = [
         "--drop-capability=CAP_NET_RAW,CAP_MKNOD,CAP_AUDIT_CONTROL"
         "--no-new-privileges=yes"
+      ] ++ lib.optionals (!lib.elem name ownNix) [
         # Hive's store database would still list every path hive has.
         "--tmpfs=/nix/var/nix/db"
       ] ++ callFilter ++ lib.optionals (lib.elem name ownNix) (ownNixFlags name) ++ lib.optionals (nets ? ${name}) [

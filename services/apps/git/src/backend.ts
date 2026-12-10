@@ -42,6 +42,7 @@ export interface GitBackend {
   snapshot(signal?: AbortSignal): Promise<GitSnapshot>;
   hydrateRepo?(repo: GitRepo, signal?: AbortSignal): Promise<GitRepo>;
   readFilesAtRef?(owner: string, name: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]>;
+  readFileContent?(owner: string, name: string, ref: string, filePath: string, signal?: AbortSignal): Promise<string>;
   archiveRepo?(
     owner: string,
     name: string,

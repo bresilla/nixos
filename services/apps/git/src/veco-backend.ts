@@ -254,8 +254,10 @@ interface VecoProbeReport {
   error?: string | null;
 }
 
-const MAX_HYDRATE_FILES = 250;
-const MAX_BLOB_BYTES = 131_072;
+const MAX_TREE_ENTRIES = 25_000;
+const MAX_BLOB_BYTES = 262_144;
+const PRELOAD_ALL_LIMIT = 40;
+const README_OR_BOOK_RE = /(?:^|\/)(?:readme(?:\.[a-z0-9]+)?|book\.toml|docs\.toml|summary\.md)$|^(?:book|docs)\/.*\.md$/i;
 
 function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -771,58 +773,83 @@ export class VecoGitBackend implements GitBackend {
     };
   }
 
+  async readFileContent(owner: string, name: string, ref: string, filePath: string, signal?: AbortSignal): Promise<string> {
+    const qs = new URLSearchParams({ path: filePath });
+    if (ref) qs.set("rev", ref);
+    const blob = await this.request<VecoBlob>(
+      `${repoApiPath(owner, name, "blob")}?${qs.toString()}`,
+      { forceAdmin: true, signal },
+    ).catch(() => null);
+    if (!blob || blob.is_binary) return "";
+    return blob.text ?? "";
+  }
+
   async readFilesAtRef(owner: string, name: string, ref: string, signal?: AbortSignal): Promise<RepoFile[]> {
-    const blobPaths: string[] = [];
-    const walkTree = async (dirPath: string): Promise<void> => {
-      if (blobPaths.length >= MAX_HYDRATE_FILES) return;
-      const qs = new URLSearchParams();
-      if (ref) qs.set("rev", ref);
-      if (dirPath) qs.set("path", dirPath);
-      const entries = await this.request<VecoTreeEntry[]>(
-        `${repoApiPath(owner, name, "tree")}?${qs.toString()}`,
-        { forceAdmin: true, signal },
-      ).catch(() => [] as VecoTreeEntry[]);
-      for (const e of entries) {
-        if (blobPaths.length >= MAX_HYDRATE_FILES) break;
-        if (e.kind === "tree") {
-          await walkTree(e.path);
-        } else if (e.kind === "blob") {
-          if ((e.size ?? 0) <= MAX_BLOB_BYTES) {
-            blobPaths.push(e.path);
+    const discovered: VecoTreeEntry[] = [];
+    let queue: string[] = [""];
+    const dirBatch = 16;
+
+    while (queue.length > 0 && discovered.length < MAX_TREE_ENTRIES) {
+      const nextQueue: string[] = [];
+      for (let i = 0; i < queue.length && discovered.length < MAX_TREE_ENTRIES; i += dirBatch) {
+        const slice = queue.slice(i, i + dirBatch);
+        const results = await Promise.all(
+          slice.map(async (dirPath) => {
+            const qs = new URLSearchParams();
+            if (ref) qs.set("rev", ref);
+            if (dirPath) qs.set("path", dirPath);
+            return this.request<VecoTreeEntry[]>(
+              `${repoApiPath(owner, name, "tree")}?${qs.toString()}`,
+              { forceAdmin: true, signal },
+            ).catch(() => [] as VecoTreeEntry[]);
+          }),
+        );
+        for (const entries of results) {
+          for (const e of entries) {
+            if (discovered.length >= MAX_TREE_ENTRIES) break;
+            if (e.kind === "tree") {
+              nextQueue.push(e.path);
+            } else if (e.kind === "blob" || e.kind === "symlink") {
+              discovered.push(e);
+            }
           }
         }
       }
-    };
-    await walkTree("");
+      queue = nextQueue;
+    }
 
-    const files: RepoFile[] = [];
-    const batchSize = 12;
-    for (let i = 0; i < blobPaths.length; i += batchSize) {
-      const slice = blobPaths.slice(i, i + batchSize);
+    discovered.sort((a, b) => a.path.localeCompare(b.path));
+    const preloadAll = discovered.length <= PRELOAD_ALL_LIMIT;
+    const toFetch = discovered.filter(
+      (e) =>
+        e.kind === "blob" &&
+        (e.size ?? 0) <= MAX_BLOB_BYTES &&
+        (preloadAll || README_OR_BOOK_RE.test(e.path)),
+    );
+
+    const contentByPath = new Map<string, string>();
+    const blobBatch = 12;
+    for (let i = 0; i < toFetch.length; i += blobBatch) {
+      const slice = toFetch.slice(i, i + blobBatch);
       const loaded = await Promise.all(
-        slice.map(async (filePath) => {
-          const qs = new URLSearchParams({ path: filePath });
-          if (ref) qs.set("rev", ref);
-          const blob = await this.request<VecoBlob>(
-            `${repoApiPath(owner, name, "blob")}?${qs.toString()}`,
-            { forceAdmin: true, signal },
-          ).catch(() => null);
-          if (!blob) return null;
-          return {
-            path: blob.path,
-            content: blob.is_binary ? "" : (blob.text ?? ""),
-            last_commit_sha: "",
-            last_commit_msg: "",
-            last_commit_at: "",
-            last_author: "",
-          } satisfies RepoFile;
-        }),
+        slice.map(async (entry) => ({
+          path: entry.path,
+          content: await this.readFileContent(owner, name, ref, entry.path, signal),
+        })),
       );
-      for (const f of loaded) {
-        if (f) files.push(f);
+      for (const item of loaded) {
+        contentByPath.set(item.path, item.content);
       }
     }
-    return files;
+
+    return discovered.map((entry) => ({
+      path: entry.path,
+      content: contentByPath.get(entry.path) ?? "",
+      last_commit_sha: "",
+      last_commit_msg: "",
+      last_commit_at: "",
+      last_author: "",
+    }));
   }
 
   async hydrateRepo(repo: GitRepo, signal?: AbortSignal): Promise<GitRepo> {

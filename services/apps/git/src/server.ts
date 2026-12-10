@@ -522,6 +522,14 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             });
           }
 
+          const loadBlobContent = async (targetRef: string, file: { path: string; content: string }) => {
+            if (!file.content && deps.backend.readFileContent) {
+              const content = await deps.backend.readFileContent(repo.owner, repo.name, targetRef, file.path, req.signal);
+              return { ...file, content };
+            }
+            return file;
+          };
+
           const srcMatch = /^src\/(?:(?:branch|tag|commit)\/)?([^/]+)(?:\/(.*))?$/.exec(rest);
           if (srcMatch) {
             const srcRef = safeDecodeSegment(srcMatch[1]!);
@@ -529,12 +537,13 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             const viewRepo = await repoForRef(srcRef);
             const exactFile = srcPath ? viewRepo.files.find((f) => f.path === srcPath) : undefined;
             if (exactFile) {
+              const hydratedFile = await loadBlobContent(srcRef, exactFile);
               const blobView = url.searchParams.get("view") === "code" ? "code" : "rendered";
               return htmlReply(
                 renderRepoCodePage(ctx, snap, viewRepo, {
                   ref: srcRef,
                   dirPath: "",
-                  blob: exactFile,
+                  blob: hydratedFile,
                   blame: false,
                   blobView,
                 }),
@@ -559,12 +568,13 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             const viewRepo = await repoForRef(blobRef);
             const file = viewRepo.files.find((f) => f.path === blobMatch[3]);
             if (!file) return htmlReply(renderMessagePage(ctx, "not found", "File not found."), 404, csrfState.setCookie);
+            const hydratedFile = await loadBlobContent(blobRef, file);
             const blobView = url.searchParams.get("view") === "code" ? "code" : "rendered";
             return htmlReply(
               renderRepoCodePage(ctx, snap, viewRepo, {
                 ref: blobRef,
                 dirPath: "",
-                blob: file,
+                blob: hydratedFile,
                 blame: blobMatch[1] === "blame",
                 blobView,
               }),
@@ -579,7 +589,8 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
             const viewRepo = await repoForRef(rawRef);
             const file = viewRepo.files.find((f) => f.path === rawMatch[2]);
             if (!file) return new Response("Not found", { status: 404 });
-            return new Response(file.content, {
+            const hydratedFile = await loadBlobContent(rawRef, file);
+            return new Response(hydratedFile.content, {
               status: 200,
               headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" },
             });

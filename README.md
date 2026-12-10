@@ -26,7 +26,7 @@ cache.bresilla.com, so machines download and never compile.
 | others | laptops, phones, handhelds, boards: see `devices/` |
 
 All machines join NetBird as `<host>.netbird`. Public sites go out through the
-Cloudflare tunnel; cert, status and net are NetBird-only.
+Cloudflare tunnel; cert and status are NetBird-only.
 
 | Service | Address |
 | --- | --- |
@@ -37,7 +37,6 @@ Cloudflare tunnel; cert, status and net are NetBird-only.
 | storage (S3) | storage.bresilla.com |
 | search | search.bresilla.com |
 | ca | cert.bresilla.com |
-| net | net.bresilla.com |
 | status | status.bresilla.com |
 
 Backups: each service copies itself nightly into its share on nest, btrbk

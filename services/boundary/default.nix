@@ -2,7 +2,6 @@
 # exposes as little as possible to them.
 { config, lib, pkgs, ... }:
 let
-  ciInnernet = (import ../../shared/ci-builder/hive.nix).innernet;
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
   tron = (lib.importJSON ../../devices/tron/device.json).netbird;
   ciNetbirdBuilders = "{ ${tron}, ${lama} }";
@@ -14,7 +13,6 @@ let
     ci = { MemoryMax = "14G"; TasksMax = 8192; };
     id = { MemoryMax = "1G"; TasksMax = 512; };
     s3 = { MemoryMax = "4G"; TasksMax = 4096; };
-    innernet = { MemoryMax = "512M"; TasksMax = 256; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
     status = { MemoryMax = "512M"; TasksMax = 256; };
     search = { MemoryMax = "1G"; TasksMax = 512; };
@@ -185,16 +183,6 @@ in {
     type = lib.types.attrsOf (lib.types.submodule {
       options.host = lib.mkOption { type = lib.types.str; };
       options.local = lib.mkOption { type = lib.types.str; };
-      options.netAdmin = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Keeps network control over the container's own namespace, for a VPN server inside.";
-      };
-      options.lanUdpPorts = lib.mkOption {
-        type = lib.types.listOf lib.types.port;
-        default = [ ];
-        description = "UDP ports the container may answer the LAN from, for a VPN server's peers there.";
-      };
     });
   };
 
@@ -244,7 +232,6 @@ in {
       ] ++ callFilter ++ lib.optionals (lib.elem name ownNix) (ownNixFlags name) ++ lib.optionals (nets ? ${name}) [
         # Without addresses the module asks for no veth pair; nspawn makes it directly.
         "--network-veth"
-      ] ++ lib.optionals (nets ? ${name} && !nets.${name}.netAdmin) [
         "--drop-capability=CAP_NET_ADMIN"
       ];
     }) limits;
@@ -323,9 +310,8 @@ in {
           type filter hook forward priority filter; policy accept;
           iifname "ve-*" ct state established,related accept
           iifname "ve-*" meta nfproto ipv6 drop
-          # Builders on skynet0 and netbird0; public-IP builders fall through after @private4 drop.
+          # Builders on netbird0; public-IP builders fall through after @private4 drop.
           ${lib.concatMapStrings (n: ''
-            iifname "ve-${n}" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 accept
             iifname "ve-${n}" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 accept
           '') ownNix}
           # CI pushes its results to cache and reads git/cache over HTTPS.
@@ -338,16 +324,11 @@ in {
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
           iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.8.2, 10.231.10.2 } tcp dport 443 accept
-          iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-ca" drop
           # Search reads gitea's public repositories and Ollama on lama.
           iifname "ve-search" ip daddr 10.231.0.2 tcp dport 80 accept
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 accept
-          # VPN servers answer their peers on the LAN from their own ports.
-          ${lib.concatStrings (lib.mapAttrsToList (n: net: lib.optionalString (net.lanUdpPorts != [ ]) ''
-            iifname "ve-${n}" udp sport { ${lib.concatMapStringsSep ", " toString net.lanUdpPorts} } accept
-          '') nets)}
           iifname "ve-*" ip daddr @private4 drop
           # From outside, only port forwards come in; hive's own proxies are not forwarded.
           oifname "ve-*" ct state established,related accept
@@ -357,9 +338,7 @@ in {
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 masquerade
-          iifname "ve-ci" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 snat ip to ${ciInnernet.address}
           iifname "ve-ci" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 masquerade
-          iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 snat ip to ${ciInnernet.address}
         }
       '';
     };

@@ -1,7 +1,7 @@
 # Shared site UI (`services/ui`)
 
 Zero-dependency TypeScript + Bun design system and browser runtime consumed by all web services on `hive`:
-- **SSR services**: `cache`, `ci` (`build`), `status`, `net`, `search`
+- **SSR services**: `cache`, `ci` (`build`), `status`, `search`
 - **Third-party themed apps**: `gitea` (`git`), `id` (Kanidm), `s3` (RustFS)
 
 ## Sources
@@ -26,6 +26,6 @@ make dev        # local workbench at http://127.0.0.1:4173
 make build      # nix-build bresilla-site-ui
 make bun-test   # TypeScript unit tests (bun test)
 make unit       # bun-test + Python multi-service smoke tests
-make check      # full unit + Playwright browser suite across all 10 services
+make check      # full unit + Playwright browser suite across all services
 make hive-build # stage service sources to hive and build toplevel
 ```

@@ -12,7 +12,6 @@
     ./id/host.nix
     ./s3/host.nix
     ./ca/host.nix
-    ./net/host.nix
     ./status/host.nix
     ./search/host.nix
     ./overlay.nix

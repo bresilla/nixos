@@ -15,7 +15,6 @@ let
   };
   certs = [
     "cert.bresilla.com=10.231.6.2:8443"
-    "net.bresilla.com=10.20.0.1:443"
     "${domain}=${address}:443"
     "id.bresilla.com=10.231.3.2:443"
     "git.bresilla.com=10.231.0.2:443"

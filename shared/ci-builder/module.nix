@@ -53,8 +53,5 @@ in
     };
 
     networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 22 ];
-    networking.firewall.extraInputRules = ''
-      iifname "${hive.innernet.interface}" ip saddr ${hive.innernet.address} tcp dport 22 accept
-    '';
   };
 }

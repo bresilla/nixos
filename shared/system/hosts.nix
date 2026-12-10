@@ -41,7 +41,5 @@ in {
     ${hive}    search.bresilla.com
     ${hive}    cert.bresilla.com
     ${hive}    status.bresilla.com
-    # Only over innernet: the server's own address in skynet0.
-    10.20.0.1         net.bresilla.com
   '';
 }

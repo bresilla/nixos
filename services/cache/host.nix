@@ -8,7 +8,6 @@ let
   netbird = config.bresilla.server.overlay.address;
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
-  inherit (import ../../shared/ci-builder/hive.nix) innernet;
 in {
   options.bresilla.server.cache.enable = lib.mkEnableOption "cache.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -24,36 +23,6 @@ in {
     systemd.services."container@cache".unitConfig.RequiresMountsFor = [ "${mnt}/cache" "${mnt}/cache/data/storage" ];
 
     bresilla.server.overlay.sites."cache.bresilla.com" = "${address}:443";
-
-    networking.firewall.extraInputRules = ''
-      iifname "${innernet.interface}" ip saddr ${innernet.builders} ip daddr ${innernet.address} tcp dport 8080 accept
-    '';
-    systemd.sockets.cache-innernet = {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${innernet.address}:8080" ];
-      socketConfig.FreeBind = true;
-    };
-    systemd.services.cache-innernet = {
-      requires = [ "container@cache.service" ];
-      after = [ "container@cache.service" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8083";
-        DynamicUser = true;
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        CapabilityBoundingSet = "";
-      };
-    };
 
     networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 8080 ];
     systemd.sockets.cache-netbird = {

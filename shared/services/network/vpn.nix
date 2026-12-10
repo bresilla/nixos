@@ -10,8 +10,6 @@ let
   zerotier = config.bresilla.services.zerotier;
   wireguard = config.bresilla.services.wireguard;
   vpn = config.bresilla.services.vpnClients;
-  innernet = config.bresilla.services.innernet;
-  recipients = lib.escapeShellArgs (lib.concatMap (r: [ "-r" r ]) (import ../../users/recipients.nix));
   # What the NixOS firewall opens globally and on netbird0, as nft set elements.
   fw = config.networking.firewall;
   nb = fw.interfaces.netbird0 or { };
@@ -58,17 +56,6 @@ in
   options.bresilla.services.wireguard = {
     enable = lib.mkEnableOption "WireGuard support" // {
       default = true;
-    };
-  };
-
-  options.bresilla.services.innernet = {
-    enable = lib.mkEnableOption "Innernet networks coordinated on Gate" // {
-      default = true;
-    };
-    networks = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ "skynet0" ];
-      description = "Networks joined once their invitation is installed; each is its own interface of that name.";
     };
   };
 
@@ -126,72 +113,6 @@ in
     # Joined networks and the node identity stay in /var/lib/zerotier-one.
     (lib.mkIf zerotier.enable {
       services.zerotierone.enable = true;
-    })
-
-    # A network comes up only once `sudo innernet install --default-name --no-write-hosts
-    # <invitation>` has written /etc/innernet/<network>.conf; until then nothing runs.
-    (lib.mkIf innernet.enable {
-      environment.systemPackages = [ pkgs.innernet ];
-      systemd.services = lib.listToAttrs (map (net: let
-        migrated = net == "skynet0";
-        endpoint = "gate.bresilla.com:42793";
-        file = "/etc/innernet/${net}.conf";
-        # Skip VPN addresses when publishing peer connection candidates.
-        overlayRanges = [ "10.20.0.0/16" "100.64.0.0/10" "172.30.0.0/24" ];
-      in {
-        name = "innernet-${net}";
-        value = {
-          description = "innernet network ${net}";
-          after = [ "network-online.target" "nss-lookup.target" ];
-          wants = [ "network-online.target" "nss-lookup.target" ];
-          wantedBy = [ "multi-user.target" ];
-          unitConfig.ConditionPathExists = file;
-          path = with pkgs; [ age age-plugin-yubikey ];
-          preStart = lib.mkIf migrated ''
-            set -eu
-            umask 077
-            file=${file}
-            work=$(mktemp "${file}.XXXXXX")
-            trap 'rm -f "$work"' EXIT
-            ${pkgs.gnused}/bin/sed -E \
-              -e 's|^external-endpoint = .*|external-endpoint = "${endpoint}"|' \
-              "$file" > "$work"
-            ${pkgs.gnugrep}/bin/grep -Fxq 'external-endpoint = "${endpoint}"' "$work"
-            if ! ${pkgs.diffutils}/bin/cmp -s "$work" "$file"; then
-              if ${pkgs.iproute2}/bin/ip link show ${net} >/dev/null 2>&1; then
-                ${pkgs.innernet}/bin/innernet down ${net}
-              fi
-              mv -T "$work" "$file"
-            fi
-            cache=/var/lib/innernet/${net}.json
-            if test -s "$cache"; then
-              tmp=$(mktemp "$cache.XXXXXX")
-              trap 'rm -f "$work" "$tmp"' EXIT
-              ${pkgs.jq}/bin/jq '
-                .peers |= map(
-                  if .name == "innernet-server" then .endpoint="gate.bresilla.com:42793" | .candidates=[]
-                  else . end)
-              ' "$cache" > "$tmp"
-              mv -T "$tmp" "$cache"
-            fi
-            dst=/var/lib/innernet-gopass
-            install -d -m 0755 "$dst"
-            age ${recipients} -o "$dst/${net}.age.new" "$file"
-            chmod 0644 "$dst/${net}.age.new"
-            mv -T "$dst/${net}.age.new" "$dst/${net}.age"
-          '';
-          serviceConfig = {
-            # /etc/hosts belongs to NixOS; names come from shared/system/hosts.nix.
-            ExecStart = "${pkgs.innernet}/bin/innernet up ${net} --daemon --interval 60 --no-write-hosts"
-              + lib.optionalString migrated (lib.concatMapStrings (cidr: " --exclude-nat-candidates ${cidr}") overlayRanges);
-            Restart = "always";
-            RestartSec = 10;
-          };
-        };
-      }) innernet.networks);
-      # Its interfaces are innernet's alone.
-      networking.networkmanager.unmanaged = map (net: "interface-name:${net}") innernet.networks;
-      # Not trusted as a whole: peers reach only what a machine opens on these.
     })
 
     (lib.mkIf wireguard.enable {

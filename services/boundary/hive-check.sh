@@ -68,7 +68,7 @@ done
 
 # The host's own copies to nest and the kept secrets.
 echo "== host last runs"
-for u in build-backup id-backup server-keep dump-hub $(systemctl list-units --all --plain --no-legend 'net-backup-copy-*' | cut -d' ' -f1); do
+for u in build-backup id-backup server-keep dump-hub; do
   systemctl show "$u" -p ExecMainExitTimestamp 2>/dev/null | grep -q 'ExecMainExitTimestamp=.' || continue
   printf "    %-26s %s\n" "$u" "$(systemctl show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp | cut -d= -f2- | tr '\n' ' ')"
 done

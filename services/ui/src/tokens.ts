@@ -64,7 +64,6 @@ export const SERVICES: readonly ServiceEntry[] = [
   { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "overlay", description: "Web & local search" },
   { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
   { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
-  { id: "net", name: "net", host: "net.bresilla.com", url: "https://net.bresilla.com/", icon: "globe", scope: "overlay", description: "Innernet peers & ACLs" },
 ];
 
 export const ICONS: Record<string, string> = {

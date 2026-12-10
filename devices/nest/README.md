@@ -34,7 +34,6 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
 | `/data/id` | Kanidm's nightly backups in `data/kanidm` (3 days) | root |
 | `/data/s3` | storage.bresilla.com's buckets and RustFS's metadata | rustfs, 527290 |
 | `/data/build` | build.bresilla.com's nightly database copies (3 days) | root |
-| `/data/net` | innernet's encrypted database copies (3 days) and server key | root |
 
 ## Backups
 

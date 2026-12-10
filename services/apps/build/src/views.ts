@@ -1031,7 +1031,7 @@ export function renderBuildersPage(
     section(
       "Machines",
       '<p class=mute>Hive connects with the configured SSH user and a pinned host key. Any IP ' +
-        'address Hive reaches works (Innernet, LAN or NetBird). Set a machine up with <code>ci-builder setup</code>, ' +
+        'address Hive reaches works (LAN or NetBird). Set a machine up with <code>ci-builder setup</code>, ' +
         'or <code>bresilla.nix.ciBuilder</code> on NixOS.</p>' +
         (tiles ? `<div class="grid machines">${tiles}</div>` : '<div class=empty>no machines yet</div>') +
         addMachine,

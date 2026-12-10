@@ -1206,7 +1206,7 @@
       "id": 8,
       "owner": "bresilla/systems/mesh",
       "name": "skynet",
-      "description": "WireGuard + Innernet overlay topology generator and node bootstrapper.",
+      "description": "WireGuard overlay topology generator and node bootstrapper.",
       "website": "",
       "default_branch": "main",
       "private": false,

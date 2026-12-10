@@ -15,7 +15,6 @@ let
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };
     s3 = { name = "storage"; landing = "https://storage.bresilla.com"; callback = [ "https://storage.bresilla.com/oauth2/callback" "https://storage.bresilla.com/rustfs/admin/v3/oidc/callback/default" ]; group = "s3"; };
-    net = { name = "net"; landing = "https://net.bresilla.com"; callback = "https://net.bresilla.com/oauth2/callback"; group = "net"; };
     status = { name = "status"; landing = "https://status.bresilla.com"; callback = "https://status.bresilla.com/oauth2/callback"; group = "status"; };
     search = { name = "search"; landing = "https://search.bresilla.com"; callback = "https://search.bresilla.com/oauth2/callback"; group = "search"; };
   };
@@ -40,7 +39,7 @@ in {
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 -o root -g root "$d" "$d/containers"
-        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie; do
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie cache-cookie build-cookie s3-cookie status-cookie search-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
         for c in ${lib.concatStringsSep " " oidcContainers}; do

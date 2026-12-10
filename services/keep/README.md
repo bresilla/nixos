@@ -22,8 +22,7 @@ nest nightly with each service's own backup.
 | `gitea` | gitea's own keys and config, the mirror bot's token, the Radicle identity |
 | `s3` | RustFS's admin key |
 
-The CA's secrets are in gopass already (`pki/bresilla`), innernet's in
-`services/hive/innernet/` (services/net/README.md). The git mirror's key lives in the
+The CA's secrets are in gopass already (`pki/bresilla`). The git mirror's key lives in the
 machine's TPM and never leaves it: a new machine makes its own, added to GitHub once.
 
 ## Restoring on a new server

@@ -2,7 +2,7 @@ name: attic-push
 description: >
   Push store paths to a cache on cache.bresilla.com and set their pins. Only paths
   cache.nixos.org lacks are uploaded, one by one; anything over Cloudflare's
-  100 MB upload cap goes straight to Hive from a runner enrolled in skynet0.
+  100 MB upload cap goes straight to Hive from a runner enrolled in NetBird.
 
 inputs:
   cache:
@@ -33,7 +33,7 @@ runs:
         PIN_TOKEN: ${{ inputs.pin-token }}
       run: |
         set -euo pipefail
-        hive=http://10.20.1.1:8080
+        hive=http://100.68.233.203:8080
         nix profile install nixpkgs#attic-client
         attic login home https://cache.bresilla.com "$ATTIC_TOKEN"
 
@@ -45,11 +45,11 @@ runs:
           [ "${#own[@]}" -gt 0 ] || continue
           largest=$(nix path-info --json "${own[@]}" | jq '(if type == "object" then [.[]] else . end) | map(.narSize) | max')
           if [ "$largest" -gt 95000000 ]; then
-            if ! ip -j route get 10.20.1.1 | jq -e '.[0].dev == "skynet0"' >/dev/null; then
-              echo "Cache uploads over 95 MB require a runner enrolled in skynet0." >&2
+            if ! ip -j route get 100.68.233.203 | jq -e '.[0].dev == "netbird0"' >/dev/null; then
+              echo "Cache uploads over 95 MB require a runner enrolled in NetBird." >&2
               exit 1
             fi
-            export NO_PROXY="${NO_PROXY:+$NO_PROXY,}10.20.1.1" no_proxy="${no_proxy:+$no_proxy,}10.20.1.1"
+            export NO_PROXY="${NO_PROXY:+$NO_PROXY,}100.68.233.203" no_proxy="${no_proxy:+$no_proxy,}100.68.233.203"
             attic login hive "$hive" "$ATTIC_TOKEN"
             attic push --no-closure "hive:$CACHE" "${own[@]}"
           else

@@ -8,7 +8,7 @@ usage: sudo ci-builder setup
        sudo ci-builder remove
 
 setup: emulation for $PLATFORMS and a nix-ssh login only the ci container's
-key may use. Give Hive the builder's reachable Innernet, LAN or NetBird address.
+key may use. Give Hive the builder's reachable LAN or NetBird address.
 EOF
   exit "${1:-0}"
 }
@@ -103,7 +103,7 @@ systemctl is-active -q sshd.service || systemctl is-active -q ssh.service \
 host=$(hostname -s)
 cat <<EOF2
 
-On https://build.bresilla.com/-/builders add $host with its Innernet, LAN or NetBird
+On https://build.bresilla.com/-/builders add $host with its LAN or NetBird
 address, then select "Fetch host key" and assign its build systems.
 Check the local configuration with sudo ci-builder status.
 EOF2

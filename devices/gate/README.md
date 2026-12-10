@@ -6,7 +6,7 @@ Public addresses 179.67.215.154 and 2a02:4780:7e:606e::1, set statically
 
 Its disk is the provider's NixOS image: one ext4 partition, no LVM.
 
-Gate hosts the `skynet0` Innernet coordinator. See [Innernet](../../services/net/README.md).
+Gate hosts Warp (`gate.bresilla.com` and `*.bresilla.app`).
 
 ## Install
 

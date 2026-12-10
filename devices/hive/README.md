@@ -111,13 +111,12 @@ and at each login the browsers' own databases (Chromium, its Flatpak, Firefox,
 Zen). Phones take `shared/system/pki/bresilla-root.crt` by hand, as a CA
 certificate in the user trust store.
 
-## status, dump, net, build, keep
+## status, dump, build, keep
 
 - **status** (`services/status/`): status.bresilla.com, overlay only, signed in. hive
   reports every 5 minutes (live parts every 30 s) and fetches nest's over the cable.
 - **dump** (`shared/services/dump/`): the hub on `10.99.0.1:9103` keeps the target list
   the status page edits; nest's manager reads it and pushes. See nest's README.
-- **net** (`services/net/`): innernet's servers and net.bresilla.com; its own README.
 - **build** (`services/ci/`): build.bresilla.com, muros; its own README.
 - **keep** (`services/keep/`): every service secret, encrypted to the YubiKeys, into
   `/var/lib/server-keep` and each share's `config/`; `to-gopass.sh` takes them into gopass.

@@ -19,10 +19,9 @@ in {
   config = lib.mkIf (ready && cfg.enable) {
     bresilla.server.containers = [ "ca" ];
     networking.firewall.interfaces.${overlay.interface}.allowedTCPPorts = [ port ];
-    networking.firewall.extraInputRules = ''iifname "skynet0" ip saddr 10.20.0.1 ip daddr 10.20.1.1 tcp dport ${toString port} accept'';
     systemd.sockets.ca-overlay = {
       wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${overlay.address}:${toString port}" "10.20.1.1:${toString port}" ];
+      listenStreams = [ "${overlay.address}:${toString port}" ];
       socketConfig.FreeBind = true;
     };
     systemd.services.ca-overlay = {
@@ -66,7 +65,6 @@ in {
             "storage.bresilla.com"
             "s3.bresilla.com"
             "search.bresilla.com"
-            "net.bresilla.com"
             "status.bresilla.com"
           ];
           # Before signing for a service, it checks the service's own port.
@@ -77,7 +75,6 @@ in {
           hosts."storage.bresilla.com" = "10.231.4.2";
           hosts."s3.bresilla.com" = "10.231.4.2";
           hosts."search.bresilla.com" = "10.231.10.2";
-          hosts."net.bresilla.com" = "10.20.0.1";
           hosts."status.bresilla.com" = "10.231.8.2";
           root = pki + "/bresilla-root.crt";
           intermediate = pki + "/bresilla-intermediate.crt";

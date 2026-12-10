@@ -70,7 +70,6 @@ in
       croc
       dufs
       ffsend
-      innernet
       ipinfo
       mole
       netbird

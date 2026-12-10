@@ -55,7 +55,7 @@ for f in /etc/nixos-containers/*.conf; do
     journalctl -M "$c" -u "$u" -b -n 25 --no-pager -o cat | sed 's/^/    /'
   done
   echo "  last runs:"
-  for u in gitea-backup radicle-sync radicle-backup bank-gc bank-backup; do
+  for u in radicle-backup bank-gc bank-backup; do
     systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp 2>/dev/null \
       | grep -q 'ExecMainExitTimestamp=.' || continue
     printf "    %-14s %s\n" "$u" "$(systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp \
@@ -63,7 +63,7 @@ for f in /etc/nixos-containers/*.conf; do
   done
   echo "  exposure:"
   timeout 30 nixos-container run "$c" -- systemd-analyze security --no-pager 2>/dev/null \
-    | grep -E '^(gitea|gitea-backup|bank|bank-gc|bank-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
+    | grep -E '^(veco|git-ui|cast|cast-ui|bank|bank-gc|bank-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
 done
 
 # The host's own copies to nest and the kept secrets.
@@ -73,42 +73,24 @@ for u in build-backup vault-backup id-backup server-keep dump-hub $(systemctl li
   printf "    %-26s %s\n" "$u" "$(systemctl show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp | cut -d= -f2- | tr '\n' ' ')"
 done
 
-# Radicle in the gitea container: the node, its peers, and whether the network has
-# the latest of each published repository.
-if systemctl -M gitea is-active radicle-node >/dev/null 2>&1; then
-  echo "== radicle"
+# Radicle + veco in the gitea container.
+if systemctl -M gitea is-active veco >/dev/null 2>&1 || systemctl -M gitea is-active radicle-node >/dev/null 2>&1; then
+  echo "== veco & radicle"
   timeout 60 nixos-container run gitea -- bash -s <<'EOF'
 j() { journalctl -u "$1" --since "$2" -o cat --no-pager; }
-echo "  node: $(systemctl is-active radicle-node), up since $(systemctl show radicle-node -p ActiveEnterTimestamp --value)"
-echo "  peers in the last hour: $(j radicle-node -1h | grep -c '(Outbound)') outbound, $(j radicle-node -1h | grep -c '(Inbound)') inbound"
-echo "  sync: $(systemctl show radicle-sync -p Result --value), last at $(systemctl show radicle-sync -p ExecMainExitTimestamp --value)"
-problems=$(j radicle-sync -15min | grep -E 'failed|waits for|rror' | sort -u | tail -5)
-[ -n "$problems" ] && echo "$problems" | sed 's/^/  ! /'
-for f in /var/lib/radicle-sync/public/*/*.json; do
-  r=${f#/var/lib/radicle-sync/public/}; r=${r%.json}
-  s=$(grep -oE '"status": *"synced"' "$f" | wc -l)
-  b=$(grep -oE '"status": *"[a-z]*"' "$f" | grep -vc synced)
-  u=$(grep -oE '"updated": *"[^"]*"' "$f" | cut -d'"' -f4)
-  echo "  $r: $s synced, $b behind, $u"
-done
+echo "  veco: $(systemctl is-active veco), git-ui: $(systemctl is-active git-ui)"
+if systemctl is-active radicle-node >/dev/null 2>&1; then
+  echo "  radicle-node: active, up since $(systemctl show radicle-node -p ActiveEnterTimestamp --value)"
+  echo "  peers in the last hour: $(j radicle-node -1h | grep -c '(Outbound)') outbound, $(j radicle-node -1h | grep -c '(Inbound)') inbound"
+fi
 EOF
 fi
 
-# Git mirror: hive's agent with the TPM key, and the last run in the gitea container.
+# Git mirror TPM agent on host.
 if systemctl cat git-mirror-agent >/dev/null 2>&1; then
-  echo "== git-mirror"
+  echo "== git-mirror-agent"
   echo "  agent: $(systemctl is-active git-mirror-agent), up since $(systemctl show git-mirror-agent -p ActiveEnterTimestamp --value)"
   keys=$(SSH_AUTH_SOCK=/run/git-mirror-agent/agent.sock timeout 10 ssh-add -l 2>&1)
   while IFS= read -r k; do echo "  key: $k"; done <<< "$keys"
   echo "  socket: $(stat -c '%A %U:%G' /run/git-mirror-agent/agent.sock 2>&1)"
-  timeout 60 nixos-container run gitea -- bash -s <<'IN'
-echo "  sync: $(systemctl show git-mirror -p Result --value), last at $(systemctl show git-mirror -p ExecMainExitTimestamp --value)"
-echo "  timer: $(systemctl is-active git-mirror.timer), settings page: $(systemctl is-active git-mirror-settings)"
-r=/var/lib/git-mirror/report.txt
-if [ -s "$r" ]; then
-  echo "  links: $(($(wc -l < "$r") - 1)), ok: $(grep -c ': ok, ' "$r"), report $(head -1 "$r")"
-  grep -v -e ': ok, ' -e '^at ' "$r" | head -15 | sed 's/^/  ! /'
-fi
-journalctl -u git-mirror -u git-mirror-probe --since -15min -o cat --no-pager | grep -iE 'error|traceback|failed' | sort -u | tail -5 | sed 's/^/  ! /'
-IN
 fi

@@ -1577,3 +1577,4 @@ export class FixtureGitBackend implements GitBackend {
 
 export { LiveGitBackend, type LiveGitOptions } from "./live-backend";
 export { GiteaServerBackend, type GiteaServerOptions } from "./gitea-backend";
+export { VecoGitBackend, type VecoGitOptions } from "./veco-backend";

@@ -18,7 +18,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import { buildTarGz, buildZip } from "./archive";
-import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend, type GitBackend } from "./backend";
+import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend, VecoGitBackend, type GitBackend } from "./backend";
 import { handleGitHttp } from "./git-http";
 import {
   folderHref,
@@ -253,6 +253,8 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         if (signedIn && identity.user) {
           deps.backend.ensureSignedInUser(identity.user, admin);
         }
+      } else if (deps.backend instanceof VecoGitBackend && signedIn && identity.user) {
+        await deps.backend.ensureSignedInUser(identity.user, admin, req.signal);
       }
       const secure = (deps.origin ?? url.origin).startsWith("https:");
       const flash = url.searchParams.get("msg") ?? "";
@@ -1295,9 +1297,11 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: GitBackend =
     config.mode === "live"
-      ? process.env.GITEA_DB
-        ? new GiteaServerBackend()
-        : new LiveGitBackend()
+      ? process.env.VECO_SOCKET || process.env.VECO_API
+        ? new VecoGitBackend()
+        : process.env.GITEA_DB
+          ? new GiteaServerBackend()
+          : new LiveGitBackend()
       : new FixtureGitBackend(config.fixturesDir);
   const origin = process.env.GIT_ORIGIN || (process.env.GIT_DOMAIN ? `https://${process.env.GIT_DOMAIN}` : undefined);
   if (backend instanceof LiveGitBackend) {

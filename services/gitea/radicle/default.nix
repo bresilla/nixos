@@ -1,11 +1,9 @@
-# Container-side Radicle node, repository sync, bridge, and backup units (bare git + refs/forge/meta).
+# Container-side Radicle node, identity, and backup units (synced by veco).
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.services.gitea.radicle;
-  reposDir = "/srv/gitea/repositories";
   identity = "/var/lib/radicle-identity";
-  state = "/var/lib/radicle-sync";
   userHomes = "/var/lib/radicle-users";
   json = pkgs.formats.json { };
   keyInstall = pkgs.writeShellScript "radicle-key-install" ''
@@ -36,18 +34,11 @@ let
   '';
   userConfig = name: json.generate "radicle-${name}.json"
     (lib.recursiveUpdate config.services.radicle.settings { node.alias = name; });
-  nodes = json.generate "radicle-nodes.json" ([ { user = cfg.user; home = ""; recovery = cfg.recovery; } ]
-    ++ lib.mapAttrsToList (name: u: { user = name; home = "${userHomes}/${name}"; inherit (u) recovery; }) cfg.users);
-  radicleSrc = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [ ./forge-store.ts ./bridge.ts ];
-  };
   package = pkgs.radicle-node.overrideAttrs (previous: {
     checkFlags = previous.checkFlags ++ [
       "--skip=commands::patch::rad_patch_merge_unauthorized_branch"
     ];
   });
-  radicleJob = pkgs.radicle-job.override { radicle-node = package; };
 in {
   options.bresilla.services.gitea.radicle = {
     enable = lib.mkEnableOption "publishing public repositories on Radicle";
@@ -127,11 +118,21 @@ in {
 
     users.users.radicle.extraGroups = [ "git" ];
 
-    systemd.tmpfiles.rules = [
+    systemd.services.radicle-node.serviceConfig = {
+      UMask = lib.mkForce "0002";
+      ExecStartPre = lib.mkAfter [
+        "+${pkgs.writeShellScript "radicle-share-perms" ''
+          set -euo pipefail
+          install -d -m 2775 -o radicle -g git /var/lib/radicle /var/lib/radicle/storage /var/lib/radicle/node
+          chgrp -R git /var/lib/radicle/storage /var/lib/radicle/node 2>/dev/null || true
+          chmod -R g+rwX /var/lib/radicle/storage /var/lib/radicle/node 2>/dev/null || true
+        ''}"
+      ];
+    };
+
+    systemd.tmpfiles.rules = lib.mkBefore [
+      "d /var/lib/radicle 2775 radicle git -"
       "d ${userHomes} 0700 radicle radicle -"
-      "d ${state} 0755 radicle radicle -"
-      "d ${state}/settings 2775 radicle radicle -"
-      "d ${state}/users 2775 radicle radicle -"
     ];
   }
   {
@@ -139,8 +140,7 @@ in {
       description = "Radicle node of ${name}";
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      before = [ "radicle-sync.service" ];
-      wantedBy = [ "multi-user.target" "radicle-sync.service" ];
+      wantedBy = [ "multi-user.target" ];
       environment = { RAD_HOME = "${userHomes}/${name}"; HOME = "${userHomes}/${name}"; RUST_LOG = "info"; };
       path = [ pkgs.gitMinimal ];
       serviceConfig = {
@@ -177,63 +177,6 @@ in {
     }) cfg.users;
   }
   {
-    systemd.services.radicle-sync = {
-      description = "Publish public git repositories on Radicle";
-      requires = [ "radicle-node.service" ];
-      after = [ "radicle-node.service" ];
-      path = [ package pkgs.bun pkgs.gitMinimal pkgs.openssh pkgs.jq pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep ]
-        ++ lib.optional (cfg.bridge.enable && cfg.bridge.ci != null) radicleJob;
-      environment = {
-        REPOSITORIES = reposDir;
-        GIT_REPOS_DIR = reposDir;
-        GIT_STATE_DIR = "${reposDir}/.forge";
-        FORGE_STORE = "${radicleSrc}/forge-store.ts";
-        RADICLE = config.services.radicle.settings.node.alias;
-        RAD_STATE = "/var/lib/radicle";
-        RAD_CONFIG = "${config.services.radicle.configFile}";
-        SYNC_STATE = state;
-        OPT_OUT = cfg.optOut;
-        HIDE_NODES = toString cfg.hideNodes;
-        ORIGIN = "https://${config.bresilla.services.gitea.domain}";
-        NODES = "${nodes}";
-      } // lib.optionalAttrs cfg.bridge.enable {
-        BRIDGE = "${radicleSrc}/bridge.ts";
-      } // lib.optionalAttrs (cfg.bridge.enable && cfg.bridge.ci != null) {
-        CI_URL = cfg.bridge.ci;
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        User = "radicle";
-        Group = "radicle";
-        SupplementaryGroups = [ "git" ];
-        LoadCredential = [ "key:${identity}/radicle" ];
-        StateDirectory = "radicle-sync";
-        StateDirectoryMode = "0755";
-        RuntimeDirectory = "radicle-sync";
-        RuntimeDirectoryMode = "0700";
-        ReadWritePaths = [ "/var/lib/radicle" "-${userHomes}" reposDir ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictSUIDSGID = true;
-        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
-        LockPersonality = true;
-        CapabilityBoundingSet = "";
-        SystemCallArchitectures = "native";
-        UMask = "0002";
-      };
-      script = builtins.readFile ./sync.sh;
-    };
-    systemd.timers.radicle-sync = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = { OnCalendar = "*:*:0/30"; AccuracySec = "1s"; };
-    };
-
     systemd.services.radicle-backup = lib.mkIf (cfg.backup.directory != null) {
       description = "Back up Radicle's state and keys";
       path = [ pkgs.gnutar pkgs.zstd pkgs.age pkgs.age-plugin-yubikey pkgs.coreutils pkgs.findutils ];
@@ -253,12 +196,14 @@ in {
           set -euo pipefail
           export PATH=${lib.makeBinPath [ pkgs.gnutar pkgs.zstd pkgs.age pkgs.age-plugin-yubikey pkgs.coreutils pkgs.findutils ]}
           out=/run/radicle-backup
-          tar -C /var/lib --exclude='radicle-users/*/keys' -cf - radicle radicle-sync radicle-users \
+          dirs="radicle"
+          [ -d /var/lib/radicle-users ] && dirs="$dirs radicle-users"
+          tar -C /var/lib --exclude='radicle-users/*/keys' -cf - $dirs \
             | zstd -q -T0 > "$out/radicle-state.tar.zst"
           ${lib.optionalString (cfg.backup.recipients != [ ]) ''
             cd /var/lib
             # shellcheck disable=SC2046
-            tar -cf - radicle-identity $(find radicle-users -mindepth 2 -maxdepth 2 -name keys) | zstd -q \
+            tar -cf - radicle-identity $(find radicle-users -mindepth 2 -maxdepth 2 -name keys 2>/dev/null) | zstd -q \
               | age ${lib.concatMapStringsSep " " (r: "-r ${lib.escapeShellArg r}") cfg.backup.recipients} \
               > "$out/radicle-keys.tar.zst.age"
           ''}

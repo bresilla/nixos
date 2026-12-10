@@ -43,6 +43,7 @@
     warp.url = "git+https://github.com/bresilla/warp?shallow=1";
     bank.url = "git+https://github.com/servworks/bank?shallow=1";
     cast.url = "git+https://github.com/servworks/cast?shallow=1";
+    veco.url = "git+https://github.com/servworks/veco?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -94,6 +95,7 @@
           warp = inputs.warp;
           bank = inputs.bank;
           cast = inputs.cast;
+          veco = inputs.veco;
         };
       };
       profiles = lib.genAttrs roles (role: {

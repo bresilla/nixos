@@ -1,31 +1,38 @@
-# Container module for git.bresilla.com: pure bare git + Radicle + Bun web UI + OpenSSH.
+# Container module for git.bresilla.com: veco engine + Radicle node + Bun web UI.
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.bresilla.services.gitea;
   reposDir = "/srv/gitea/repositories";
-  sshDir = "/var/lib/git-ssh";
+  vecoStateDir = "/var/lib/veco";
+  vecoSocket = "${vecoStateDir}/veco.sock";
   siteUi = import ../ui { inherit pkgs; };
   gitWeb = import ../apps/git/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
     radicle = if cfg.radicle.enable then cfg.radicle.package else null;
   };
-  sshServeWrapper = pkgs.writeShellScript "bresilla-git-ssh-serve-env" ''
-    export GIT_REPOS_DIR=${lib.escapeShellArg reposDir}
-    export GIT_STATE_DIR=${lib.escapeShellArg "${reposDir}/.forge"}
-    export GIT_HOOKS_DIR=${lib.escapeShellArg "${gitWeb}/share/hooks"}
-    ${lib.optionalString cfg.mirror.enable ''export MIRROR_CONFIG=/var/lib/git-mirror-config''}
-    exec ${gitWeb}/bin/bresilla-git-ssh-serve "$@"
-  '';
+  radicleSeeds = map (s: lib.last (lib.splitString "@" s))
+    (config.services.radicle.settings.node.connect or [ ]);
 in {
-  imports = [ ./radicle ./mirror ];
+  imports = [ ./radicle ];
 
   options.bresilla.services.gitea = {
     domain = lib.mkOption { type = lib.types.str; };
     appName = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
     proxy = lib.mkOption { type = lib.types.str; };
+    mirror = {
+      enable = lib.mkEnableOption "mirroring repositories to and from remote git hosts";
+      agentSocket = lib.mkOption {
+        type = lib.types.str;
+        default = "/run/git-mirror-agent/agent.sock";
+      };
+      uid = lib.mkOption {
+        type = lib.types.int;
+        default = 3010;
+      };
+    };
     login = lib.mkOption {
       default = null;
       type = lib.types.nullOr (lib.types.submodule {
@@ -56,116 +63,111 @@ in {
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
 
-    users.users.git = {
-      uid = cfg.uid;
-      group = "git";
-      isSystemUser = true;
-      home = sshDir;
-      shell = pkgs.bashInteractive;
-    };
-    users.users.gitea = {
-      isSystemUser = true;
-      group = "git";
-      home = sshDir;
-      shell = pkgs.bashInteractive;
-    };
+    users.users.git.uid = cfg.uid;
     users.groups.git.gid = cfg.uid;
+    users.groups.git-mirror = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid; };
+    users.groups.git-mirror-agent = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid + 1; };
 
-    systemd.tmpfiles.rules = [
-      "d ${reposDir} 2775 git git -"
-      "d ${reposDir}/.forge 2775 git git -"
-      "d ${sshDir} 0750 git git -"
-      "f ${sshDir}/authorized_keys 0640 git git -"
-    ];
-
-    services.openssh = {
+    services.veco = {
       enable = true;
-      ports = [ 2222 ];
-      hostKeys = [
-        { path = "${sshDir}/ssh_host_ed25519_key"; type = "ed25519"; }
-      ];
-      settings = {
-        PermitRootLogin = "no";
-        PasswordAuthentication = false;
-        KbdInteractiveAuthentication = false;
-        AllowUsers = [ "git" "gitea" ];
-        StrictModes = false;
-        AuthorizedKeysFile = "${sshDir}/authorized_keys";
-        AllowTcpForwarding = false;
-        X11Forwarding = false;
-        PermitTTY = false;
+      user = "git";
+      group = "git";
+      sshUser = "git";
+      domain = cfg.domain;
+      reposDir = reposDir;
+      stateDir = vecoStateDir;
+      httpAddr = "127.0.0.1:3000";
+      unixSocket = vecoSocket;
+      sshAddr = "0.0.0.0:2222";
+      defaultBranch = "main";
+      privateByDefault = false;
+      pushToCreate = true;
+      auth = {
+        externalLogin = cfg.login != null;
+        adminGroup = "git_admin";
+        trustedUnixSocket = true;
+      } // lib.optionalAttrs (cfg.login != null) {
+        kanidmUrl = "https://${builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2}";
+      };
+      radicle = {
+        enable = cfg.radicle.enable;
+        home = "/var/lib/radicle";
+        defaultSeeds = radicleSeeds;
+      };
+      mirror = {
+        enable = cfg.mirror.enable;
+        intervalSecs = 300;
+        sshAuthSock = if cfg.mirror.enable then cfg.mirror.agentSocket else null;
+        githubPort443 = true;
+        allowPrivatePush = false;
+      };
+      ci = {
+        castUrl = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://build.bresilla.com";
+        bankUrl = "https://cache.bresilla.com";
       };
     };
 
-    systemd.services.git-migrate-gitea = {
-      description = "One-time migration from legacy gitea.db into bare git .forge state";
+    systemd.services.veco-migrate = {
+      description = "One-time migration from legacy bare git .forge state into veco";
       wantedBy = [ "multi-user.target" ];
-      before = [ "git-ui.service" ]
-        ++ lib.optional cfg.mirror.enable "git-mirror.service"
-        ++ lib.optional cfg.radicle.enable "radicle-sync.service";
-      path = [ pkgs.bun pkgs.gitMinimal pkgs.coreutils pkgs.findutils ];
+      before = [ "veco.service" ];
+      path = [ pkgs.bun pkgs.gitMinimal pkgs.coreutils config.services.veco.package ];
       environment = {
+        VECO_CONFIG = config.systemd.services.veco.environment.VECO_CONFIG;
+        VECO_REPOS_DIR = reposDir;
+        VECO_STATE_DIR = vecoStateDir;
+        GIT_SSH_DIR = "/var/lib/git-ssh";
         MIRROR_CONFIG = "/var/lib/git-mirror-config";
-        RADICLE_SYNC_STATE = "/var/lib/radicle-sync";
-        GIT_AUTHORIZED_KEYS = "${sshDir}/authorized_keys";
-        GIT_SSH_SERVE_BIN = "${sshServeWrapper}";
+        GIT_DOMAIN = cfg.domain;
+        VECO_BIN = "${config.services.veco.package}/bin/veco";
+        GIT_BIN = "${pkgs.gitMinimal}/bin/git";
       };
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
         User = "git";
         Group = "git";
-        SupplementaryGroups =
-          lib.optional cfg.mirror.enable "git-mirror"
-          ++ lib.optional cfg.radicle.enable "radicle";
-        ReadWritePaths = [ reposDir sshDir ];
-        ReadOnlyPaths = [ "-/var/lib/gitea" "-/srv/gitea/backups" ];
+        SupplementaryGroups = lib.optional cfg.mirror.enable "git-mirror";
+        ReadWritePaths = [ vecoStateDir reposDir ];
+        ReadOnlyPaths = [ "-/var/lib/git-ssh" "-/var/lib/git-mirror-config" ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
-        UMask = "0002";
+        UMask = "0027";
       };
       script = ''
-        marker=${reposDir}/.forge/.gitea-migrated
-        [ -f "$marker" ] && exit 0
-        db=""
-        if [ -r /var/lib/gitea/data/gitea.db ]; then
-          db=/var/lib/gitea/data/gitea.db
-        else
-          db=$(find /srv/gitea/backups -maxdepth 2 -name gitea.db 2>/dev/null | sort -r | head -n 1 || true)
-        fi
-        if [ -n "$db" ] && [ -r "$db" ]; then
-          bun ${./migrate-gitea-db.ts} "$db" ${reposDir}
-          date -u +%FT%TZ > "$marker"
-        fi
+        exec ${pkgs.bun}/bin/bun ${./veco-migrate.ts}
       '';
     };
 
+    systemd.services.veco = {
+      after = [ "veco-migrate.service" ];
+      wants = [ "veco-migrate.service" ];
+      path = lib.optional cfg.radicle.enable cfg.radicle.package;
+      serviceConfig = {
+        SupplementaryGroups =
+          lib.optional cfg.mirror.enable "git-mirror-agent"
+          ++ lib.optional cfg.radicle.enable "radicle";
+        ReadOnlyPaths = lib.optional cfg.mirror.enable "/run/git-mirror-agent";
+      };
+    };
+
     systemd.services.git-ui = {
-      description = "${cfg.domain} web UI and smart HTTP git";
+      description = "${cfg.domain} web UI";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" "git-migrate-gitea.service" ];
-      wants = [ "network-online.target" "git-migrate-gitea.service" ];
+      after = [ "network-online.target" "veco.service" ];
+      wants = [ "network-online.target" "veco.service" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8096";
-        GIT_REPOS_DIR = reposDir;
-        GIT_STATE_DIR = "${reposDir}/.forge";
-        GIT_HOOKS_DIR = "${gitWeb}/share/hooks";
-        GIT_AUTHORIZED_KEYS = "${sshDir}/authorized_keys";
-        GIT_SSH_SERVE_BIN = "${sshServeWrapper}";
+        VECO_SOCKET = vecoSocket;
+        VECO_STATE_DIR = vecoStateDir;
         GIT_DOMAIN = cfg.domain;
         GIT_ORIGIN = "https://${cfg.domain}";
         GIT_SSH_DOMAIN = cfg.domain;
-        MIRROR_CONFIG = "/var/lib/git-mirror-config";
-        MIRROR_STATE = "/var/lib/git-mirror";
-        RADICLE_SYNC_STATE = "/var/lib/radicle-sync";
+        GIT_CI_URL = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://build.bresilla.com";
         RADICLE_ALIAS = if cfg.radicle.enable then cfg.radicle.alias else "bresilla";
-      } // lib.optionalAttrs cfg.mirror.enable {
-        MIRROR_KNOWN_HOSTS = cfg.mirror.knownHostsFile;
-      } // lib.optionalAttrs (cfg.radicle.enable && cfg.radicle.bridge.ci != null) {
-        GIT_CI_URL = cfg.radicle.bridge.ci;
       };
       serviceConfig = {
         ExecStart = "${gitWeb}/bin/bresilla-git-web";
@@ -173,13 +175,7 @@ in {
         RestartSec = 3;
         User = "git";
         Group = "git";
-        SupplementaryGroups =
-          lib.optional cfg.mirror.enable "git-mirror"
-          ++ lib.optional cfg.radicle.enable "radicle";
-        ReadWritePaths =
-          [ reposDir sshDir ]
-          ++ lib.optional cfg.mirror.enable "/var/lib/git-mirror-config"
-          ++ lib.optional cfg.radicle.enable "/var/lib/radicle-sync";
+        ReadWritePaths = [ vecoStateDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;
@@ -200,7 +196,7 @@ in {
         LockPersonality = true;
         SystemCallArchitectures = "native";
         SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0002";
+        UMask = "0027";
       };
     };
 
@@ -256,34 +252,14 @@ in {
         handle @health {
           reverse_proxy 127.0.0.1:8096
         }
+        @vecoApi path /api/v1/* /metrics
+        handle @vecoApi {
+          reverse_proxy 127.0.0.1:3000
+        }
         @gitHttp path */info/refs */git-upload-pack */git-receive-pack *.git/HEAD *.git/objects/*
         handle @gitHttp {
-          reverse_proxy 127.0.0.1:8096
+          reverse_proxy 127.0.0.1:3000
         }
-        ${lib.optionalString cfg.mirror.enable ''
-        handle_path /-/mirror/* {
-          root * /var/lib/git-mirror/public
-          header Cache-Control "no-cache"
-          try_files {path} /none.json
-          file_server
-        }
-        ''}
-        ${lib.optionalString cfg.radicle.enable ''
-        handle_path /-/radicle/@/* {
-          root * /var/lib/radicle-sync/users
-          header Cache-Control "no-cache"
-          try_files {path} /none.json
-          file_server
-        }
-        @radicleJson path_regexp ^/-/radicle/.+\.json$
-        handle @radicleJson {
-          uri strip_prefix /-/radicle
-          root * /var/lib/radicle-sync/public
-          header Cache-Control "no-cache"
-          try_files {path} /none.json
-          file_server
-        }
-        ''}
         handle {
           route {
             ${lib.optionalString (cfg.login != null) ''

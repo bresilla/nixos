@@ -1,5 +1,5 @@
 # Host module for git.bresilla.com container, storage, overlay, and TPM agent.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, veco, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.gitea;
@@ -16,6 +16,7 @@ in {
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "gitea" ];
     bresilla.server.keep.gitea = [
+      "/var/lib/nixos-containers/gitea/var/lib/veco"
       "/var/lib/nixos-containers/gitea/var/lib/git-ssh"
       "/var/lib/nixos-containers/gitea/var/lib/radicle-identity"
     ];
@@ -65,8 +66,11 @@ in {
       bindMounts."/srv/gitea" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
       bindMounts."/run/git-mirror-agent" = { hostPath = "/run/git-mirror-agent"; isReadOnly = true; };
       config = {
-        imports = [ ./. ];
-        networking.hosts."10.231.2.2" = [ "build.bresilla.com" ];
+        imports = [ ./. veco.nixosModules.veco ];
+        networking.hosts = {
+          "10.231.1.2" = [ "cache.bresilla.com" ];
+          "10.231.2.2" = [ "build.bresilla.com" ];
+        };
         services.radicle.settings.node.connect = [
           "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
           "z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo@rosa.radicle.network:8776"

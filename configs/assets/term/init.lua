@@ -51,28 +51,71 @@ term.performance.repaint_delay = 20
 term.performance.input_delay = 3
 term.performance.sync_to_monitor = true
 
--- Live lule / pywal palette watcher (updates instantly when wallpaper/theme changes)
-local function apply_palette(data)
+-- Live lule / pywal ANSI + 256-color palette watcher
+local function derive_muted_grays(bg, fg)
+  if not bg or not fg then return end
+  local c7 = term.color.mix(bg, fg, 0.72, "oklab")
+  local c8 = term.color.mix(bg, fg, 0.48, "oklab")
+  if c7 then term.colors.palette[7] = c7 end
+  if c8 then term.colors.palette[8] = c8 end
+end
+
+local function apply_palette_json(data)
   if type(data) ~= "table" then return end
   term.color.apply_wal(data, { derive_selection = true })
-  -- Keep ANSI white and bright-black legible for muted terminal UI text.
-  term.colors.palette[7] = "#b8adb8"
-  term.colors.palette[8] = "#807580"
+  local sp = data.special or {}
+  local cols = data.colors or {}
+  local bg = sp.background or cols[1] or cols.color0
+  local fg = sp.foreground or cols[16] or cols.color15
+  derive_muted_grays(bg, fg)
+end
+
+local function apply_palette_lines(lines)
+  if type(lines) ~= "table" or #lines < 16 then return end
+  local bg = lines[1]
+  local cursor = lines[2]
+  local fg = lines[16]
+  if bg then term.colors.bg = bg end
+  if fg then term.colors.fg = fg end
+  if cursor then term.colors.cursor = cursor end
+  local max_i = math.min(#lines, 256)
+  for i = 1, max_i do
+    local c = lines[i]
+    if type(c) == "string" and c:match("^#%x%x%x%x%x%x$") then
+      term.colors.palette[i - 1] = c
+    end
+  end
+  if bg and cursor then
+    local sbg = term.color.mix(bg, cursor, 0.35, "oklab")
+    if sbg then
+      term.colors.selection_bg = sbg
+      if fg then term.colors.selection_fg = term.color.readable_fg(sbg, bg, fg) end
+    end
+  end
+  derive_muted_grays(bg, fg)
 end
 
 local lule_json = "~/.cache/lule/colors.json"
+local lule_colors = "~/.cache/lule/colors"
 local wal_json = "~/.cache/wal/colors.json"
-local palette_path = term.fs.exists(lule_json) and lule_json or wal_json
-term.watch.json(palette_path, { debounce_ms = 30, immediate = true }, function(data)
-  apply_palette(data)
-end)
 
--- Dynamic hexe_margin (replaces kitty hexe_margin.py via OSC 1337 SetUserVar)
+if term.fs.exists(lule_json) then
+  term.watch.json(lule_json, { debounce_ms = 30, immediate = true }, apply_palette_json)
+  if term.fs.exists(lule_colors) then
+    term.watch.lines(lule_colors, { debounce_ms = 30, immediate = false }, apply_palette_lines)
+  end
+elseif term.fs.exists(lule_colors) then
+  term.watch.lines(lule_colors, { debounce_ms = 30, immediate = true }, apply_palette_lines)
+elseif term.fs.exists(wal_json) then
+  term.watch.json(wal_json, { debounce_ms = 30, immediate = true }, apply_palette_json)
+end
+
+-- Dynamic hexe_margin (replaces kitty `watcher hexe_margin.py` via OSC 1337 SetUserVar)
 term.on.user_var(function(ev)
   if ev.key ~= "hexe_margin" then return end
   local val = type(ev.value) == "string" and ev.value or ""
   if val == "" then
-    term.window.padding_width = tostring(BASE_PADDING)
+    term.window.padding = BASE_PADDING
     return
   end
   local t, b, l, r = val:match("^(%d+),(%d+),(%d+),(%d+)$")
@@ -80,10 +123,12 @@ term.on.user_var(function(ev)
   local sz = term.screen.size()
   local cw = (sz and sz.cell_w and sz.cell_w > 0) and sz.cell_w or 9
   local ch = (sz and sz.cell_h and sz.cell_h > 0) and sz.cell_h or 16
-  local pt = math.max(0, BASE_PADDING - (tonumber(t) * ch))
-  local pr = math.max(0, BASE_PADDING - (tonumber(r) * cw))
-  local pb = math.max(0, BASE_PADDING - (tonumber(b) * ch))
-  local pl = math.max(0, BASE_PADDING - (tonumber(l) * cw))
+  local scale = (term.window.scale and term.window.scale()) or 1.0
+  if scale <= 0 then scale = 1.0 end
+  local pt = math.max(0, math.floor(BASE_PADDING - ((tonumber(t) * ch) / scale) + 0.5))
+  local pr = math.max(0, math.floor(BASE_PADDING - ((tonumber(r) * cw) / scale) + 0.5))
+  local pb = math.max(0, math.floor(BASE_PADDING - ((tonumber(b) * ch) / scale) + 0.5))
+  local pl = math.max(0, math.floor(BASE_PADDING - ((tonumber(l) * cw) / scale) + 0.5))
   term.window.padding_width = string.format("%d %d %d %d", pt, pr, pb, pl)
 end)
 

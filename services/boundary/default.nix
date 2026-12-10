@@ -4,6 +4,8 @@
 let
   ciInnernet = (import ../../shared/ci-builder/hive.nix).innernet;
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
+  tron = (lib.importJSON ../../devices/tron/device.json).netbird;
+  ciNetbirdBuilders = "{ ${tron}, ${lama} }";
   # Memory and task ceilings per container, so neither can starve the server; only
   # for the containers its enabled services run.
   limits = lib.filterAttrs (name: _: lib.elem name config.bresilla.server.containers) {
@@ -323,9 +325,10 @@ in {
           type filter hook forward priority filter; policy accept;
           iifname "ve-*" ct state established,related accept
           iifname "ve-*" meta nfproto ipv6 drop
-          # Builders on skynet0; public-IP builders fall through after @private4 drop.
+          # Builders on skynet0 and netbird0; public-IP builders fall through after @private4 drop.
           ${lib.concatMapStrings (n: ''
             iifname "ve-${n}" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 accept
+            iifname "ve-${n}" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 accept
           '') ownNix}
           # CI pushes its results to cache and reads git/cache over HTTPS.
           iifname "ve-ci" ip daddr 10.231.1.2 tcp dport { 443, 8080 } accept
@@ -360,6 +363,7 @@ in {
           type nat hook postrouting priority srcnat; policy accept;
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 masquerade
           iifname "ve-ci" oifname "${ciInnernet.interface}" ip daddr ${ciInnernet.builders} tcp dport 22 snat ip to ${ciInnernet.address}
+          iifname "ve-ci" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 masquerade
           iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 snat ip to ${ciInnernet.address}
         }
       '';

@@ -3,6 +3,7 @@
 let
   cfg = config.bresilla.nix.ciBuilder;
   hive = import ./hive.nix;
+  hiveNetbird = (lib.importJSON ../../devices/hive/device.json).netbird;
   emulated = builtins.filter (s: s != pkgs.stdenv.hostPlatform.system) hive.systems;
 in
 {
@@ -54,6 +55,7 @@ in
 
     networking.firewall.extraInputRules = ''
       iifname "${hive.innernet.interface}" ip saddr ${hive.innernet.address} tcp dport 22 accept
+      iifname "netbird0" ip saddr ${hiveNetbird} tcp dport 22 accept
     '';
   };
 }

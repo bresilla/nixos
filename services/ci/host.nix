@@ -5,6 +5,8 @@ let
   address = "10.231.2.2";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
+  tronNetbird = (lib.importJSON ../../devices/tron/device.json).netbird;
+  lamaNetbird = (lib.importJSON ../../devices/lama/device.json).netbird;
 in {
   options.bresilla.server.ci.enable = lib.mkEnableOption "build.bresilla.com";
   config = lib.mkIf cfg.enable {
@@ -61,6 +63,8 @@ in {
         networking.hosts = {
           "10.231.0.2" = [ "git.bresilla.com" ];
           "10.231.1.2" = [ "cache.bresilla.com" ];
+          ${tronNetbird} = [ "tron.netbird" ];
+          ${lamaNetbird} = [ "lama.netbird" ];
         };
         bresilla.services.ci = {
           domain = "build.bresilla.com";

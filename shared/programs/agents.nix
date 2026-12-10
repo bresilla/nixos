@@ -27,13 +27,12 @@ in
       agents.tokscale
       agents.beads
       agents.voxtype
-      pkgs.ollama
 
       nerv.magi
       nerv.casper
       nerv.melchior
       nerv.balthasar
-    ];
+    ] ++ lib.optional (!config.services.ollama.enable) pkgs.ollama;
 
     # The shared Ollama server on lama, reachable over the VPN only; workstations run their own.
     environment.sessionVariables.OLLAMA_HOST = lib.mkDefault "lama.netbird:11434";

@@ -13,11 +13,11 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "ollama-cuda-bin";
-  version = "0.40.6";
+  version = "0.40.21";
 
   src = fetchurl {
     url = "https://github.com/ollama/ollama/releases/download/v${finalAttrs.version}/ollama-linux-arm64.tar.zst";
-    sha256 = "17xvb722y43acwq3pyl56m1lihdjb6qg7pbxvdpv05xd52a9s9qa";
+    hash = "sha256-PB6ojqkm/ymW3tXSBipPyjzM3hmLKzmXYDsQ0SGovmc=";
   };
 
   nativeBuildInputs = [

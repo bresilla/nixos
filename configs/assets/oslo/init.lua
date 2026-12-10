@@ -71,7 +71,7 @@ oslo.misc.interrupt_escape = 3
 -- never coloured into a pipe" failed because of it.
 --
 -- `oslo.fs.read`, not `io.open`: oslo's Lua has no file handles.
-if oslo.sys.interactive() then
+if oslo.sys.interactive() and oslo.env.get("TERM_PROGRAM") ~= "term" then
   local wal = oslo.fs.read(oslo.env.get("HOME") .. "/.cache/wal/sequences")
   if wal then
     io.write(wal)

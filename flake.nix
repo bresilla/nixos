@@ -42,6 +42,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
     warp.url = "git+https://github.com/bresilla/warp?shallow=1";
     bank.url = "git+https://github.com/servworks/bank?shallow=1";
+    cast.url = "git+https://github.com/servworks/cast?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -80,7 +81,7 @@
         cached = cachedFor pkgs.stdenv.hostPlatform.system;
       in {
         imports = [ disko.nixosModules.disko home-manager.nixosModules.home-manager
-          eva ./shared/default.nix ];
+          inputs.cast.nixosModules.worker eva ./shared/default.nix ];
         _module.args = {
           inherit (cached) termworks paneworks firmwares aiNerv;
           # A system without cache pins (riscv64) takes nixpkgs' own build where it has one.
@@ -92,6 +93,7 @@
           llmAgents = inputs.llm-agents;
           warp = inputs.warp;
           bank = inputs.bank;
+          cast = inputs.cast;
         };
       };
       profiles = lib.genAttrs roles (role: {

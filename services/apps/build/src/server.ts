@@ -170,7 +170,7 @@ function resolveRunTarget(repoFullName: string, segment: string, legacyMap: Lega
 /* Creates the HTTP handler for the standalone build.bresilla.com web app. */
 export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Response> {
   const legacyMap = deps.legacyMap ?? createLegacyRunMap(null);
-  const csrf = deps.csrf ?? createCsrfManager("muros-ui");
+  const csrf = deps.csrf ?? createCsrfManager("cast-ui");
   const defaultSystems = deps.defaultSystems ?? DEFAULT_SYSTEMS;
   const checkResults = new Map<string, readonly [string, string]>();
 
@@ -542,7 +542,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               const parsed = parseRepoRulesForm(form);
               await backend.saveRepoSettings(fullName, parsed, req.signal);
               audit({ action: "repo.rules_save", resource: fullName, actor: identity.user, outcome: "ok" });
-              return redirect(`${base}/settings`, "rules saved; .muros.lua takes precedence when present");
+              return redirect(`${base}/settings`, "rules saved; .cast.lua takes precedence when present");
             }
 
             if (rest.length === 1 && rest[0] === "caches") {
@@ -661,7 +661,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             const name = (form.name || "").trim();
             if (action === "machine") {
               const address = (form.address || "").trim();
-              const user = (form.user || "muros-worker").trim();
+              const user = (form.user || "cast-worker").trim();
               const jobsStr = (form.jobs || "4").trim();
               const speedStr = (form.speed || "1").trim();
               const featuresStr = (form.features || "").trim();
@@ -753,7 +753,7 @@ if (import.meta.main) {
   const config = loadBaseConfig("build", DEFAULT_PORT, defaultFixtures);
   const assets = loadSiteUi(config.siteUiDir);
   const origin = process.env.CI_ORIGIN || "https://build.bresilla.com";
-  const credDir = process.env.CREDENTIALS_DIRECTORY || "/run/credentials/muros-ui.service";
+  const credDir = process.env.CREDENTIALS_DIRECTORY || "/run/credentials/cast-ui.service";
   const backend: BuildBackend =
     config.mode === "live"
       ? new MurosHttpBackend({
@@ -763,7 +763,7 @@ if (import.meta.main) {
           builderKeyPath: join(credDir, "builder-key"),
         })
       : new FixtureBuildBackend(config.fixturesDir);
-  const legacyMap = createLegacyRunMap(process.env.LEGACY_BUILD_DB || "/var/lib/muros-ui/frontend.db");
+  const legacyMap = createLegacyRunMap(process.env.LEGACY_BUILD_DB || "/var/lib/cast-ui/frontend.db");
   const defaultSystems = (process.env.CI_SYSTEMS || "").split(/\s+/).filter(Boolean);
 
   serveWebApp(

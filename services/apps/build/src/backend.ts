@@ -24,7 +24,7 @@ import type {
 import { IDENTIFIER_RE, isActiveStatus, parseRepoNameFromUrl } from "./types";
 
 export const SECRET_FIELDS: readonly [string, string][] = [
-  ["attic-token", "attic token that may push to every cache"],
+  ["bank-token", "bank token that may push to every cache"],
   ["pin-token", "pin token of cache.bresilla.com"],
 ];
 
@@ -234,7 +234,7 @@ export function normalizeBuilder(raw: Record<string, unknown>): BuilderSummary {
     id: String(raw.id ?? ""),
     name: String(raw.name ?? ""),
     address: String(raw.address ?? ""),
-    user: String(raw.user ?? "muros-worker"),
+    user: String(raw.user ?? "cast-worker"),
     jobs: Number(raw.jobs ?? 4),
     speed: Number(raw.speed ?? 1),
     features: Array.isArray(raw.features) ? raw.features.map(String) : [],
@@ -318,7 +318,7 @@ export class FixtureBuildBackend implements BuildBackend {
   private caches = new Map<string, string[]>();
   private repoSettings = new Map<string, RepoRulesConfig>();
   private secrets = new Map<string, string>([
-    ["attic-token", "fixture-attic-token"],
+    ["bank-token", "fixture-bank-token"],
     ["pin-token", "fixture-pin-token"],
   ]);
 
@@ -473,11 +473,11 @@ export class FixtureBuildBackend implements BuildBackend {
     const latest = this.runs.find((r) => r.repo === repo);
     const saved = this.repoSettings.get(repo);
     const config = saved ?? defaultRulesConfig(found.defaultBranch, latest?.config);
-    const hasFile = latest?.trigger?.source === ".muros.lua" && !saved;
+    const hasFile = (latest?.trigger?.source === ".cast.lua" || latest?.trigger?.source === ".muros.lua") && !saved;
     return {
       defaultBranch: found.defaultBranch,
-      source: hasFile ? ".muros.lua" : saved ? "ui" : "defaults",
-      decision: hasFile ? "Loaded .muros.lua from default branch" : "Using UI fallback rules",
+      source: hasFile ? ".cast.lua" : saved ? "ui" : "defaults",
+      decision: hasFile ? "Loaded .cast.lua from default branch" : "Using UI fallback rules",
       error: null,
       config,
       effective: (latest?.config && Object.keys(latest.config).length ? latest.config : config) as Record<string, unknown>,
@@ -1341,7 +1341,7 @@ export class MurosHttpBackend implements BuildBackend {
     const b = state.builders.find((x) => x.name === name);
     if (!b) throw new CliError("no such builder", 404, "not_found");
     if (!b.hostKey) throw new CliError("fetch the machine's host key first", 400, "invalid_input");
-    const keyPath = this.opts.builderKeyPath || "/run/credentials/muros-ui.service/builder-key";
+    const keyPath = this.opts.builderKeyPath || "/run/credentials/cast-ui.service/builder-key";
     const nixBin = this.opts.nixBin || Bun.which("nix") || "/run/current-system/sw/bin/nix";
     const hostKeyB64 = Buffer.from(b.hostKey, "utf8").toString("base64");
     const store = `ssh-ng://${b.user}@${b.address}?ssh-key=${keyPath}&base64-ssh-public-host-key=${hostKeyB64}`;

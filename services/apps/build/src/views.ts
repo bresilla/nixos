@@ -681,9 +681,9 @@ export function renderRulesPage(
 
   const source = settings.effective ? settings.source : "pending refresh";
   const note =
-    source === ".muros.lua"
-      ? "<code>.muros.lua</code> overrides these fallback settings. Edit the file to change the active rules."
-      : "No file required. A <code>.muros.lua</code> file takes precedence when present.";
+    source === ".cast.lua" || source === ".muros.lua"
+      ? "<code>.cast.lua</code> overrides these fallback settings. Edit the file to change the active rules."
+      : "No file required. A <code>.cast.lua</code> file takes precedence when present.";
   const errorHtml = settings.error ? `<p class=bad>${e(settings.error)}</p>` : "";
   const effectiveJson = JSON.stringify(settings.effective, null, 2);
 
@@ -977,7 +977,7 @@ export function renderBuildersPage(
     `<form method=post action="/-/builders/machine" class=fields>
       <label for=new-name>name</label><input id=new-name name=name placeholder="a-z 0-9 -" required>
       <label for=new-address>address</label><input id=new-address name=address placeholder="e.g. 10.20.3.8" required>
-      <label>ssh user</label><input name=user value=muros-worker>
+      <label>ssh user</label><input name=user value=cast-worker>
       <label>SSH host public key</label><input name=hostkey placeholder="Fetch on first connection">
       <label>build system</label><input name=system placeholder="Auto-detect if unassigned">
       <label>jobs</label><input name=jobs value=4><label>speed</label><input name=speed value=1>
@@ -1036,16 +1036,16 @@ export function renderSettingsPage(
     .join("");
 
   const summary = pills([
-    [running, `Muros ${health.status}`],
+    [running, `Cast ${health.status}`],
     [savedCount === secrets.length ? "ok" : "fail", `${savedCount} of ${secrets.length} secrets saved`],
   ]);
   const bandHtml = band(assets, "Settings", "settings", { summary });
 
   const tiles =
     tile(
-      "Muros",
+      "Cast",
       [
-        ["service", "<code>murosd.service</code>"],
+        ["service", "<code>cast.service</code>"],
         ["state", pill(running, health.status)],
         ["version", e(health.version || "—")],
       ],
@@ -1061,7 +1061,7 @@ export function renderSettingsPage(
     ["token", "where to get it"],
     [
       [
-        "attic token",
+        "bank token",
         '<span class=mute>cache.bresilla.com → Settings → auth tokens, all caches: name <code>ci</code>, pull and push</span>',
       ],
       ["pin token", '<span class=mute>cache.bresilla.com → Settings → pin token</span>'],
@@ -1069,9 +1069,9 @@ export function renderSettingsPage(
   );
 
   const secretsForm =
-    '<p class=mute>Saving restarts Muros with them; an empty field keeps what is saved, and nothing ' +
+    '<p class=mute>Saving restarts Cast with them; an empty field keeps what is saved, and nothing ' +
     `saved is shown again.</p><form method=post action="/-/settings" class="fields secrets">${fields}` +
-    '<span></span><button>Save and restart Muros</button></form>' +
+    '<span></span><button>Save and restart Cast</button></form>' +
     reveal(assets, "Where the tokens come from", where, { ico: "key", kind: "ghost" });
 
   const body = `<div class=grid>${tiles}</div>` + section("Secrets", secretsForm, savedCount === secrets.length ? "ok" : "fail");

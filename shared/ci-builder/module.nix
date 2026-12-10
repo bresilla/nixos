@@ -1,4 +1,4 @@
-# Muros CI workers accept Hive's SSH key and build the configured systems.
+# Cast CI workers accept Hive's SSH key and build the configured systems.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.nix.ciBuilder;
@@ -6,24 +6,22 @@ let
   emulated = builtins.filter (s: s != pkgs.stdenv.hostPlatform.system) hive.systems;
 in
 {
-  imports = [ ./muros/worker.nix ];
-
   options.bresilla.nix.ciBuilder = {
     enable = lib.mkEnableOption "building for build.bresilla.com";
     cores = lib.mkOption {
       type = lib.types.ints.between 1 1024;
       default = 8;
-      description = "Cores each build of the Muros worker session may use.";
+      description = "Cores each build of the Cast worker session may use.";
     };
     maxJobs = lib.mkOption {
       type = lib.types.ints.between 1 1024;
       default = 2;
-      description = "Builds the Muros worker session runs at once.";
+      description = "Builds the Cast worker session runs at once.";
     };
     jobFeatures = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "kvm" "userns" ]);
       default = [ "userns" ];
-      description = "Sandbox relaxations Muros CI jobs may request on this machine.";
+      description = "Sandbox relaxations Cast CI jobs may request on this machine.";
     };
   };
 
@@ -44,8 +42,8 @@ in
     # Builds arrive with unsigned inputs, which only a trusted user may add.
     nix.settings.trusted-users = [ "nix-ssh" ];
 
-    # The Muros worker session: builds, execution probes and CI jobs as muros-worker.
-    services.muros-worker = {
+    # The Cast worker session: builds, execution probes and CI jobs as cast-worker.
+    services.cast-worker = {
       enable = true;
       acknowledgeTrustedAccess = true;
       authorizedKeys = [ hive.ciKey ];

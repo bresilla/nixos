@@ -147,9 +147,9 @@ describe("apps/build MurosHttpBackend", () => {
       expect((await backend.inspectBuilder("tron")).packageSystem).toBe("x86_64-linux");
       await backend.probeBuilder("tron", "riscv64-linux", "x86_64-linux");
 
-      expect(backend.saveSecrets({ "attic-token": "tok-1" })).toBe(1);
-      expect(readFileSync(join(secretsDir, "attic-token"), "utf8")).toBe("tok-1");
-      expect(backend.listSecrets().find((s) => s.name === "attic-token")?.saved).toBe(true);
+      expect(backend.saveSecrets({ "bank-token": "tok-1" })).toBe(1);
+      expect(readFileSync(join(secretsDir, "bank-token"), "utf8")).toBe("tok-1");
+      expect(backend.listSecrets().find((s) => s.name === "bank-token")?.saved).toBe(true);
 
       const adminCalls = calls.filter((c) => c.path.includes("/settings") || c.path.includes("/trigger"));
       expect(adminCalls.every((c) => c.csrf === "csrf-123" && c.user === "bresilla")).toBe(true);

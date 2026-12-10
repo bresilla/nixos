@@ -154,8 +154,8 @@ describe("apps/build MurosCliBackend", () => {
     try {
       const backend = new MurosCliBackend({ bin: "/bin/true", secretsDir: dir });
       expect(() => backend.saveSecrets({ "../escape": "bad" })).toThrow(CliError);
-      expect(backend.saveSecrets({ "attic-token": "ok-tok" })).toBe(1);
-      expect(readFileSync(join(dir, "attic-token"), "utf8")).toBe("ok-tok");
+      expect(backend.saveSecrets({ "bank-token": "ok-tok" })).toBe(1);
+      expect(readFileSync(join(dir, "bank-token"), "utf8")).toBe("ok-tok");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

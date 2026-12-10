@@ -1,41 +1,17 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.ci;
-  release = builtins.fromJSON (builtins.readFile ./muros-release.json);
-  pinned = system: name: path: {
-    type = "derivation";
-    inherit name;
-    outPath = builtins.appendContext path { ${path} = { path = true; }; };
-    outputName = "out";
-    outputs = [ "out" ];
-    meta.platforms = [ system ];
-  };
-  murosPackage = pinned release.system "muros-${release.version}" release.path;
-  murosModule = import ./murosd.nix {
-    packages.${release.system} = {
-      muros = murosPackage;
-      muros-probe = pinned release.system "muros-worker-probe.nix" release.probe;
-    };
-  };
-  forgeModule = import ./forge.nix { packages.${release.system}.muros = murosPackage; };
-  stepPackages = builtins.mapAttrs (system: pinned system "muros-static-${system}") release.steps;
+  castPackage = config.services.cast.package;
   cacheDefinitions = builtins.attrValues (builtins.fromJSON (builtins.readFile ../../shared/caches.json));
   responseHeaders = import ../headers.nix;
   siteUi = import ../ui { inherit pkgs; };
   buildWeb = import ../apps/build/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
-    muros = murosPackage;
+    cast = castPackage;
   };
   localCache = url: builtins.replaceStrings [ "https://cache.bresilla.com" ] [ cfg.cache ] url;
-  forgeSecrets = {
-    integration = "/var/lib/muros-forge-secrets/forge-integration";
-    gitea-hook = "/var/lib/muros-forge-secrets/forge-gitea-hook";
-    gitea-token = "/var/lib/muros-forge-secrets/forge-gitea-token";
-  };
 in {
-  imports = [ murosModule forgeModule ];
-
   options.bresilla.services.ci = {
     domain = lib.mkOption { type = lib.types.str; };
     cache = lib.mkOption { type = lib.types.str; };
@@ -72,17 +48,15 @@ in {
       extra-substituters = map (cache: localCache cache.url) cacheDefinitions;
       extra-trusted-public-keys = map (cache: cache.key) cacheDefinitions;
     };
-    environment.systemPackages = [ murosPackage ];
+    environment.systemPackages = [ castPackage ];
 
-    services.murosd = {
+    services.cast = {
       enable = true;
-      package = murosPackage;
-      inherit stepPackages;
       credentials = {
         builder-key = "/var/lib/ci/builder_ed25519";
-        attic-token = "/var/lib/ci/secrets/attic-token";
+        bank-token = "/var/lib/ci/secrets/bank-token";
         pin-token = "/var/lib/ci/secrets/pin-token";
-        token-secret = "/var/lib/murosd-secrets/token-secret";
+        token-secret = "/var/lib/cast-secrets/token-secret";
       };
       settings = {
         listen = "127.0.0.1:8090";
@@ -100,15 +74,15 @@ in {
           max-concurrent = 8;
           max-silent-time = "1h";
           timeout = "3h";
-          ssh-key-file = "/run/credentials/murosd.service/builder-key";
-          ssh-key-runtime-dir = "/run/murosd";
+          ssh-key-file = "/run/credentials/cast.service/builder-key";
+          ssh-key-runtime-dir = "/run/cast";
         };
         publish = {
-          attic-endpoint = cfg.cache;
+          bank-endpoint = cfg.cache;
           direct-endpoint = cfg.cache;
           default-cache = "packages";
-          attic-token-file = "/run/credentials/murosd.service/attic-token";
-          pin-token-file = "/run/credentials/murosd.service/pin-token";
+          bank-token-file = "/run/credentials/cast.service/bank-token";
+          pin-token-file = "/run/credentials/cast.service/pin-token";
         };
         auth.proxy = {
           header = "X-Forwarded-Preferred-Username";
@@ -116,58 +90,101 @@ in {
           trusted-proxies = [ "127.0.0.1" "::1" ];
           admin-group = "admin";
         };
-        token.hs256-secret-file = "/run/credentials/murosd.service/token-secret";
+        token.hs256-secret-file = "/run/credentials/cast.service/token-secret";
       };
     };
-    systemd.services.murosd = {
-      after = [ "builder-key.service" ];
-      requires = [ "builder-key.service" ];
+    systemd.services.cast = {
+      after = [ "builder-key.service" "cast-migrate.service" ];
+      requires = [ "builder-key.service" "cast-migrate.service" ];
     };
 
-    services.muros-forge.enable = false;
+    services.cast-forge.enable = false;
 
     systemd.tmpfiles.rules = [
-      "d /var/lib/muros-ui 0700 murosd murosd -"
-      "d /var/lib/murosd-secrets 0700 root root -"
-      "d /var/lib/muros-forge-secrets 0700 root root -"
+      "d /var/lib/cast-ui 0700 cast cast -"
+      "d /var/lib/cast-secrets 0700 root root -"
+      "d /var/lib/cast-forge-secrets 0700 root root -"
     ];
-    systemd.services.muros-ui-permissions = {
+    systemd.services.cast-migrate = {
+      description = "Migrate murosd state and secrets to cast";
+      wantedBy = [ "multi-user.target" ];
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
-      before = [ "muros-forge.service" ];
+      before = [ "cast.service" "cast-ui-permissions.service" "cast-ui.service" "cast-forge.service" ];
+      path = [ pkgs.coreutils pkgs.sqlite ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        install -d -m 0750 -o cast -g cast /var/lib/cast
+        install -d -m 0700 -o cast -g cast /var/lib/cast-ui
+        install -d -m 0700 -o root -g root /var/lib/cast-secrets /var/lib/cast-forge-secrets
+        install -d -m 0750 -o root -g cast /var/lib/ci
+        install -d -m 0700 -o cast -g cast /var/lib/ci/secrets
+        if [ ! -e /var/lib/cast/server.db ] && [ -f /var/lib/murosd/server.db ]; then
+          cp -a /var/lib/murosd/. /var/lib/cast/
+          chown -R cast:cast /var/lib/cast
+          sqlite3 /var/lib/cast/server.db <<'SQL'
+        UPDATE log SET path = replace(path, '/var/lib/murosd/', '/var/lib/cast/') WHERE path LIKE '/var/lib/murosd/%';
+        UPDATE builder SET user = 'cast-worker' WHERE user = 'muros-worker';
+        DELETE FROM worker_capability;
+        SQL
+        fi
+        if [ ! -s /var/lib/cast-secrets/token-secret ] && [ -s /var/lib/murosd-secrets/token-secret ]; then
+          install -m 0600 -o root -g root /var/lib/murosd-secrets/token-secret /var/lib/cast-secrets/token-secret
+        fi
+        for f in forge-integration forge-gitea-hook forge-gitea-token; do
+          if [ ! -s "/var/lib/cast-forge-secrets/$f" ] && [ -s "/var/lib/muros-forge-secrets/$f" ]; then
+            install -m 0600 -o root -g root "/var/lib/muros-forge-secrets/$f" "/var/lib/cast-forge-secrets/$f"
+          fi
+        done
+        if [ ! -e /var/lib/cast-ui/frontend.db ] && [ -f /var/lib/muros-ui/frontend.db ]; then
+          cp -a /var/lib/muros-ui/. /var/lib/cast-ui/
+          chown -R cast:cast /var/lib/cast-ui
+        fi
+        if [ ! -s /var/lib/ci/secrets/bank-token ] && [ -s /var/lib/ci/secrets/attic-token ]; then
+          install -m 0600 -o cast -g cast /var/lib/ci/secrets/attic-token /var/lib/ci/secrets/bank-token
+        fi
+      '';
+    };
+    systemd.services.cast-ui-permissions = {
+      after = [ "builder-key.service" "cast-migrate.service" ];
+      requires = [ "builder-key.service" "cast-migrate.service" ];
+      before = [ "cast-forge.service" ];
       serviceConfig.Type = "oneshot";
       serviceConfig.RemainAfterExit = true;
       script = ''
         test ! -L /var/lib/ci
         test ! -L /var/lib/ci/secrets
-        install -d -m 0700 -o root -g root /var/lib/muros-forge-secrets /var/lib/murosd-secrets
-        install -d -m 0750 -o root -g murosd /var/lib/ci
-        install -d -m 0700 -o murosd -g murosd /var/lib/ci/secrets
+        install -d -m 0700 -o root -g root /var/lib/cast-forge-secrets /var/lib/cast-secrets
+        install -d -m 0750 -o root -g cast /var/lib/ci
+        install -d -m 0700 -o cast -g cast /var/lib/ci/secrets
         for f in forge-integration forge-gitea-hook forge-gitea-token; do
           src=/var/lib/ci/secrets/$f
-          dst=/var/lib/muros-forge-secrets/$f
+          dst=/var/lib/cast-forge-secrets/$f
           if [ ! -s "$dst" ] && [ -f "$src" ] && [ ! -L "$src" ]; then
             install -m 0600 -o root -g root "$src" "$dst"
             rm -f "$src"
           fi
         done
-        for name in attic-token pin-token saved; do
+        for name in bank-token pin-token saved; do
           path=/var/lib/ci/secrets/$name
           test ! -L "$path"
           if test -f "$path"; then
-            chown murosd:murosd "$path"
+            chown cast:cast "$path"
             chmod 0600 "$path"
           fi
         done
       '';
     };
 
-    systemd.services.muros-ui = {
+    systemd.services.cast-ui = {
       description = "${cfg.domain} web UI";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "murosd.service" ];
-      after = [ "murosd.service" "muros-ui-permissions.service" ];
-      requires = [ "muros-ui-permissions.service" ];
+      wants = [ "cast.service" ];
+      after = [ "cast.service" "cast-ui-permissions.service" ];
+      requires = [ "cast-ui-permissions.service" ];
       path = with pkgs; [ nix openssh ];
       environment = {
         WEB_MODE = "live";
@@ -176,19 +193,19 @@ in {
         CI_ORIGIN = "https://${cfg.domain}";
         CI_SECRETS = "/var/lib/ci/secrets";
         CI_SYSTEMS = "x86_64-linux aarch64-linux riscv64-linux";
-        LEGACY_BUILD_DB = "/var/lib/muros-ui/frontend.db";
+        LEGACY_BUILD_DB = "/var/lib/cast-ui/frontend.db";
         NIX_SSHOPTS = "-F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oIdentitiesOnly=yes";
         HOME = "/tmp";
       };
       serviceConfig = {
-        User = "murosd";
-        Group = "murosd";
+        User = "cast";
+        Group = "cast";
         ExecStart = "${buildWeb}/bin/bresilla-build-web";
         LoadCredential = [ "builder-key:/var/lib/ci/builder_ed25519" ];
-        StateDirectory = "muros-ui";
+        StateDirectory = "cast-ui";
         StateDirectoryMode = "0700";
-        WorkingDirectory = "/var/lib/muros-ui";
-        ReadWritePaths = [ "/var/lib/muros-ui" "/var/lib/ci/secrets" ];
+        WorkingDirectory = "/var/lib/cast-ui";
+        ReadWritePaths = [ "/var/lib/cast-ui" "/var/lib/ci/secrets" ];
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
@@ -215,14 +232,14 @@ in {
       };
     };
 
-    systemd.paths.muros-credentials = {
+    systemd.paths.cast-credentials = {
       wantedBy = [ "multi-user.target" ];
       pathConfig.PathChanged = "/var/lib/ci/secrets/saved";
     };
-    systemd.services.muros-credentials = {
+    systemd.services.cast-credentials = {
       serviceConfig.Type = "oneshot";
       script = ''
-        ${pkgs.systemd}/bin/systemctl restart murosd.service
+        ${pkgs.systemd}/bin/systemctl restart cast.service
       '';
     };
 

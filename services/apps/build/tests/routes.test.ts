@@ -112,7 +112,7 @@ describe("apps/build routes", () => {
     expect(buildersHtml).toContain("x86_64-linux");
 
     const settingsHtml = await (await app(new Request("http://127.0.0.1:8091/-/settings", { headers: adminHeaders }))).text();
-    expect(settingsHtml).toContain("murosd.service");
+    expect(settingsHtml).toContain("cast.service");
     expect(settingsHtml).toContain("2 of 2 secrets saved");
 
     const rulesHtml = await (
@@ -148,7 +148,7 @@ describe("apps/build routes", () => {
     const auditLog: Record<string, unknown>[] = [];
     const app = makeApp({ auditLog });
     const { cookie, token } = await getAdminCsrf(app);
-    expect(cookie).toContain("muros-ui=");
+    expect(cookie).toContain("cast-ui=");
     expect(token.length).toBe(64);
 
     const adminHeaders = {

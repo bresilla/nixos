@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ cast, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.ci;
@@ -11,6 +11,8 @@ in {
     bresilla.server.containers = [ "ci" ];
     bresilla.server.keep.ci = [
       "/var/lib/nixos-containers/ci/var/lib/ci/secrets"
+      "/var/lib/nixos-containers/ci/var/lib/cast-forge-secrets"
+      "/var/lib/nixos-containers/ci/var/lib/cast-secrets"
       "/var/lib/nixos-containers/ci/var/lib/muros-forge-secrets"
       "/var/lib/nixos-containers/ci/var/lib/murosd-secrets"
     ];
@@ -30,7 +32,7 @@ in {
         root=/var/lib/nixos-containers/ci/var/lib
         dst=${mnt}/build/data/$(date -u +%F)
         install -d -m 0700 "$dst"
-        for db in "$root"/murosd/*.db "$root"/muros-ui/*.db; do
+        for db in "$root"/cast/*.db "$root"/cast-ui/*.db; do
           [ -f "$db" ] && [ ! -L "$db" ] || continue
           out="$dst/$(basename "$(dirname "$db")")-$(basename "$db")"
           u=$(stat -c %u "$db")
@@ -55,7 +57,7 @@ in {
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
-        imports = [ ./. ];
+        imports = [ cast.nixosModules.cast cast.nixosModules.cast-forge ./. ];
         networking.hosts = {
           "10.231.0.2" = [ "git.bresilla.com" ];
           "10.231.1.2" = [ "cache.bresilla.com" ];

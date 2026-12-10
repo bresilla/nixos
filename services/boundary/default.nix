@@ -14,12 +14,10 @@ let
     ci = { MemoryMax = "14G"; TasksMax = 8192; };
     id = { MemoryMax = "1G"; TasksMax = 512; };
     s3 = { MemoryMax = "4G"; TasksMax = 4096; };
-    vault = { MemoryMax = "1G"; TasksMax = 512; };
     innernet = { MemoryMax = "512M"; TasksMax = 256; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
     status = { MemoryMax = "512M"; TasksMax = 256; };
     search = { MemoryMax = "1G"; TasksMax = 512; };
-    work = { MemoryMax = "512M"; TasksMax = 256; };
   };
   names = lib.attrNames limits;
   # Containers that run their own Nix daemon, for CI: a persistent writable store
@@ -335,19 +333,16 @@ in {
           iifname "ve-ci" ip daddr 10.231.0.2 tcp dport 443 accept
           # Gitea webhooks and Radicle CI bridge call build.bresilla.com.
           iifname "ve-gitea" ip daddr 10.231.2.2 tcp dport 443 accept
-          # Work seeds skills from git.bresilla.com.
-          iifname "ve-work" ip daddr 10.231.0.2 tcp dport 443 accept
           # OIDC services reach id.bresilla.com directly.
-          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-s3", "ve-vault", "ve-status", "ve-search", "ve-work" } ip daddr 10.231.3.2 tcp dport 443 accept
+          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.3.2 tcp dport 443 accept
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
-          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-vault", "ve-status", "ve-search", "ve-work" } ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.8.2, 10.231.10.2, 10.231.11.2 } tcp dport 443 accept
+          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.8.2, 10.231.10.2 } tcp dport 443 accept
           iifname "ve-ca" oifname "skynet0" ip daddr 10.20.0.1 tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-ca" drop
-          # Search reads gitea's public repositories, work's API, and Ollama on lama.
+          # Search reads gitea's public repositories and Ollama on lama.
           iifname "ve-search" ip daddr 10.231.0.2 tcp dport 80 accept
-          iifname "ve-search" ip daddr 10.231.11.2 tcp dport 443 accept
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 accept
           # VPN servers answer their peers on the LAN from their own ports.
           ${lib.concatStrings (lib.mapAttrsToList (n: net: lib.optionalString (net.lanUdpPorts != [ ]) ''

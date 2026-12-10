@@ -84,8 +84,7 @@
     }
   ],
   "own": [
-    { "title": "bresilla/nixos", "url": "https://git.bresilla.com/bresilla/nixos", "kind": "repo", "note": "NixOS fleet configuration" },
-    { "title": "nixos", "url": "https://work.bresilla.com/p/nixos", "kind": "project", "note": "Fleet & service unification" }
+    { "title": "bresilla/nixos", "url": "https://git.bresilla.com/bresilla/nixos", "kind": "repo", "note": "NixOS fleet configuration" }
   ],
   "infoboxes": [
     {

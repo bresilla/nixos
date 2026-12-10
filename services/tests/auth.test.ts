@@ -54,19 +54,19 @@ describe("lib/auth", () => {
 
   test("requires __Host- CSRF cookie in secure mode and uses first duplicate cookie", () => {
     const csrf = createCsrfManager("test-csrf");
-    const req = new Request("https://vault.bresilla.com/");
+    const req = new Request("https://build.bresilla.com/");
     const state = csrf.forRequest(req, "bresilla", true);
     expect(state.setCookie).toContain("__Host-test-csrf=");
     expect(state.setCookie).toContain("Secure");
     const cookieVal = state.setCookie!.split(";")[0]!.split("=")[1]!;
 
-    const insecureFallback = new Request("https://vault.bresilla.com/action", {
+    const insecureFallback = new Request("https://build.bresilla.com/action", {
       method: "POST",
       headers: { cookie: `test-csrf=${cookieVal}` },
     });
     expect(csrf.verify(insecureFallback, "bresilla", state.token, true)).toBe(false);
 
-    const validSecure = new Request("https://vault.bresilla.com/action", {
+    const validSecure = new Request("https://build.bresilla.com/action", {
       method: "POST",
       headers: { cookie: `__Host-test-csrf=${cookieVal}; __Host-test-csrf=${"0".repeat(64)}` },
     });

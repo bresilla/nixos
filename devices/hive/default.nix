@@ -29,12 +29,10 @@ in
     gitea.enable = true;
     status.enable = true;
     search.enable = true;
-    work.enable = true;
     s3.enable = true;
     cache.enable = true;
     ci.enable = true;
     id.enable = true;
-    vault.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";

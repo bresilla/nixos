@@ -14,7 +14,6 @@ let
     text = builtins.readFile ./collect.sh;
   };
   certs = [
-    "vault.bresilla.com=10.231.5.2:443"
     "cert.bresilla.com=10.231.6.2:8443"
     "net.bresilla.com=10.20.0.1:443"
     "${domain}=${address}:443"
@@ -25,7 +24,6 @@ let
     "storage.bresilla.com=10.231.4.2:443"
     "s3.bresilla.com=10.231.4.2:443"
     "search.bresilla.com=10.231.10.2:443"
-    "work.bresilla.com=10.231.11.2:443"
   ];
   roots = [ "bresilla-root=${pki}/bresilla-root.crt" "bresilla-intermediate=${pki}/bresilla-intermediate.crt" ];
   fetchFrom = url: file: ''

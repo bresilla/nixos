@@ -63,10 +63,8 @@ export const SERVICES: readonly ServiceEntry[] = [
   { id: "storage", name: "storage", host: "storage.bresilla.com", url: "https://storage.bresilla.com/", icon: "box", scope: "overlay", description: "S3 object storage" },
   { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "overlay", description: "Web & local search" },
   { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
-  { id: "work", name: "work", host: "work.bresilla.com", url: "https://work.bresilla.com/", icon: "check", scope: "overlay", description: "Projects, tasks & agents" },
   { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
   { id: "net", name: "net", host: "net.bresilla.com", url: "https://net.bresilla.com/", icon: "globe", scope: "overlay", description: "Innernet peers & ACLs" },
-  { id: "vault", name: "vault", host: "vault.bresilla.com", url: "https://vault.bresilla.com/", icon: "private", scope: "overlay", description: "Password vault" },
 ];
 
 export const ICONS: Record<string, string> = {

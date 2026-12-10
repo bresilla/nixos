@@ -11,12 +11,10 @@
     ./ci/host.nix
     ./id/host.nix
     ./s3/host.nix
-    ./vault/host.nix
     ./ca/host.nix
     ./net/host.nix
     ./status/host.nix
     ./search/host.nix
-    ./work/host.nix
     ./overlay.nix
   ];
 }

@@ -1,6 +1,0 @@
-{
-  "nixos": {
-    "README.md": "# NixOS\n\nNotes for Hive, Nest, Gate, and workstations.\n",
-    "runbooks/cutover.md": "# Cutover Checklist\n\n1. Compare reads\n2. Test writes\n3. Swap UI unit\n"
-  }
-}

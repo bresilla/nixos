@@ -1,5 +1,5 @@
 # cert.bresilla.com: bresilla's own certificate authority (step-ca), for the
-# services reached only inside. Like the vault it has no public name: machines find
+# services reached only inside. It has no public name: machines find
 # it through shared/system/hosts.nix, on hive's overlay address, port 8443.
 # It exists once shared/system/pki holds the root and intermediate certificates,
 # which make-root.sh creates with the YubiKeys; its secrets come with them.
@@ -66,10 +66,8 @@ in {
             "storage.bresilla.com"
             "s3.bresilla.com"
             "search.bresilla.com"
-            "vault.bresilla.com"
             "net.bresilla.com"
             "status.bresilla.com"
-            "work.bresilla.com"
           ];
           # Before signing for a service, it checks the service's own port.
           hosts."id.bresilla.com" = "10.231.3.2";
@@ -79,10 +77,8 @@ in {
           hosts."storage.bresilla.com" = "10.231.4.2";
           hosts."s3.bresilla.com" = "10.231.4.2";
           hosts."search.bresilla.com" = "10.231.10.2";
-          hosts."vault.bresilla.com" = "10.231.5.2";
           hosts."net.bresilla.com" = "10.20.0.1";
           hosts."status.bresilla.com" = "10.231.8.2";
-          hosts."work.bresilla.com" = "10.231.11.2";
           root = pki + "/bresilla-root.crt";
           intermediate = pki + "/bresilla-intermediate.crt";
         };

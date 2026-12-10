@@ -5,7 +5,6 @@ let
   hostAddress = "10.231.10.1";
   address = "10.231.10.2";
   gitea = "10.231.0.2";
-  work = "10.231.11.2";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
@@ -32,7 +31,7 @@ in {
         bresilla.services.search = {
           inherit domain;
           searx = bresilla.searx;
-          own = { gitea = "http://${gitea}:80"; work = "https://work.bresilla.com"; workAddress = work; };
+          own = { gitea = "http://${gitea}:80"; };
           ollama = "http://${lama}:11434";
           login = {
             issuer = "https://id.bresilla.com/oauth2/openid/search";

@@ -6,7 +6,7 @@ let
   address = "10.231.3.2";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
-  oidcContainers = [ "id" "gitea" "cache" "ci" "s3" "vault" "status" "search" "work" ];
+  oidcContainers = [ "id" "gitea" "cache" "ci" "s3" "status" "search" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
   sites = {
     id = { name = "id"; landing = "https://id.bresilla.com"; callback = "https://id.bresilla.com/_/auth/callback"; group = "id"; };
@@ -15,11 +15,9 @@ let
     cache = { name = "cache"; landing = "https://cache.bresilla.com"; callback = "https://cache.bresilla.com/oauth2/callback"; group = "cache"; };
     build = { name = "build"; landing = "https://build.bresilla.com"; callback = "https://build.bresilla.com/oauth2/callback"; group = "build"; };
     s3 = { name = "storage"; landing = "https://storage.bresilla.com"; callback = [ "https://storage.bresilla.com/oauth2/callback" "https://storage.bresilla.com/rustfs/admin/v3/oidc/callback/default" ]; group = "s3"; };
-    vault = { name = "vault"; landing = "https://vault.bresilla.com"; callback = "https://vault.bresilla.com/oauth2/callback"; group = "vault"; };
     net = { name = "net"; landing = "https://net.bresilla.com"; callback = "https://net.bresilla.com/oauth2/callback"; group = "net"; };
     status = { name = "status"; landing = "https://status.bresilla.com"; callback = "https://status.bresilla.com/oauth2/callback"; group = "status"; };
     search = { name = "search"; landing = "https://search.bresilla.com"; callback = "https://search.bresilla.com/oauth2/callback"; group = "search"; };
-    work = { name = "work"; landing = "https://work.bresilla.com"; callback = "https://work.bresilla.com/oauth2/callback"; group = "work"; };
   };
   root = c: "/var/lib/oidc-secrets/containers/${c}";
 in {
@@ -35,14 +33,14 @@ in {
 
     systemd.services.oidc-secrets = {
       description = "Login secrets for id.bresilla.com and its sites";
-      before = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "status" "search" "work" ];
-      requiredBy = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "vault" "status" "search" "work" ];
+      before = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "status" "search" ];
+      requiredBy = map (c: "container@${c}.service") [ "id" "gitea" "cache" "ci" "s3" "status" "search" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ pkgs.openssl pkgs.coreutils ];
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0700 -o root -g root "$d" "$d/containers"
-        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie vault-cookie cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie work-cookie; do
+        for s in ${lib.concatStringsSep " " (builtins.attrNames sites)} id-cookie git-cookie cache-cookie build-cookie net-cookie s3-cookie status-cookie search-cookie; do
           [ -s "$d/$s" ] || (umask 077; openssl rand -hex 16 > "$d/$s")
         done
         for c in ${lib.concatStringsSep " " oidcContainers}; do
@@ -54,7 +52,7 @@ in {
         (umask 077; printf 'RUSTFS_IDENTITY_OPENID_CLIENT_SECRET=%s\n' "$(< "$d/s3")" > "${root "s3"}/s3.env")
         chown root:${toString idBase} "${root "s3"}/s3.env"
         chmod 0640 "${root "s3"}/s3.env"
-        for pair in id:id gitea:git vault:vault cache:cache ci:build s3:s3 status:status search:search work:work; do
+        for pair in id:id gitea:git cache:cache ci:build s3:s3 status:status search:search; do
           c=''${pair%%:*} s=''${pair#*:}
           (umask 077; printf 'OAUTH2_PROXY_CLIENT_SECRET=%s\nOAUTH2_PROXY_COOKIE_SECRET=%s\n' \
             "$(< "$d/$s")" "$(< "$d/$s-cookie")" > "${root "$c"}/proxy.env")
@@ -128,8 +126,7 @@ in {
             scopeMaps."${s.group}_users" = [ "openid" "email" "profile" ];
             claimMaps = {
               "${s.group}_role".valuesByGroup =
-                { "${s.group}_admins" = [ "admin" ]; }
-                // lib.optionalAttrs (client == "vault") { vault_users = [ "vault_users" ]; };
+                { "${s.group}_admins" = [ "admin" ]; };
             } // lib.optionalAttrs (client == "s3") {
               s3_policy.valuesByGroup = { s3_users = [ "readwrite" ]; s3_admins = [ "consoleAdmin" ]; };
             };

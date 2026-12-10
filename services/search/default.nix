@@ -49,8 +49,6 @@ in
     own = {
       gitea = lib.mkOption { type = lib.types.str; default = ""; };
       giteaHost = lib.mkOption { type = lib.types.str; default = "git.bresilla.com"; };
-      work = lib.mkOption { type = lib.types.str; default = ""; };
-      workAddress = lib.mkOption { type = lib.types.str; default = ""; };
     };
     ollama = lib.mkOption { type = lib.types.str; default = ""; };
     model = lib.mkOption { type = lib.types.str; default = "qwen3:8b"; };
@@ -75,12 +73,7 @@ in
     users.users.search = { isSystemUser = true; uid = 952; group = "search"; home = state; };
     users.groups.search.gid = 952;
     networking.firewall.allowedTCPPorts = [ 443 ];
-    networking.hosts = lib.mkMerge [
-      (lib.mkIf (cfg.own.workAddress != "") {
-        ${cfg.own.workAddress} = [ (lib.removePrefix "https://" cfg.own.work) ];
-      })
-      (lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; })
-    ];
+    networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
@@ -123,7 +116,6 @@ in
         SEARCH_SECRET = "${state}/secret";
         SEARCH_GITEA = cfg.own.gitea;
         SEARCH_GITEA_HOST = cfg.own.giteaHost;
-        SEARCH_WORK = cfg.own.work;
         SEARCH_CA = "${../../shared/system/pki/bresilla-root.crt}";
         NODE_EXTRA_CA_CERTS = "${../../shared/system/pki/bresilla-root.crt}";
         SEARCH_OLLAMA = cfg.ollama;

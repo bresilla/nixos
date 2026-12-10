@@ -13,7 +13,7 @@ const servicesDir = path.resolve(uiDir, '..');
   try {
     const pages = JSON.parse(fs.readFileSync(path.join(uiDir, 'artifacts/pages.json'), 'utf8'));
     const cacheHtml = pages.find((p) => p.name === 'cache').html;
-    const workHtml = pages.find((p) => p.name === 'work').html;
+    const statusHtml = pages.find((p) => p.name === 'status').html;
     const themeJs = fs.readFileSync(path.join(siteUi, 'theme.js'), 'utf8');
     const tokensCss = fs.readFileSync(path.join(siteUi, 'tokens.css'), 'utf8');
     const surfacesCss = fs.readFileSync(path.join(siteUi, 'surfaces.css'), 'utf8');
@@ -70,7 +70,7 @@ const servicesDir = path.resolve(uiDir, '..');
       });
       await context.route('https://*.bresilla.com/**', (r) => {
         const host = new URL(r.request().url()).hostname;
-        return r.fulfill({ contentType: 'text/html', body: host.startsWith('work.') ? workHtml : cacheHtml });
+        return r.fulfill({ contentType: 'text/html', body: host.startsWith('status.') ? statusHtml : cacheHtml });
       });
       const page = await context.newPage();
       const errors = [];
@@ -83,7 +83,7 @@ const servicesDir = path.resolve(uiDir, '..');
       assert(hueCookie && hueCookie.value === '90' && hueCookie.domain === '.bresilla.com', 'shared domain cookie');
 
       // Navigating across subdomains preserves the current roll.
-      await page.goto('https://work.bresilla.com/');
+      await page.goto('https://status.bresilla.com/');
       assert.equal(await page.evaluate(() => BresillaUI.accent()), 'hsl(90 65% 50%)');
 
       // Re-rolling the accent updates the favicon live.
@@ -97,9 +97,9 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.locator('.site-palette-item[href="https://gate.bresilla.com/"]').count(), 1);
       const filter = page.getByRole('combobox', { name: 'Find a service' });
       await page.keyboard.press('ArrowUp');
-      assert.equal(await filter.getAttribute('aria-activedescendant'), 'site-option-vault');
+      assert.equal(await filter.getAttribute('aria-activedescendant'), 'site-option-net');
       await page.keyboard.press('Shift+Tab');
-      assert(await page.locator('#site-option-vault').evaluate(el => el === document.activeElement));
+      assert(await page.locator('#site-option-net').evaluate(el => el === document.activeElement));
       await page.keyboard.press('Tab');
       assert(await filter.evaluate(el => el === document.activeElement));
       const backdrop = page.locator('.site-palette-backdrop');
@@ -126,7 +126,7 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await filter.getAttribute('aria-activedescendant'), null);
       await page.keyboard.press('Tab');
       assert(await filter.evaluate(el => el === document.activeElement));
-      await filter.fill('vault');
+      await filter.fill('net');
       assert.equal(await page.locator('.site-palette-item').count(), 1);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), false);
@@ -140,7 +140,7 @@ const servicesDir = path.resolve(uiDir, '..');
       await page.keyboard.press('Control+=');
       assert.equal(await page.evaluate(() => BresillaUI.zoom()), 1.05);
       assert.equal(await page.evaluate(() => document.documentElement.style.zoom), '1.05');
-      const zoomCookie = (await context.cookies('https://work.bresilla.com')).find((c) => c.name === 'bresilla_zoom');
+      const zoomCookie = (await context.cookies('https://status.bresilla.com')).find((c) => c.name === 'bresilla_zoom');
       assert(zoomCookie && zoomCookie.value === '1.05' && zoomCookie.domain === '.bresilla.com', 'shared zoom cookie');
       await peer.bringToFront();
       await peer.waitForFunction(() => document.documentElement.style.zoom === '1.05');
@@ -301,7 +301,7 @@ const servicesDir = path.resolve(uiDir, '..');
       }
     }
 
-    // 4. Third-party adapter smoke tests: id, gitea, vault, s3.
+    // 4. Third-party adapter smoke tests: id, gitea, s3.
     // id (Kanidm)
     {
       const idAdapter = fs
@@ -361,68 +361,6 @@ const servicesDir = path.resolve(uiDir, '..');
       assert.equal(await page.locator('#navbar .site-logo.site-switch-btn img').count(), 1);
       assert.equal(await page.locator('#navbar-logo img').count(), 0);
       await page.locator('#navbar .site-logo.site-switch-btn').click();
-      assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
-      assert.deepEqual(errors, []);
-      await context.close();
-    }
-
-    // vault
-    {
-      const vaultAdapter = fs
-        .readFileSync(path.join(servicesDir, 'vault/adapter.js'), 'utf8')
-        .replaceAll('@LOGO@', JSON.stringify(logo));
-      const vaultCss = tokensCss + surfacesCss + idHeaderCss + navigationCss + fs.readFileSync(path.join(servicesDir, 'vault/vault.css'), 'utf8');
-      const navigation = fs.readFileSync(path.join(servicesDir, 'vault/navigation.js'), 'utf8');
-      const context = await browser.newContext();
-      await context.route('https://vault.bresilla.com/**', (r) =>
-        r.fulfill({
-          contentType: 'text/html; charset=utf-8',
-          body: `<!doctype html><html class="theme_dark"><head><meta charset="utf-8"><title>Vault | Vaultwarden Web</title><link rel="icon" href="data:image/svg+xml,"><style>${vaultCss}</style></head><body><app-root><main><h1>My Vault</h1></main></app-root><script>${themeJs}\n${vaultAdapter}\n${navigation}</script></body></html>`,
-        }),
-      );
-      const page = await context.newPage();
-      const errors = [];
-      page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto('https://vault.bresilla.com/');
-      assert.equal(await page.title(), 'Vault · vault');
-      const tripletBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-primary-600').trim());
-      assert(/^\d+ \d+ \d+$/.test(tripletBefore), `expected RGB triplet, got "${tripletBefore}"`);
-      const sections = page.getByRole('navigation', { name: 'Vault sections' });
-      assert.equal(await sections.getByRole('link').count(), 0);
-      const dialogFits = await page.evaluate(() => {
-        const pane = document.createElement('div');
-        pane.className = 'cdk-overlay-pane';
-        pane.innerHTML = '<bit-dialog style="display:flex;flex-direction:column;height:240px">' +
-          '<section style="display:flex;flex-direction:column"><div style="overflow:auto"><div style="height:600px"></div></div>' +
-          '<footer style="flex:none;height:40px"><button>Save</button></footer></section></bit-dialog>';
-        document.body.append(pane);
-        const content = pane.querySelector('section > div');
-        const fits = pane.querySelector('footer').getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom
-          && content.scrollHeight > content.clientHeight;
-        pane.remove();
-        return fits;
-      });
-      assert.ok(dialogFits, 'long Vault forms scroll above the action footer');
-      await page.locator('app-root').evaluate(root => {
-        root.innerHTML = `<bit-layout><div class="tw-grid" style="grid-template-columns: 220px 1fr">
-          <bit-side-nav><bit-nav-group>
-            <a data-testid="nav-item-interactive" href="#/settings">Settings</a>
-            <div role="group"><a data-testid="nav-item-interactive" href="#/settings/security">Security</a></div>
-          </bit-nav-group></bit-side-nav><main id="main-content">
-          <app-header><app-account-menu><button>Account</button></app-account-menu></app-header>
-          </main></div></bit-layout>`;
-      });
-      await sections.getByRole('link', { name: 'Settings' }).click();
-      const security = page.getByRole('navigation', { name: 'Settings pages' }).getByRole('link', { name: 'Security' });
-      await security.click();
-      await page.waitForSelector('.service-tab-row [aria-current="page"]');
-      assert.equal(await security.getAttribute('aria-current'), 'page');
-      assert.equal(await page.locator('bit-side-nav').isVisible(), false);
-      assert.equal(await page.locator('header.site app-account-menu button').textContent(), 'Account');
-      await page.locator('app-root').evaluate(root => root.replaceChildren());
-      await sections.getByRole('link').waitFor({ state: 'detached' });
-      assert.equal(await page.locator('header.site app-account-menu').count(), 0);
-      await page.locator('header.site .site-switch-btn').click();
       assert.equal(await page.locator('.site-palette-backdrop').isVisible(), true);
       assert.deepEqual(errors, []);
       await context.close();
@@ -512,7 +450,7 @@ const servicesDir = path.resolve(uiDir, '..');
         switcherPalette: 'passed',
         clipboardAndSelects: 'passed',
         pythonServices: pages.length,
-        thirdPartyAdapters: ['id', 'gitea', 'vault', 's3'],
+        thirdPartyAdapters: ['id', 'gitea', 's3'],
       }, null, 2),
     );
     console.log('SHARED_UI_BEHAVIOR_OK');

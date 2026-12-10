@@ -206,31 +206,6 @@ async function fetchOwnRepos(giteaUrl: string, giteaHost: string, q: string): Pr
   }
 }
 
-async function fetchOwnWork(workUrl: string, tokenFile: string, q: string): Promise<OwnItem[]> {
-  if (!workUrl || !existsSync(tokenFile)) return [];
-  try {
-    const token = readFileSync(tokenFile, "utf8").trim();
-    const res = await fetch(`${workUrl.replace(/\/+$/, "")}/api/search?q=${encodeURIComponent(q)}`, {
-      headers: { authorization: `Bearer ${token}`, "x-work-machine": "search" },
-      signal: AbortSignal.timeout(2_000),
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as {
-      projects?: { name: string; description?: string }[];
-      tasks?: { project: string; number: number; title: string; state?: string }[];
-      plans?: { project: string; number: number; title: string }[];
-    };
-    const base = workUrl.replace(/\/+$/, "");
-    return [
-      ...(data.projects ?? []).slice(0, 3).map((p) => ({ title: p.name, url: `${base}/p/${encodeURIComponent(p.name)}`, kind: "project" as const, note: p.description ?? "" })),
-      ...(data.tasks ?? []).slice(0, 3).map((t) => ({ title: t.title, url: `${base}/p/${encodeURIComponent(t.project)}/t/${t.number}`, kind: "task" as const, note: `${t.project} #${t.number} · ${t.state ?? ""}` })),
-      ...(data.plans ?? []).slice(0, 2).map((l) => ({ title: l.title, url: `${base}/p/${encodeURIComponent(l.project)}/plans/${l.number}`, kind: "plan" as const, note: `${l.project} plan ${l.number}` })),
-    ];
-  } catch {
-    return [];
-  }
-}
-
 async function fetchPapers(q: string, pageno: number, when: string): Promise<QueryPayload> {
   const sinceDays: Record<string, number> = { day: 1, week: 7, month: 31, year: 365 };
   const filters = ["type:article|preprint|review"];
@@ -284,7 +259,6 @@ async function main(): Promise<number> {
   const engineHost = strFlag(flags, "engine") || process.env.SEARCH_ENGINE || "127.0.0.1:8095";
   const giteaUrl = process.env.SEARCH_GITEA || "";
   const giteaHost = process.env.SEARCH_GITEA_HOST || "git.bresilla.com";
-  const workUrl = process.env.SEARCH_WORK || "";
   const defaultOllama = process.env.SEARCH_OLLAMA || "";
   const defaultModel = process.env.SEARCH_MODEL || "qwen3:8b";
   const cmd = positional[0] || "";
@@ -473,12 +447,11 @@ async function main(): Promise<number> {
     const firstWeb = category === "general" && page === 1 && !q.startsWith("!");
     const stripParams: Record<string, string | number> = { q, format: "json", pageno: 1 };
     if (when) stripParams.time_range = when;
-    const [main, imgRes, vidRes, repos, work] = await Promise.all([
+    const [main, imgRes, vidRes, repos] = await Promise.all([
       askSearx(engineHost, "/search", baseParams, 18_000),
       firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...stripParams, categories: "images" }, 2_500).catch(() => null) : Promise.resolve(null),
       firstWeb && prefs.strips ? askSearx(engineHost, "/search", { ...stripParams, categories: "videos" }, 2_500).catch(() => null) : Promise.resolve(null),
       firstWeb && user && prefs.yours ? fetchOwnRepos(giteaUrl, giteaHost, q) : Promise.resolve([]),
-      firstWeb && user && prefs.yours ? fetchOwnWork(workUrl, join(stateDir, "work-token"), q) : Promise.resolve([]),
     ]);
     const body = (main.data as Record<string, unknown> | null) ?? {};
     const rawImages = Array.isArray((imgRes?.data as Record<string, unknown> | null)?.results)
@@ -500,7 +473,7 @@ async function main(): Promise<number> {
       strips: {
         images: rawImages,
         videos: rawVideos,
-        own: [...work, ...repos],
+        own: repos,
       },
     };
     await Bun.write(Bun.stdout, `${JSON.stringify(out)}\n`);

@@ -1,5 +1,5 @@
 # Trust in bresilla's own certificate authority (cert.bresilla.com), which signs
-# the services reached only inside, such as vault.bresilla.com. Its root key lives
+# the services reached only inside, such as status.bresilla.com. Its root key lives
 # on the YubiKeys; only its certificate is here. The system store covers most
 # programs; browsers keep their own databases, so each login adds it there too.
 { lib, pkgs, ... }:

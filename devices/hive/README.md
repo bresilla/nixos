@@ -1,7 +1,7 @@
 # hive (Minisforum HM90)
 
 Container host: the OS on the NVMe, container state on two SATA SSDs. It runs
-gitea, the binary cache, CI (build), id, s3, search, work, the vault, the CA (cert),
+gitea, the binary cache, CI (build), id, s3, search, the CA (cert),
 the status page and dump's hub, all served only over the NetBird overlay.
 nest only stores their data; its side is in
 [../nest](../nest/README.md). The services themselves live in [../../services](../../services);
@@ -90,39 +90,12 @@ S3 clients use access keys made in the console. The console itself offers only
 id.bresilla.com; the root key (`root` and the secret in `root.env`) still works
 for S3 clients, for when id is down.
 
-## vault
-
-`services/vault/host.nix`, with the container in `services/vault/`:
-Vaultwarden in a NixOS container (`10.231.5.2`), as `vault.bresilla.com`. It is
-never public: no DNS record, no tunnel route. Every machine resolves the name
-from `shared/system/hosts.nix` to hive's overlay address, and hive listens on
-443 only there (`services/overlay.nix`, `overlay-https`). Moving to another overlay
-changes `hosts.nix` and `overlay.address` in `devices/hive`. Phones have no hosts file, so they
-need the overlay's own DNS or a name entry in their app setup.
-
-Sign-in is only through id.bresilla.com (`SSO_ONLY`; the `vault_users` group),
-with no sign-up, invitations, password hints or `/admin` page. The vault data
-is still encrypted with each person's master password, which neither hive nor
-id ever sees: keep it long and random, in gopass, so a copy of the database is
-useless without it.
-
-Its certificate comes from bresilla's own CA (see cert below): Caddy asks it
-over ACME for a one-day certificate and renews it, with nothing outside
-involved. The web vault
-is the stock build with the shared header, tokens and accent added
-(`vault.css`, `adapter.js`); use the browser extension and the apps rather than
-the web vault for passwords.
-
-Vaultwarden backs up its database every night inside the container; at 04:10
-UTC hive copies it to nest's `/data/vault/data/<date>/` (3 days kept).
-
 ## cert
 
 `services/ca/host.nix`, with the container in `services/ca/`: step-ca in a
-NixOS container (`10.231.6.2`), as `cert.bresilla.com:8443`, reached like the
-vault only over the overlay. It signs only names under `bresilla.com`, over ACME
-with the TLS-ALPN check (it connects to the service's own port 443; the firewall
-lets it reach the vault, net and status and nothing else). The intermediate made by
+NixOS container (`10.231.6.2`), as `cert.bresilla.com:8443`, reached only over
+the overlay. It signs only names under `bresilla.com`, over ACME
+with the TLS-ALPN check (it connects to each service's own port 443). The intermediate made by
 `services/ca/reissue-intermediate.sh` is limited to `bresilla.com` names itself, so
 even a stolen key cannot vouch for any other site.
 
@@ -154,8 +127,8 @@ certificate in the user trust store.
 Every web service on hive is reached only over NetBird (`services/overlay.nix`,
 `overlay-https` on port 443) with TLS certificates from `cert.bresilla.com`:
 `id.bresilla.com`, `git.bresilla.com`, `cache.bresilla.com`, `build.bresilla.com`,
-`storage.bresilla.com`, `s3.bresilla.com`, `search.bresilla.com`, `vault.bresilla.com`,
-`status.bresilla.com`, and `work.bresilla.com`. Machines resolve them via
+`storage.bresilla.com`, `s3.bresilla.com`, `search.bresilla.com`, and
+`status.bresilla.com`. Machines resolve them via
 `shared/system/hosts.nix`. Gitea SSH listens on hive's NetBird address port 2222
 (`shared/system/remote.nix`).
 
@@ -172,7 +145,6 @@ Every web service on hive is reached only over NetBird (`services/overlay.nix`,
 | s3 root key | `/var/lib/s3/root.env` in the s3 container (root, 0600) | delete it and restart `s3-root` and `rustfs`; a new one is made |
 | bresilla root CA key | PIV slot 9c on both YubiKeys; `pki/bresilla/root-key` in gopass | only from gopass (`ykman piv keys import 9c` onto a new key); losing every copy means a new root, trusted again everywhere |
 | Intermediate CA key and password | `/var/lib/step-ca-secrets/{intermediate_key,password}` in the ca container (root, 0600); password also in gopass | sign a new intermediate with the root (`step certificate create … --profile intermediate-ca --ca … --ca-key …`), commit its certificate, install key and password there; `services/ca/reissue-intermediate.sh` does all of it |
-| Vault items, accounts, keys | Vaultwarden's database in the vault container; nightly copy on nest | restore `db.sqlite3` and the `rsa_key*` files into `/var/lib/vaultwarden` with `vaultwarden` stopped |
 | GitHub secrets `ATTIC_TOKEN`, `PIN_TOKEN`, `NETBIRD_SETUP_KEY` | bresilla/nixos, and the termworks, paneworks and ai-nerv orgs | token: `atticd-atticadm make-token --sub github-ci --validity 1y --pull '*' --push '*'` inside the container; set with `gh secret set` (`--org <org> --visibility all` for the orgs) |
 
 ## Radicle

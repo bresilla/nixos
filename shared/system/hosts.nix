@@ -39,10 +39,8 @@ in {
     ${hive}    storage.bresilla.com
     ${hive}    s3.bresilla.com
     ${hive}    search.bresilla.com
-    ${hive}    vault.bresilla.com
     ${hive}    cert.bresilla.com
     ${hive}    status.bresilla.com
-    ${hive}    work.bresilla.com
     # Only over innernet: the server's own address in skynet0.
     10.20.0.1         net.bresilla.com
   '';

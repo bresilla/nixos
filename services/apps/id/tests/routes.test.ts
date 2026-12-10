@@ -60,7 +60,7 @@ describe("apps/id routes", () => {
     expect(portal.res.status).toBe(200);
     expect(portal.html).toContain("id-app-grid");
     expect(portal.html).toContain("git.bresilla.com");
-    expect(portal.html).toContain("vault.bresilla.com");
+    expect(portal.html).toContain("search.bresilla.com");
     expect(portal.html).toContain("Trim Bresilla");
 
     const people = await getSession(fetch, "/people");
@@ -156,8 +156,8 @@ describe("apps/id routes", () => {
     const memberHtml = await memberPortal.text();
     const memberMain = memberHtml.split("<main>")[1] ?? memberHtml;
     expect(memberMain).toContain("git.bresilla.com");
-    expect(memberMain).toContain("work.bresilla.com");
-    expect(memberMain).not.toContain("vault.bresilla.com");
+    expect(memberMain).toContain("search.bresilla.com");
+    expect(memberMain).not.toContain("status.bresilla.com");
 
     const memberAdmin = await fetch(
       new Request("http://127.0.0.1:4180/people", {

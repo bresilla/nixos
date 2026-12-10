@@ -46,7 +46,7 @@ function galleryBody(): string {
     items: [
       ["/", "Components", "overview", "", "", true],
       ["/icons", "Icons", "code", Object.keys(ICONS).length, "", false],
-      ["/service/work", "Service Shells", "globe", SERVICES.length, "", false],
+      ["/service/git", "Service Shells", "globe", SERVICES.length, "", false],
     ],
   });
 
@@ -82,7 +82,7 @@ function galleryBody(): string {
     "Interactive primitives",
     `<div class="fields">
       <label for="demo-select">Custom select</label>
-      <select id="demo-select"><option value="git">git.bresilla.com</option><option value="build">build.bresilla.com</option><option value="work">work.bresilla.com</option></select>
+      <select id="demo-select"><option value="git">git.bresilla.com</option><option value="build">build.bresilla.com</option><option value="cache">cache.bresilla.com</option></select>
       <label>Copy &amp; save</label>
       <div class="actions">
         <pre id="demo-cmd" style="flex:1">nix build .#nixosConfigurations.hive.config.system.build.toplevel</pre>
@@ -104,7 +104,7 @@ function iconsBody(): string {
     items: [
       ["/", "Components", "overview", "", "", false],
       ["/icons", "Icons", "code", Object.keys(ICONS).length, "", true],
-      ["/service/work", "Service Shells", "globe", SERVICES.length, "", false],
+      ["/service/git", "Service Shells", "globe", SERVICES.length, "", false],
     ],
   });
   const cards = Object.keys(ICONS)
@@ -133,7 +133,7 @@ const server = Bun.serve({
     const nav = [
       ["gallery", "/", "Components"],
       ["icons", "/icons", "Icons"],
-      ["shells", "/service/work", "Shells"],
+      ["shells", "/service/git", "Shells"],
     ] as const;
 
     if (url.pathname === "/icons") {

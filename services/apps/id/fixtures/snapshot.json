@@ -24,11 +24,9 @@
         "cache_users", "cache_admins",
         "build_users", "build_admins",
         "s3_users", "s3_admins",
-        "vault_users", "vault_admins",
         "net_users", "net_admins",
         "status_users", "status_admins",
-        "search_users", "search_admins",
-        "work_users", "work_admins"
+        "search_users", "search_admins"
       ],
       "ssh_keys": [
         { "tag": "yubikey-5c-primary", "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDemoPrimaryKey000000000000000000000001" },
@@ -61,7 +59,7 @@
       "spn": "collaborator@id.bresilla.com",
       "display_name": "Guest Collaborator",
       "mail": ["collab@example.org"],
-      "groups": ["idm_all_persons", "git_users", "work_users"],
+      "groups": ["idm_all_persons", "git_users", "search_users"],
       "ssh_keys": [],
       "credential_type": "passkey",
       "passkey_count": 1,
@@ -81,18 +79,14 @@
     { "uuid": "a0000002-0000-4000-8000-000000000006", "name": "cache_admins", "spn": "cache_admins@id.bresilla.com", "description": "Admin role for cache.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000007", "name": "s3_users", "spn": "s3_users@id.bresilla.com", "description": "Read/write access to storage.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000008", "name": "s3_admins", "spn": "s3_admins@id.bresilla.com", "description": "Console admin for storage.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000009", "name": "vault_users", "spn": "vault_users@id.bresilla.com", "description": "Access to vault.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000010", "name": "vault_admins", "spn": "vault_admins@id.bresilla.com", "description": "Admin access to vault.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000011", "name": "net_users", "spn": "net_users@id.bresilla.com", "description": "Access to net.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000012", "name": "net_admins", "spn": "net_admins@id.bresilla.com", "description": "Admin access to net.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000013", "name": "gate_users", "spn": "gate_users@id.bresilla.com", "description": "Access to gate.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000014", "name": "gate_admins", "spn": "gate_admins@id.bresilla.com", "description": "Admin access to gate.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000015", "name": "status_users", "spn": "status_users@id.bresilla.com", "description": "Access to status.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
     { "uuid": "a0000002-0000-4000-8000-000000000016", "name": "status_admins", "spn": "status_admins@id.bresilla.com", "description": "Admin access to status.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000017", "name": "search_users", "spn": "search_users@id.bresilla.com", "description": "Access to search.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000018", "name": "search_admins", "spn": "search_admins@id.bresilla.com", "description": "Admin access to search.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000019", "name": "work_users", "spn": "work_users@id.bresilla.com", "description": "Access to work.bresilla.com", "members": ["bresilla", "collaborator"], "account_policy_enabled": false, "credential_type_minimum": null },
-    { "uuid": "a0000002-0000-4000-8000-000000000020", "name": "work_admins", "spn": "work_admins@id.bresilla.com", "description": "Admin access to work.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null }
+    { "uuid": "a0000002-0000-4000-8000-000000000017", "name": "search_users", "spn": "search_users@id.bresilla.com", "description": "Access to search.bresilla.com", "members": ["bresilla", "collaborator"], "account_policy_enabled": false, "credential_type_minimum": null },
+    { "uuid": "a0000002-0000-4000-8000-000000000018", "name": "search_admins", "spn": "search_admins@id.bresilla.com", "description": "Admin access to search.bresilla.com", "members": ["bresilla"], "account_policy_enabled": false, "credential_type_minimum": null }
   ],
   "oauth2_clients": [
     {
@@ -148,19 +142,6 @@
       "claim_maps": { "s3_policy": { "s3_users": ["readwrite"], "s3_admins": ["consoleAdmin"] } }
     },
     {
-      "uuid": "b0000001-0000-4000-8000-000000000005",
-      "name": "vault",
-      "display_name": "vault",
-      "origin_landing": "https://vault.bresilla.com",
-      "origin_url": "https://vault.bresilla.com/identity/connect/oidc-signin",
-      "redirect_urls": [],
-      "pkce_enabled": true,
-      "legacy_crypto": false,
-      "prefer_short_username": true,
-      "scope_maps": { "vault_users": ["openid", "email", "profile"] },
-      "claim_maps": { "vault_role": { "vault_admins": ["admin"] } }
-    },
-    {
       "uuid": "b0000001-0000-4000-8000-000000000006",
       "name": "gate",
       "display_name": "gate",
@@ -211,19 +192,6 @@
       "prefer_short_username": true,
       "scope_maps": { "search_users": ["openid", "email", "profile"] },
       "claim_maps": { "search_role": { "search_admins": ["admin"] } }
-    },
-    {
-      "uuid": "b0000001-0000-4000-8000-000000000010",
-      "name": "work",
-      "display_name": "work",
-      "origin_landing": "https://work.bresilla.com",
-      "origin_url": "https://work.bresilla.com/oauth2/callback",
-      "redirect_urls": [],
-      "pkce_enabled": true,
-      "legacy_crypto": false,
-      "prefer_short_username": true,
-      "scope_maps": { "work_users": ["openid", "email", "profile"] },
-      "claim_maps": { "work_role": { "work_admins": ["admin"] } }
     }
   ],
   "service_accounts": [

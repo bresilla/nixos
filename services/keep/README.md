@@ -20,7 +20,6 @@ nest nightly with each service's own backup.
 | `logins` | every site's login secret on id.bresilla.com |
 | `ci` | CI's cache and pin tokens, its token secret |
 | `gitea` | gitea's own keys and config, the mirror bot's token, the Radicle identity |
-| `vault` | the vault's signing key |
 | `s3` | RustFS's admin key |
 
 The CA's secrets are in gopass already (`pki/bresilla`), innernet's in

@@ -22,7 +22,6 @@ export const SITE_TABS: Record<string, readonly string[]> = {
 
 export const BANGS: Record<string, string> = {
   git: "https://git.bresilla.com/explore/repos?q={}",
-  work: "https://work.bresilla.com/search?q={}",
   nix: "https://search.nixos.org/packages?channel=unstable&query={}",
   nixo: "https://search.nixos.org/options?channel=unstable&query={}",
   hm: "https://home-manager-options.extranix.com/?release=master&query={}",
@@ -57,7 +56,7 @@ export const FEATURES = [
   ["ai", "Quick answer", "The ✦ box: a model writes an answer from the top results, with citations."],
   ["ai_auto", "Ask automatically", "Start the quick answer by itself when the search ends with ?."],
   ["strips", "Images and videos in Web", "A strip of pictures and three videos between the web results."],
-  ["yours", "Yours", "My gitea repositories and work's projects, tasks and plans above the results."],
+  ["yours", "Yours", "My git repositories above the results."],
   ["group", "Group by site", "Later results from the same site go under the first one as links."],
   ["tools", "Archived and read links", "The Wayback copy, and the page's text in the side panel."],
   ["rank", "Raise, lower, block", "The buttons on each result; the sites page keeps working either way."],

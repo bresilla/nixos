@@ -275,16 +275,9 @@ in {
           }
         }
       '';
-      atticCompat = ''
-        @atticPreamble header X-Attic-Nar-Info-Preamble-Size *
-        request_header @atticPreamble X-Bank-Nar-Info-Preamble-Size {http.request.header.X-Attic-Nar-Info-Preamble-Size}
-        @atticNarInfo header X-Attic-Nar-Info *
-        request_header @atticNarInfo X-Bank-Nar-Info {http.request.header.X-Attic-Nar-Info}
-      '';
       routes = ''
         ${import ../headers.nix}
         ${strip}
-        ${atticCompat}
         @pinsApi path /-/pins /-/pins/*
         handle @pinsApi {
           reverse_proxy 127.0.0.1:8082
@@ -335,7 +328,6 @@ in {
       '';
       virtualHosts."http://:8080".extraConfig = routes;
       virtualHosts."http://:8083".extraConfig = ''
-        ${atticCompat}
         handle /-/* {
           respond 404
         }

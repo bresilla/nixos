@@ -63,7 +63,7 @@ for f in /etc/nixos-containers/*.conf; do
   done
   echo "  exposure:"
   timeout 30 nixos-container run "$c" -- systemd-analyze security --no-pager 2>/dev/null \
-    | grep -E '^(gitea|gitea-backup|bankd|bank-gc|bank-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
+    | grep -E '^(gitea|gitea-backup|bank|bank-gc|bank-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
 done
 
 # The host's own copies to nest and the kept secrets.

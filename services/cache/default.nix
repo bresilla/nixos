@@ -9,15 +9,15 @@ let
   dir = "/var/lib/atticd";
   storage = "/srv/attic/storage";
   gcOnce = let
-    cmd = builtins.replaceStrings [ "--mode ${config.services.bankd.mode}" ]
-      [ "--mode garbage-collector-once" ] config.systemd.services.bankd.serviceConfig.ExecStart;
+    cmd = builtins.replaceStrings [ "--mode ${config.services.bank.mode}" ]
+      [ "--mode garbage-collector-once" ] config.systemd.services.bank.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
-    "bank-gc: could not derive garbage-collection command from bankd ExecStart"; cmd;
+    "bank-gc: could not derive garbage-collection command from bank ExecStart"; cmd;
   bankadm = let
-    cmd = builtins.replaceStrings [ "/bin/bank serve " "--mode ${config.services.bankd.mode}" ]
-      [ "/bin/bank admin " "" ] config.systemd.services.bankd.serviceConfig.ExecStart;
+    cmd = builtins.replaceStrings [ "/bin/bank serve " "--mode ${config.services.bank.mode}" ]
+      [ "/bin/bank admin " "" ] config.systemd.services.bank.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "/bin/bank admin -f " cmd)
-    "cache-ui: could not derive bank admin command from bankd ExecStart"; cmd;
+    "cache-ui: could not derive bank admin command from bank ExecStart"; cmd;
   sandbox = {
     NoNewPrivileges = true;
     PrivateTmp = true;
@@ -71,9 +71,9 @@ in {
   };
 
   config = {
-    services.bankd = {
+    services.bank = {
       enable = true;
-      environmentFile = "/var/lib/bankd.env";
+      environmentFile = "/var/lib/bank.env";
       settings = {
         listen = "127.0.0.1:8081";
         database.url = "sqlite://${dir}/server.db?mode=rwc";
@@ -87,36 +87,36 @@ in {
       };
     };
 
-    users.users.bankd = { isSystemUser = true; inherit (cfg) uid; group = "bankd"; home = dir; };
-    users.groups.bankd.gid = cfg.uid;
+    users.users.bank = { isSystemUser = true; inherit (cfg) uid; group = "bank"; home = dir; };
+    users.groups.bank.gid = cfg.uid;
 
-    systemd.services.bankd-env = {
-      description = "Migrate atticd.env to bankd.env";
+    systemd.services.bank-env = {
+      description = "Migrate atticd.env to bank.env";
       wantedBy = [ "multi-user.target" ];
-      before = [ "bankd.service" "bank-gc.service" "cache-ui.service" ];
+      before = [ "bank.service" "bank-gc.service" "cache-ui.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
       };
       script = ''
-        if [ ! -s /var/lib/bankd.env ] && [ -s /var/lib/atticd.env ]; then
-          ${pkgs.coreutils}/bin/install -m 0600 -o root -g root /dev/null /var/lib/bankd.env.tmp
-          ${pkgs.gnused}/bin/sed 's/^ATTIC_SERVER_/BANK_SERVER_/' /var/lib/atticd.env > /var/lib/bankd.env.tmp
-          ${pkgs.coreutils}/bin/chown bankd:bankd /var/lib/bankd.env.tmp
-          ${pkgs.coreutils}/bin/chmod 0400 /var/lib/bankd.env.tmp
-          ${pkgs.coreutils}/bin/mv -f /var/lib/bankd.env.tmp /var/lib/bankd.env
+        if [ ! -s /var/lib/bank.env ] && [ -s /var/lib/atticd.env ]; then
+          ${pkgs.coreutils}/bin/install -m 0600 -o root -g root /dev/null /var/lib/bank.env.tmp
+          ${pkgs.gnused}/bin/sed 's/^ATTIC_SERVER_/BANK_SERVER_/' /var/lib/atticd.env > /var/lib/bank.env.tmp
+          ${pkgs.coreutils}/bin/chown bank:bank /var/lib/bank.env.tmp
+          ${pkgs.coreutils}/bin/chmod 0400 /var/lib/bank.env.tmp
+          ${pkgs.coreutils}/bin/mv -f /var/lib/bank.env.tmp /var/lib/bank.env
         fi
       '';
     };
 
-    systemd.services.bankd = {
-      after = [ "bankd-env.service" ];
-      requires = [ "bankd-env.service" ];
+    systemd.services.bank = {
+      after = [ "bank-env.service" ];
+      requires = [ "bank-env.service" ];
       serviceConfig = {
         DynamicUser = lib.mkForce false;
         ReadWritePaths = [ dir storage ];
         ExecStartPre = [
-          "+${pkgs.coreutils}/bin/install -d -o bankd -g bankd -m 0750 ${dir}"
+          "+${pkgs.coreutils}/bin/install -d -o bank -g bank -m 0750 ${dir}"
           "${pkgs.coreutils}/bin/mkdir -p ${storage}"
         ];
       };
@@ -126,8 +126,8 @@ in {
     systemd.services.bank-backup = {
       serviceConfig = sandbox // {
         Type = "oneshot";
-        User = "bankd";
-        Group = "bankd";
+        User = "bank";
+        Group = "bank";
         ReadWritePaths = [ dir "/srv/attic/backups" ];
       };
       path = [ pkgs.sqlite pkgs.findutils pkgs.coreutils ];
@@ -146,8 +146,8 @@ in {
     };
 
     systemd.services.bank-gc = {
-      after = [ "bankd.service" "bankd-env.service" "network-online.target" ];
-      requires = [ "bankd-env.service" ];
+      after = [ "bank.service" "bank-env.service" "network-online.target" ];
+      requires = [ "bank-env.service" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
       startAt = "daily";
@@ -156,9 +156,9 @@ in {
       path = [ pkgs.sqlite pkgs.jq ];
       serviceConfig = sandbox // {
         Type = "oneshot";
-        User = "bankd";
-        Group = "bankd";
-        EnvironmentFile = "/var/lib/bankd.env";
+        User = "bank";
+        Group = "bank";
+        EnvironmentFile = "/var/lib/bank.env";
         ReadWritePaths = [ dir storage ];
       };
       script = ''
@@ -206,8 +206,8 @@ in {
     systemd.services.cache-ui = {
       description = "${cfg.url} web UI";
       wantedBy = [ "multi-user.target" ];
-      after = [ "bankd.service" "bankd-env.service" ];
-      requires = [ "bankd-env.service" ];
+      after = [ "bank.service" "bank-env.service" ];
+      requires = [ "bank-env.service" ];
       unitConfig.RequiresMountsFor = [ storage ];
       environment = {
         WEB_MODE = "live";
@@ -224,9 +224,9 @@ in {
       };
       serviceConfig = {
         ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
-        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bankd.env" ];
-        User = "bankd";
-        Group = "bankd";
+        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bank.env" ];
+        User = "bank";
+        Group = "bank";
         Restart = "on-failure";
         ReadWritePaths = [ dir storage ];
         NoNewPrivileges = true;

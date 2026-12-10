@@ -193,10 +193,14 @@ function copyHostKey(): void {
   const src = join(GIT_SSH_DIR, "ssh_host_ed25519_key");
   const dst = join(STATE_DIR, "ssh_host_ed25519_key");
   if (existsSync(src) && !existsSync(dst)) {
-    mkdirSync(STATE_DIR, { recursive: true });
-    copyFileSync(src, dst);
-    chmodSync(dst, 0o600);
-    console.log(`veco-migrate: preserved SSH host key from ${src}`);
+    try {
+      mkdirSync(STATE_DIR, { recursive: true });
+      copyFileSync(src, dst);
+      chmodSync(dst, 0o600);
+      console.log(`veco-migrate: preserved SSH host key from ${src}`);
+    } catch (err) {
+      console.warn(`veco-migrate: skipping host key copy: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
@@ -206,9 +210,13 @@ function mergeKnownHosts(): void {
   const lines = new Set<string>();
   for (const src of [dst, join(FORGE_DIR, "known_hosts"), join(MIRROR_CONFIG_DIR, "known_hosts")]) {
     if (!existsSync(src)) continue;
-    for (const raw of readFileSync(src, "utf8").split(/\r?\n/)) {
-      const line = raw.trim();
-      if (line && !line.startsWith("#")) lines.add(line);
+    try {
+      for (const raw of readFileSync(src, "utf8").split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line && !line.startsWith("#")) lines.add(line);
+      }
+    } catch {
+      // Skip unreadable legacy known_hosts file.
     }
   }
   if (lines.size > 0) {
@@ -347,23 +355,27 @@ function main(): void {
   // Fallback import of user SSH keys from `/var/lib/git-ssh/authorized_keys`.
   const authKeysFile = join(GIT_SSH_DIR, "authorized_keys");
   if (existsSync(authKeysFile)) {
-    for (const raw of readFileSync(authKeysFile, "utf8").split(/\r?\n/)) {
-      const m = /user\s+([A-Za-z0-9._-]+)"[^\s]*\s+((?:ssh-|ecdsa-|sk-)[^\s]+\s+[A-Za-z0-9+/=]+)/.exec(raw);
-      if (!m) continue;
-      const username = m[1]!.toLowerCase();
-      const pub = m[2]!.trim();
-      const fp = sshFingerprint(pub);
-      if (keyFingerprints.has(fp)) continue;
-      vecoKeys.push({
-        id: randomUUID(),
-        fingerprint: fp,
-        public_key: pub,
-        title: "authorized_keys",
-        kind: { kind: "user", username },
-        created_at: nowIso(),
-        last_used: null,
-      });
-      keyFingerprints.add(fp);
+    try {
+      for (const raw of readFileSync(authKeysFile, "utf8").split(/\r?\n/)) {
+        const m = /user\s+([A-Za-z0-9._-]+)"[^\s]*\s+((?:ssh-|ecdsa-|sk-)[^\s]+\s+[A-Za-z0-9+/=]+)/.exec(raw);
+        if (!m) continue;
+        const username = m[1]!.toLowerCase();
+        const pub = m[2]!.trim();
+        const fp = sshFingerprint(pub);
+        if (keyFingerprints.has(fp)) continue;
+        vecoKeys.push({
+          id: randomUUID(),
+          fingerprint: fp,
+          public_key: pub,
+          title: "authorized_keys",
+          kind: { kind: "user", username },
+          created_at: nowIso(),
+          last_used: null,
+        });
+        keyFingerprints.add(fp);
+      }
+    } catch {
+      // Skip unreadable authorized_keys file.
     }
   }
 

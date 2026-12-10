@@ -130,6 +130,13 @@ in {
         SupplementaryGroups = lib.optional cfg.mirror.enable "git-mirror";
         ReadWritePaths = [ vecoStateDir reposDir ];
         ReadOnlyPaths = [ "-/var/lib/git-ssh" "-/var/lib/git-mirror-config" ];
+        ExecStartPre = "+${pkgs.writeShellScript "veco-migrate-hostkey" ''
+          set -euo pipefail
+          ${pkgs.coreutils}/bin/install -d -m 0750 -o git -g git ${vecoStateDir}
+          if [ ! -f ${vecoStateDir}/.migrated-from-forge ] && [ -s /var/lib/git-ssh/ssh_host_ed25519_key ]; then
+            ${pkgs.coreutils}/bin/install -m 0600 -o git -g git /var/lib/git-ssh/ssh_host_ed25519_key ${vecoStateDir}/ssh_host_ed25519_key
+          fi
+        ''}";
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";
@@ -143,7 +150,7 @@ in {
 
     systemd.services.veco = {
       after = [ "veco-migrate.service" ];
-      wants = [ "veco-migrate.service" ];
+      requires = [ "veco-migrate.service" ];
       path = lib.optional cfg.radicle.enable cfg.radicle.package;
       serviceConfig = {
         SupplementaryGroups =

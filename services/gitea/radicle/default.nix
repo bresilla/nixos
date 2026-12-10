@@ -119,19 +119,14 @@ in {
     users.users.radicle.extraGroups = [ "git" ];
 
     systemd.services.radicle-node.serviceConfig = {
+      StateDirectoryMode = lib.mkForce "2775";
       UMask = lib.mkForce "0002";
-      ExecStartPre = lib.mkAfter [
-        "+${pkgs.writeShellScript "radicle-share-perms" ''
-          set -euo pipefail
-          install -d -m 2775 -o radicle -g git /var/lib/radicle /var/lib/radicle/storage /var/lib/radicle/node
-          chgrp -R git /var/lib/radicle/storage /var/lib/radicle/node 2>/dev/null || true
-          chmod -R g+rwX /var/lib/radicle/storage /var/lib/radicle/node 2>/dev/null || true
-        ''}"
-      ];
     };
 
     systemd.tmpfiles.rules = lib.mkBefore [
-      "d /var/lib/radicle 2775 radicle git -"
+      "d /var/lib/radicle 2775 radicle radicle -"
+      "d /var/lib/radicle/node 2775 radicle radicle -"
+      "d /var/lib/radicle/storage 2775 radicle radicle -"
       "d ${userHomes} 0700 radicle radicle -"
     ];
   }

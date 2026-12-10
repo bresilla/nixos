@@ -304,7 +304,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             const repoById = new Map(visible.repos.map((r) => [r.id, r]));
             const active = visible.runs
               .filter((r) => isActiveStatus(r.status))
-              .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+              .sort((a, b) => (b.priority - a.priority) || (Date.parse(a.createdAt) - Date.parse(b.createdAt)));
             const loaded = await Promise.all(
               active.map(async (run) => {
                 const repo = repoByName.get(run.repo) ?? repoById.get(run.repoId);
@@ -616,6 +616,18 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
           }
 
           if (parts[0] === "-" && parts[1] === "queues") {
+            if (parts.length === 4 && parts[2] === "priority") {
+              const runId = parts[3];
+              if (!IDENTIFIER_RE.test(runId)) return redirect("/-/queues", "invalid build identifier");
+              const raw = (form.priority || "").trim();
+              const priority = /^-?\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+              if (!Number.isInteger(priority) || priority < -100 || priority > 100) {
+                return redirect("/-/queues", "priority must be between -100 and 100");
+              }
+              await backend.setRunPriority(runId, priority, req.signal);
+              audit({ action: "queue.priority", resource: runId, priority, actor: identity.user, outcome: "ok" });
+              return redirect("/-/queues", `set priority ${priority} for build ${runId.slice(0, 8)}`);
+            }
             if (parts.length === 4 && parts[2] === "cancel") {
               const runId = parts[3];
               if (!IDENTIFIER_RE.test(runId)) return redirect("/-/queues", "invalid build identifier");

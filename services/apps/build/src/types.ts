@@ -50,6 +50,7 @@ export interface RunSummary {
   commit: string;
   prNumber: number | null;
   status: BuildStatus;
+  priority: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

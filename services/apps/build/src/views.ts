@@ -722,7 +722,38 @@ function whenNext(iso: string | null): string {
   return diff >= 60 ? `in ${Math.floor(diff / 60)}m ${diff % 60}s` : `in ${diff}s`;
 }
 
-/* Renders /-/queues — active runs, build jobs, and cache publish queue with stop controls. */
+const PRIORITY_OPTIONS: readonly [number, string][] = [
+  [20, "Urgent"],
+  [10, "High"],
+  [0, "Normal"],
+  [-10, "Low"],
+];
+
+function priorityBadge(priority: number): string {
+  if (priority >= 20) return pill("fail", priority === 20 ? "urgent" : `urgent (${priority})`);
+  if (priority > 0) return pill("warn", priority === 10 ? "high" : `high (${priority})`);
+  if (priority < 0) return pill("none", priority === -10 ? "low" : `low (${priority})`);
+  return pill("none", "normal");
+}
+
+function priorityControl(runId: string, priority: number, isAdminUser: boolean): string {
+  if (!isAdminUser) return priorityBadge(priority);
+  const hasExact = PRIORITY_OPTIONS.some(([v]) => v === priority);
+  const options = [
+    ...(hasExact ? [] : ([[priority, `Custom (${priority})`]] as [number, string][])),
+    ...PRIORITY_OPTIONS,
+  ]
+    .map(([v, label]) => `<option value="${v}"${v === priority ? " selected" : ""}>${label}</option>`)
+    .join("");
+  return (
+    `<form class=inline method=post action="/-/queues/priority/${encodeURIComponent(runId)}">` +
+    `<select name=priority aria-label="Priority">${options}</select>` +
+    '<button class="ghost small">Set</button>' +
+    "</form>"
+  );
+}
+
+/* Renders /-/queues — active runs, build jobs, and cache publish queue with priority and stop controls. */
 export function renderQueuesPage(
   assets: SiteUiAssets,
   activeRuns: readonly ActiveRunEntry[],
@@ -762,6 +793,7 @@ export function renderQueuesPage(
     return [
       `<a href="${e(base)}">${e(repo.fullName)}</a>`,
       `<a href="${e(base)}/${slug}">${e(label)}</a>`,
+      priorityControl(detail.id, detail.priority, ctx.isAdmin),
       statusPill(detail.status),
       e(target),
       `<span class=mute>${e(progress)}</span>`,
@@ -833,10 +865,10 @@ export function renderQueuesPage(
   const runsSection = section(
     "Active builds",
     runRows.length
-      ? table(["repository", "build", "status", "for", "progress", "started", "elapsed", ""], runRows, [6, 7])
+      ? table(["repository", "build", "priority", "status", "for", "progress", "started", "elapsed", ""], runRows, [7, 8])
       : '<div class=empty>no active builds</div>',
     activeRuns.length ? "warn" : undefined,
-    "queued, evaluating, building, and publishing runs",
+    "ordered by priority then age across queued, evaluating, building, and publishing runs",
   );
   const pubSection = section(
     "Publish queue",

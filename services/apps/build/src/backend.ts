@@ -47,6 +47,7 @@ export interface BuildBackend {
   saveRepoSettings(repo: string, rules: RepoRulesConfig, signal?: AbortSignal): Promise<void>;
   restartRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string; alreadyInFlight: boolean }>;
   cancelRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string }>;
+  setRunPriority(id: string, priority: number, signal?: AbortSignal): Promise<{ runId: string; priority: number }>;
   restartJob(jobId: string, signal?: AbortSignal): Promise<{ jobId: string; status: string }>;
   loadBuilders(signal?: AbortSignal): Promise<BuildersState>;
   saveBuilder(input: BuilderInput, signal?: AbortSignal): Promise<void>;
@@ -144,6 +145,7 @@ export function normalizeRun(raw: Record<string, unknown>, repoNames?: Map<strin
     commit: String(raw.commit ?? raw.commit_sha ?? ""),
     prNumber: typeof raw.pr_number === "number" ? raw.pr_number : null,
     status: normalizeStatus(raw.status),
+    priority: typeof raw.priority === "number" && Number.isFinite(raw.priority) ? Math.trunc(raw.priority) : 0,
     createdAt: toIso(raw.created_at ?? raw.createdAt) ?? "",
     startedAt: toIso(raw.started_at ?? raw.startedAt),
     finishedAt: toIso(raw.finished_at ?? raw.finishedAt),
@@ -510,6 +512,15 @@ export class FixtureBuildBackend implements BuildBackend {
     return { runId: id, status: "cancelled" };
   }
 
+  async setRunPriority(id: string, priority: number): Promise<{ runId: string; priority: number }> {
+    await this.showRun(id);
+    const run = this.runs.find((r) => r.id === id);
+    if (run) run.priority = priority;
+    const stored = this.runDetails.get(id);
+    if (stored) stored.priority = priority;
+    return { runId: id, priority };
+  }
+
   async restartJob(jobId: string): Promise<{ jobId: string; status: string }> {
     if (!IDENTIFIER_RE.test(jobId)) throw new CliError("Invalid job identifier", 400, "invalid_input");
     for (const detail of this.runDetails.values()) {
@@ -770,6 +781,10 @@ export class MurosCliBackend implements BuildBackend {
   async cancelRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string }> {
     const raw = await this.callJson<Record<string, unknown> | null>(["run", "cancel", "--", id], "run cancel", signal);
     return { runId: String(raw?.id ?? id), status: String(raw?.status ?? "cancelled") };
+  }
+
+  async setRunPriority(id: string, priority: number): Promise<{ runId: string; priority: number }> {
+    throw new CliError(`setting run priority (${priority}) requires the HTTP API`, 501, "unsupported");
   }
 
   async restartJob(jobId: string, signal?: AbortSignal): Promise<{ jobId: string; status: string }> {
@@ -1268,6 +1283,16 @@ export class MurosHttpBackend implements BuildBackend {
   async cancelRun(id: string, signal?: AbortSignal): Promise<{ runId: string; status: string }> {
     const raw = await this.adminJson<Record<string, unknown> | null>("POST", `/api/v1/runs/${encodeURIComponent(id)}/cancel`, undefined, signal);
     return { runId: String(raw?.id ?? id), status: String(raw?.status ?? "cancelled") };
+  }
+
+  async setRunPriority(id: string, priority: number, signal?: AbortSignal): Promise<{ runId: string; priority: number }> {
+    const raw = await this.adminJson<Record<string, unknown> | null>(
+      "POST",
+      `/api/v1/runs/${encodeURIComponent(id)}/priority`,
+      { priority },
+      signal,
+    );
+    return { runId: String(raw?.id ?? id), priority: Number(raw?.priority ?? priority) };
   }
 
   async restartJob(jobId: string, signal?: AbortSignal): Promise<{ jobId: string; status: string }> {

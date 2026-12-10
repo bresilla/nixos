@@ -427,9 +427,33 @@ describe("apps/build routes", () => {
     const adminRes = await app(new Request("http://127.0.0.1:8091/-/queues", { headers: adminHeaders }));
     expect(adminRes.status).toBe(200);
     const adminHtml = await adminRes.text();
+    expect(adminHtml).toContain("/-/queues/priority/01J9RUN002");
     expect(adminHtml).toContain("/-/queues/cancel/01J9RUN002");
     expect(adminHtml).toContain("/-/queues/cancel-all");
     expect(adminHtml).toContain('data-confirm="Stop ');
+
+    const setPrio = await app(
+      new Request("http://127.0.0.1:8091/-/queues/priority/01J9RUN002", {
+        method: "POST",
+        headers: adminHeaders,
+        body: `csrf=${token}&priority=20`,
+      }),
+    );
+    expect(setPrio.status).toBe(303);
+    expect(setPrio.headers.get("location")).toContain("/-/queues?m=set%20priority%2020");
+
+    const prioHtml = await (await app(new Request("http://127.0.0.1:8091/-/queues", { headers: adminHeaders }))).text();
+    expect(prioHtml).toContain('value="20" selected');
+
+    const badPrio = await app(
+      new Request("http://127.0.0.1:8091/-/queues/priority/01J9RUN002", {
+        method: "POST",
+        headers: adminHeaders,
+        body: `csrf=${token}&priority=999`,
+      }),
+    );
+    expect(badPrio.status).toBe(303);
+    expect(badPrio.headers.get("location")).toContain("priority%20must%20be%20between");
 
     const stopOne = await app(
       new Request("http://127.0.0.1:8091/-/queues/cancel/01J9RUN002", {

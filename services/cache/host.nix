@@ -1,4 +1,4 @@
-{ attic, config, lib, pkgs, ... }:
+{ bank, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.cache;
@@ -14,6 +14,7 @@ in {
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "cache" ];
     bresilla.server.keep.cache = [
+      "/var/lib/nixos-containers/cache/var/lib/bankd.env"
       "/var/lib/nixos-containers/cache/var/lib/atticd.env"
       "/var/lib/nixos-containers/cache/var/lib/cache-ui.env"
     ];
@@ -91,7 +92,7 @@ in {
       privateNetwork = true;
       bindMounts."/srv/attic" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
-        imports = [ attic.nixosModules.atticd ./. ];
+        imports = [ bank.nixosModules.bankd ./. ];
         bresilla.services.cache = {
           url = "https://cache.bresilla.com";
           proxy = hostAddress;

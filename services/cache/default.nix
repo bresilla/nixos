@@ -9,15 +9,15 @@ let
   dir = "/var/lib/atticd";
   storage = "/srv/attic/storage";
   gcOnce = let
-    cmd = builtins.replaceStrings [ "--mode ${config.services.atticd.mode}" ]
-      [ "--mode garbage-collector-once" ] config.systemd.services.atticd.serviceConfig.ExecStart;
+    cmd = builtins.replaceStrings [ "--mode ${config.services.bankd.mode}" ]
+      [ "--mode garbage-collector-once" ] config.systemd.services.bankd.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
-    "attic-gc: could not derive garbage-collection command from atticd ExecStart"; cmd;
-  atticadm = let
-    cmd = builtins.replaceStrings [ "/bin/attic serve " "--mode ${config.services.atticd.mode}" ]
-      [ "/bin/attic admin " "" ] config.systemd.services.atticd.serviceConfig.ExecStart;
-  in assert lib.assertMsg (lib.hasInfix "/bin/attic admin -f " cmd)
-    "cache-ui: could not derive attic admin command from atticd ExecStart"; cmd;
+    "bank-gc: could not derive garbage-collection command from bankd ExecStart"; cmd;
+  bankadm = let
+    cmd = builtins.replaceStrings [ "/bin/bank serve " "--mode ${config.services.bankd.mode}" ]
+      [ "/bin/bank admin " "" ] config.systemd.services.bankd.serviceConfig.ExecStart;
+  in assert lib.assertMsg (lib.hasInfix "/bin/bank admin -f " cmd)
+    "cache-ui: could not derive bank admin command from bankd ExecStart"; cmd;
   sandbox = {
     NoNewPrivileges = true;
     PrivateTmp = true;
@@ -71,9 +71,9 @@ in {
   };
 
   config = {
-    services.atticd = {
+    services.bankd = {
       enable = true;
-      environmentFile = "/var/lib/atticd.env";
+      environmentFile = "/var/lib/bankd.env";
       settings = {
         listen = "127.0.0.1:8081";
         database.url = "sqlite://${dir}/server.db?mode=rwc";
@@ -87,25 +87,47 @@ in {
       };
     };
 
-    users.users.atticd = { isSystemUser = true; inherit (cfg) uid; group = "atticd"; home = dir; };
-    users.groups.atticd.gid = cfg.uid;
-    systemd.services.atticd = {
+    users.users.bankd = { isSystemUser = true; inherit (cfg) uid; group = "bankd"; home = dir; };
+    users.groups.bankd.gid = cfg.uid;
+
+    systemd.services.bankd-env = {
+      description = "Migrate atticd.env to bankd.env";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "bankd.service" "bank-gc.service" "cache-ui.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        if [ ! -s /var/lib/bankd.env ] && [ -s /var/lib/atticd.env ]; then
+          ${pkgs.coreutils}/bin/install -m 0600 -o root -g root /dev/null /var/lib/bankd.env.tmp
+          ${pkgs.gnused}/bin/sed 's/^ATTIC_SERVER_/BANK_SERVER_/' /var/lib/atticd.env > /var/lib/bankd.env.tmp
+          ${pkgs.coreutils}/bin/chown bankd:bankd /var/lib/bankd.env.tmp
+          ${pkgs.coreutils}/bin/chmod 0400 /var/lib/bankd.env.tmp
+          ${pkgs.coreutils}/bin/mv -f /var/lib/bankd.env.tmp /var/lib/bankd.env
+        fi
+      '';
+    };
+
+    systemd.services.bankd = {
+      after = [ "bankd-env.service" ];
+      requires = [ "bankd-env.service" ];
       serviceConfig = {
         DynamicUser = lib.mkForce false;
         ReadWritePaths = [ dir storage ];
         ExecStartPre = [
-          "+${pkgs.coreutils}/bin/install -d -o atticd -g atticd -m 0750 ${dir}"
+          "+${pkgs.coreutils}/bin/install -d -o bankd -g bankd -m 0750 ${dir}"
           "${pkgs.coreutils}/bin/mkdir -p ${storage}"
         ];
       };
       unitConfig.RequiresMountsFor = [ storage ];
     };
 
-    systemd.services.attic-backup = {
+    systemd.services.bank-backup = {
       serviceConfig = sandbox // {
         Type = "oneshot";
-        User = "atticd";
-        Group = "atticd";
+        User = "bankd";
+        Group = "bankd";
         ReadWritePaths = [ dir "/srv/attic/backups" ];
       };
       path = [ pkgs.sqlite pkgs.findutils pkgs.coreutils ];
@@ -118,13 +140,14 @@ in {
         find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
-    systemd.timers.attic-backup = {
+    systemd.timers.bank-backup = {
       wantedBy = [ "timers.target" ];
       timerConfig = { OnCalendar = "03:30"; Persistent = true; };
     };
 
-    systemd.services.attic-gc = {
-      after = [ "atticd.service" "network-online.target" ];
+    systemd.services.bank-gc = {
+      after = [ "bankd.service" "bankd-env.service" "network-online.target" ];
+      requires = [ "bankd-env.service" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
       startAt = "daily";
@@ -133,9 +156,9 @@ in {
       path = [ pkgs.sqlite pkgs.jq ];
       serviceConfig = sandbox // {
         Type = "oneshot";
-        User = "atticd";
-        Group = "atticd";
-        EnvironmentFile = "/var/lib/atticd.env";
+        User = "bankd";
+        Group = "bankd";
+        EnvironmentFile = "/var/lib/bankd.env";
         ReadWritePaths = [ dir storage ];
       };
       script = ''
@@ -183,7 +206,8 @@ in {
     systemd.services.cache-ui = {
       description = "${cfg.url} web UI";
       wantedBy = [ "multi-user.target" ];
-      after = [ "atticd.service" ];
+      after = [ "bankd.service" "bankd-env.service" ];
+      requires = [ "bankd-env.service" ];
       unitConfig.RequiresMountsFor = [ storage ];
       environment = {
         WEB_MODE = "live";
@@ -194,15 +218,15 @@ in {
         CACHE_URL = cfg.url;
         CACHE_ORIGIN = cfg.url;
         CACHE_API = "http://127.0.0.1:8081";
-        CACHE_ATTICADM = atticadm;
+        CACHE_ATTICADM = bankadm;
         CACHE_GC = gcOnce;
         HOME = "/tmp";
       };
       serviceConfig = {
         ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
-        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/atticd.env" ];
-        User = "atticd";
-        Group = "atticd";
+        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bankd.env" ];
+        User = "bankd";
+        Group = "bankd";
         Restart = "on-failure";
         ReadWritePaths = [ dir storage ];
         NoNewPrivileges = true;
@@ -251,9 +275,16 @@ in {
           }
         }
       '';
+      atticCompat = ''
+        @atticPreamble header X-Attic-Nar-Info-Preamble-Size *
+        request_header @atticPreamble X-Bank-Nar-Info-Preamble-Size {http.request.header.X-Attic-Nar-Info-Preamble-Size}
+        @atticNarInfo header X-Attic-Nar-Info *
+        request_header @atticNarInfo X-Bank-Nar-Info {http.request.header.X-Attic-Nar-Info}
+      '';
       routes = ''
         ${import ../headers.nix}
         ${strip}
+        ${atticCompat}
         @pinsApi path /-/pins /-/pins/*
         handle @pinsApi {
           reverse_proxy 127.0.0.1:8082
@@ -304,6 +335,7 @@ in {
       '';
       virtualHosts."http://:8080".extraConfig = routes;
       virtualHosts."http://:8083".extraConfig = ''
+        ${atticCompat}
         handle /-/* {
           respond 404
         }

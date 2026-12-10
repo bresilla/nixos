@@ -77,7 +77,7 @@ describe("apps/cache routes", () => {
 
     const connectHtml = await (await app(new Request("http://127.0.0.1:4180/-/cache/bresilla/connect", { headers: adminHeaders }))).text();
     expect(connectHtml).toContain("extra-substituters");
-    expect(connectHtml).toContain("attic push home:bresilla");
+    expect(connectHtml).toContain("bank push home:bresilla");
 
     const globalPinsHtml = await (await app(new Request("http://127.0.0.1:4180/-/pins-view", { headers: adminHeaders }))).text();
     expect(globalPinsHtml).toContain("eva-x86_64-linux");

@@ -55,7 +55,7 @@ for f in /etc/nixos-containers/*.conf; do
     journalctl -M "$c" -u "$u" -b -n 25 --no-pager -o cat | sed 's/^/    /'
   done
   echo "  last runs:"
-  for u in gitea-backup radicle-sync radicle-backup attic-gc attic-backup; do
+  for u in gitea-backup radicle-sync radicle-backup bank-gc bank-backup; do
     systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp 2>/dev/null \
       | grep -q 'ExecMainExitTimestamp=.' || continue
     printf "    %-14s %s\n" "$u" "$(systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp \
@@ -63,7 +63,7 @@ for f in /etc/nixos-containers/*.conf; do
   done
   echo "  exposure:"
   timeout 30 nixos-container run "$c" -- systemd-analyze security --no-pager 2>/dev/null \
-    | grep -E '^(gitea|gitea-backup|atticd|attic-gc|attic-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
+    | grep -E '^(gitea|gitea-backup|bankd|bank-gc|bank-backup|cache-ui|caddy|rustfs)\.service' | sed 's/^/    /'
 done
 
 # The host's own copies to nest and the kept secrets.

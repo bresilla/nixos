@@ -10,6 +10,6 @@ in {
     volume = "/mnt/data-store";
     snapshotDir = ".snapshots";
     shares = map (name: "@${name}") (lib.attrNames (lib.filterAttrs (_: s: s.backup) (import ../shares.nix).shares));
-    keep = { to = "/mnt/data-store/@vault/config/dump"; recipients = import ../../../shared/users/recipients.nix; };
+    keep = { to = "/mnt/data-store/@id/config/dump"; recipients = import ../../../shared/users/recipients.nix; };
   };
 }

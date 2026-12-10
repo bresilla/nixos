@@ -11,8 +11,6 @@
     id = { split = true; backup = true; };
     s3 = { uid = 3002; split = true; backup = true; };
     build = { split = true; backup = true; };
-    vault = { split = true; backup = true; };
     net = { split = true; backup = true; };
-    work = { split = true; backup = true; };
   };
 }

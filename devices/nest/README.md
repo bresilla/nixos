@@ -24,7 +24,7 @@ that list come the subvolumes (`storage.nix`), their owners and folders
 link (`services/nfs.nix`) and what dump copies. A new share is a new entry there.
 
 In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, and
-`@vault/config/dump/` with dump's own state); `data/` belongs to the service.
+`@id/config/dump/` with dump's own state); `data/` belongs to the service.
 
 | Share | Holds | Owner |
 | --- | --- | --- |
@@ -34,7 +34,6 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
 | `/data/id` | Kanidm's nightly backups in `data/kanidm` (3 days) | root |
 | `/data/s3` | storage.bresilla.com's buckets and RustFS's metadata | rustfs, 527290 |
 | `/data/build` | build.bresilla.com's nightly database copies (3 days) | root |
-| `/data/vault` | the vault's nightly database copies (3 days) | root |
 | `/data/net` | innernet's encrypted database copies (3 days) and server key | root |
 
 ## Backups
@@ -47,7 +46,7 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
   newest snapshots each night to the targets listed on status.bresilla.com (a disk
   on tron today, kept 14 days, 8 weeks, 12 months) and to restic targets. Its key,
   restic passwords and rclone login are copied, encrypted to the YubiKeys, to
-  `@vault/config/dump/dump.tar.age` every hour.
+  `@id/config/dump/dump.tar.age` every hour.
 - **Status** (`services/status.nix`): disks, RAID, SMART, btrfs errors, scrubs,
   snapshots and units, served read-only to hive on `10.99.0.2:9101`.
 

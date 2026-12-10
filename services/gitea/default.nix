@@ -67,6 +67,7 @@ in {
     users.groups.git.gid = cfg.uid;
     users.groups.git-mirror = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid; };
     users.groups.git-mirror-agent = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid + 1; };
+    environment.systemPackages = [ config.services.veco.package ];
 
     services.veco = {
       enable = true;
@@ -151,8 +152,17 @@ in {
     systemd.services.veco = {
       after = [ "veco-migrate.service" ];
       requires = [ "veco-migrate.service" ];
-      path = lib.optional cfg.radicle.enable cfg.radicle.package;
+      path = [ pkgs.bash config.services.veco.package ] ++ lib.optional cfg.radicle.enable cfg.radicle.package;
+      environment.VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
       serviceConfig = {
+        ExecStartPre = "${pkgs.writeShellScript "veco-clean-legacy-hooks" ''
+          set -euo pipefail
+          ${pkgs.findutils}/bin/find ${reposDir} -type d -name '*.git' | while IFS= read -r repo; do
+            rm -rf "$repo/hooks/update" "$repo/hooks/proc-receive" \
+              "$repo/hooks/pre-receive.d" "$repo/hooks/update.d" \
+              "$repo/hooks/post-receive.d" "$repo/hooks/proc-receive.d"
+          done
+        ''}";
         SupplementaryGroups =
           lib.optional cfg.mirror.enable "git-mirror-agent"
           ++ lib.optional cfg.radicle.enable "radicle";

@@ -38,3 +38,10 @@ pre.log { font-size: var(--site-font-small); line-height: 1.5; max-height: none;
 .tile .foot details.reveal[open] { flex-basis: 100%; }
 .tile .foot details.reveal > summary { padding: 4px 12px; font-size: var(--site-font-small); }
 .tile .foot form.inline { display: inline-flex; }
+.prio-seg { display: inline-flex; align-items: stretch; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); border-radius: 6px; overflow: hidden; white-space: nowrap; }
+.prio-seg .prio-btn { margin: 0; padding: 2px 8px; border: 0; border-right: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); border-radius: 0; background: transparent; color: var(--mute); font-size: var(--site-font-tiny); line-height: 1.5; cursor: pointer; min-height: 0; }
+.prio-seg .prio-btn:last-child { border-right: 0; }
+.prio-seg .prio-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+.prio-seg .prio-btn.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 14%, transparent); font-weight: 600; cursor: default; }
+.prio-seg .prio-btn.on.prio-high { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.prio-seg .prio-btn.on.prio-urgent { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }

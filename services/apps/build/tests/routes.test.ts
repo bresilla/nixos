@@ -443,7 +443,8 @@ describe("apps/build routes", () => {
     expect(setPrio.headers.get("location")).toContain("/-/queues?m=set%20priority%2020");
 
     const prioHtml = await (await app(new Request("http://127.0.0.1:8091/-/queues", { headers: adminHeaders }))).text();
-    expect(prioHtml).toContain('value="20" selected');
+    expect(prioHtml).toContain('value="20" class="prio-btn on prio-urgent"');
+    expect(prioHtml).not.toContain("<select name=priority");
 
     const badPrio = await app(
       new Request("http://127.0.0.1:8091/-/queues/priority/01J9RUN002", {

@@ -722,11 +722,11 @@ function whenNext(iso: string | null): string {
   return diff >= 60 ? `in ${Math.floor(diff / 60)}m ${diff % 60}s` : `in ${diff}s`;
 }
 
-const PRIORITY_OPTIONS: readonly [number, string][] = [
-  [20, "Urgent"],
-  [10, "High"],
-  [0, "Normal"],
-  [-10, "Low"],
+const PRIORITY_OPTIONS: readonly [number, string, string][] = [
+  [-10, "Low", "low"],
+  [0, "Normal", "norm"],
+  [10, "High", "high"],
+  [20, "Urgent", "urgent"],
 ];
 
 function priorityBadge(priority: number): string {
@@ -738,19 +738,12 @@ function priorityBadge(priority: number): string {
 
 function priorityControl(runId: string, priority: number, isAdminUser: boolean): string {
   if (!isAdminUser) return priorityBadge(priority);
-  const hasExact = PRIORITY_OPTIONS.some(([v]) => v === priority);
-  const options = [
-    ...(hasExact ? [] : ([[priority, `Custom (${priority})`]] as [number, string][])),
-    ...PRIORITY_OPTIONS,
-  ]
-    .map(([v, label]) => `<option value="${v}"${v === priority ? " selected" : ""}>${label}</option>`)
-    .join("");
-  return (
-    `<form class=inline method=post action="/-/queues/priority/${encodeURIComponent(runId)}">` +
-    `<select name=priority aria-label="Priority">${options}</select>` +
-    '<button class="ghost small">Set</button>' +
-    "</form>"
-  );
+  const buttons = PRIORITY_OPTIONS.map(([v, label, tone]) => {
+    const active = v === priority;
+    const cls = active ? `prio-btn on prio-${tone}` : "prio-btn";
+    return `<button type="submit" name="priority" value="${v}" class="${cls}" aria-pressed="${active ? "true" : "false"}"${active ? " disabled" : ""}>${label}</button>`;
+  }).join("");
+  return `<form class="prio-seg" method="post" action="/-/queues/priority/${encodeURIComponent(runId)}" aria-label="Priority">${buttons}</form>`;
 }
 
 /* Renders /-/queues — active runs, build jobs, and cache publish queue with priority and stop controls. */

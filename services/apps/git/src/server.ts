@@ -37,7 +37,6 @@ import {
 import {
   renderAdminPage,
   renderBookOrWikiPage,
-  renderDashboardPage,
   renderExplorePage,
   renderGlobalIssuesPage,
   renderGlobalPatchesPage,
@@ -277,20 +276,26 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
         const snap = filterSnapshotForCaller(rawSnap, identity.user, admin);
 
         if (path === "/") {
-          if (!signedIn) {
-            const q = (url.searchParams.get("q") ?? "").trim();
-            const rawKind = url.searchParams.get("kind");
-            const kind =
-              rawKind === "mirrored" || rawKind === "radicle" || rawKind === "books" || rawKind === "private" ? rawKind : "all";
-            const rawSort = url.searchParams.get("sort");
-            const sort = rawSort === "stars" || rawSort === "name" ? rawSort : "updated";
-            return htmlReply(renderExplorePage(ctx, snap, { q, kind, sort }), 200, csrfState.setCookie);
+          if (signedIn && identity.user) {
+            const self = snap.users.find((u) => u.username.toLowerCase() === identity.user!.toLowerCase());
+            if (self) {
+              const rawTab = url.searchParams.get("tab");
+              const tab = rawTab === "activity" || rawTab === "stars" ? rawTab : "repos";
+              const activeFolder = normalizeNamespace(url.searchParams.get("folder") ?? "");
+              return htmlReply(
+                renderUserProfilePage(ctx, snap, self, tab, activeFolder, { baseHref: "/", activeNav: "profile" }),
+                200,
+                csrfState.setCookie,
+              );
+            }
           }
           const q = (url.searchParams.get("q") ?? "").trim();
-          const rawScope = url.searchParams.get("scope");
-          const scope =
-            rawScope === "public" || rawScope === "mirrored" || rawScope === "radicle" || rawScope === "private" ? rawScope : "all";
-          return htmlReply(renderDashboardPage(ctx, snap, { q, scope }), 200, csrfState.setCookie);
+          const rawKind = url.searchParams.get("kind");
+          const kind =
+            rawKind === "mirrored" || rawKind === "radicle" || rawKind === "books" || rawKind === "private" ? rawKind : "all";
+          const rawSort = url.searchParams.get("sort");
+          const sort = rawSort === "stars" || rawSort === "name" ? rawSort : "updated";
+          return htmlReply(renderExplorePage(ctx, snap, { q, kind, sort }), 200, csrfState.setCookie);
         }
 
         if (path === "/explore" || path === "/explore/repos") {
@@ -368,7 +373,8 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
           if (!user) return htmlReply(renderMessagePage(ctx, "not found", "User not found."), 404, csrfState.setCookie);
           const rawTab = url.searchParams.get("tab");
           const tab = rawTab === "activity" || rawTab === "stars" ? rawTab : "repos";
-          return htmlReply(renderUserProfilePage(ctx, snap, user, tab, activeFolder), 200, csrfState.setCookie);
+          const activeNav = identity.user && user.username.toLowerCase() === identity.user.toLowerCase() ? "profile" : "";
+          return htmlReply(renderUserProfilePage(ctx, snap, user, tab, activeFolder, { activeNav }), 200, csrfState.setCookie);
         }
 
         if (path === "/-/mirrors") {

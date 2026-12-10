@@ -734,127 +734,6 @@ function globalWorkBand(repos: readonly GitRepo[], active: "issues" | "pulls"): 
   });
 }
 
-/* Signed-in 2-column Dashboard (/) with Activity Feed and Repository sidebar. */
-export function renderDashboardPage(
-  ctx: ViewContext,
-  snap: GitSnapshot,
-  filter: { q: string; scope: "all" | "public" | "mirrored" | "radicle" | "private" },
-): string {
-  const e = escapeHtml;
-  const repos = visibleRepos(snap, ctx.identity.user);
-  const q = filter.q.trim().toLowerCase();
-  const activity = collectActivity(snap, repos);
-
-  const feedRows = activity.length
-    ? `<div class="activity-list">${activity.map((ev) => renderActivityRow(ev)).join("")}</div>`
-    : '<div class="gbox-body empty">No recent activity across your repositories.</div>';
-
-  const leftCol =
-    `<div class="dash-feed">` +
-    `<div class="gbox">` +
-    `<div class="gbox-head">` +
-    `<span class="inline-actions" style="gap:6px">${gitIcon("activity", 15)}<span>Activity</span></span>` +
-    `</div>` +
-    feedRows +
-    `</div>` +
-    `</div>`;
-
-  const scopedRepos = repos
-    .filter((r) => {
-      if (filter.scope === "public" && r.private) return false;
-      if (filter.scope === "mirrored" && !r.mirror_links.length) return false;
-      if (filter.scope === "radicle" && !r.radicle.published) return false;
-      if (filter.scope === "private" && !r.private) return false;
-      if (q && !`${r.owner}/${r.name} ${r.description}`.toLowerCase().includes(q)) return false;
-      return true;
-    })
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-
-  const scopeTabs = (
-    [
-      ["all", "All"],
-      ["mirrored", "Mirrors"],
-      ["radicle", "Radicle"],
-      ["private", "Private"],
-    ] as const
-  )
-    .map(([scope, label]) => {
-      const qs = new URLSearchParams();
-      if (scope !== "all") qs.set("scope", scope);
-      if (filter.q) qs.set("q", filter.q);
-      const href = qs.toString() ? `/?${qs.toString()}` : "/";
-      return `<a class="dash-tab${filter.scope === scope ? " on" : ""}" href="${href}">${label}</a>`;
-    })
-    .join("");
-
-  const compactRepoRows = scopedRepos.length
-    ? `<div class="dash-repo-list">` +
-      scopedRepos
-        .map((r) => {
-          const href = repoHref(r.owner, r.name);
-          return (
-            `<a class="dash-repo-item" href="${href}">` +
-            `<span class="dash-repo-name">${gitIcon(r.private ? "lock" : "repo", 14)}<span><span class="mute">${e(r.owner)}/</span><b>${e(r.name)}</b></span></span>` +
-            `</a>`
-          );
-        })
-        .join("") +
-      `</div>`
-    : '<div class="gbox-body empty">No matching repositories.</div>';
-
-  const orgRows = snap.orgs.length
-    ? `<div class="dash-repo-list">` +
-      snap.orgs
-        .map((o) => {
-          const count = repos.filter((r) => rootOwnerOf(r.owner).toLowerCase() === o.name.toLowerCase()).length;
-          return (
-            `<a class="dash-repo-item" href="/orgs/${encodeURIComponent(o.name)}">` +
-            `<span class="dash-repo-name">${gitIcon("org", 14)}<span>${e(o.name)}</span></span>` +
-            `<span class="mute" style="font-size:var(--site-font-tiny)">${count}</span>` +
-            `</a>`
-          );
-        })
-        .join("") +
-      `</div>`
-    : '<div class="gbox-body empty">No organizations yet.</div>';
-
-  const rightCol =
-    `<div class="dash-side">` +
-    `<div class="gbox">` +
-    `<div class="gbox-head">` +
-    `<span class="inline-actions" style="gap:6px"><span>Repositories</span> <span class="tab-count">${repos.length}</span></span>` +
-    (ctx.identity.user
-      ? `<a class="blob-icon-btn" href="/explore/repos?new=1" title="New Repository" aria-label="New Repository">${gitIcon("plus", 15)}</a>`
-      : "") +
-    `</div>` +
-    `<div class="gbox-body" style="gap:8px;padding:10px 12px 0;border-bottom:1px solid var(--line)">` +
-    `<div class="toolbar" style="margin:0">` +
-    `<form method="get" action="/" class="joined">` +
-    `<input name="q" value="${e(filter.q)}" placeholder="Search repos...">` +
-    (filter.scope !== "all" ? `<input type="hidden" name="scope" value="${e(filter.scope)}">` : "") +
-    `<button class="ghost" aria-label="Search">${gitIcon("search", 14)}</button>` +
-    `</form>` +
-    `</div>` +
-    `<div class="dash-scope-tabs">${scopeTabs}</div>` +
-    `</div>` +
-    compactRepoRows +
-    `</div>` +
-    `<div class="gbox">` +
-    `<div class="gbox-head">` +
-    `<span class="inline-actions" style="gap:6px"><span>Organizations</span> <span class="tab-count">${snap.orgs.length}</span></span>` +
-    `<a class="blob-icon-btn" href="/orgs?new=1" title="New Organization" aria-label="New Organization">${gitIcon("plus", 15)}</a>` +
-    `</div>` +
-    orgRows +
-    `</div>` +
-    `</div>`;
-
-  return layout(ctx, {
-    title: "dashboard",
-    active: "dash",
-    body: `<div class="dash-grid">${leftCol}${rightCol}</div>`,
-  });
-}
-
 /* Explore Repositories (/explore/repos). */
 export function renderExplorePage(
   ctx: ViewContext,
@@ -1288,16 +1167,17 @@ export function renderOrgDetailPage(
   });
 }
 
-/* User Profile (/u/:username) with Radicle DID copy row and 2-column layout. */
+/* User Profile (/ or /u/:username) with Radicle DID copy row and 2-column layout. */
 export function renderUserProfilePage(
   ctx: ViewContext,
   snap: GitSnapshot,
   user: GitUser,
   tab: "repos" | "activity" | "stars" = "repos",
   activeFolder = "",
+  opts: { baseHref?: string; activeNav?: string } = {},
 ): string {
   const e = escapeHtml;
-  const profileHref = `/u/${encodeURIComponent(user.username)}`;
+  const profileHref = opts.baseHref ?? `/u/${encodeURIComponent(user.username)}`;
   const allVisible = visibleRepos(snap, ctx.identity.user);
   const userRepos = allVisible
     .filter((r) => rootOwnerOf(r.owner).toLowerCase() === user.username.toLowerCase())
@@ -1393,7 +1273,7 @@ export function renderUserProfilePage(
 
   return layout(ctx, {
     title: activeFolder ? `${user.username}/${activeFolder}` : user.username,
-    active: "",
+    active: opts.activeNav ?? "",
     body: `<div class="profile-layout"><div class="profile-rail">${sidebar}${leftTreeHtml}</div><div class="profile-main">${profileTabs}${mainContent}</div></div>`,
   });
 }

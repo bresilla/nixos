@@ -57,14 +57,14 @@ async function postForm(
 }
 
 describe("apps/git routes", () => {
-  test("renders Gitea-authentic dashboard, explore, code, books, wiki, issues, patches, releases, mirrors, radicle, settings, and admin", async () => {
+  test("renders profile home, explore, code, books, wiki, issues, patches, releases, mirrors, radicle, settings, and admin", async () => {
     const { fetch } = makeApp();
 
-    const dash = await getSession(fetch, "/");
-    expect(dash.res.status).toBe(200);
-    expect(dash.html).toContain("<title>dashboard · git</title>");
-    expect(dash.html).toContain("bresilla/warp");
-    expect(dash.html).toContain("diverged");
+    const home = await getSession(fetch, "/");
+    expect(home.res.status).toBe(200);
+    expect(home.html).toContain("<title>bresilla · git</title>");
+    expect(home.html).toContain("bresilla/warp");
+    expect(home.html).toContain("z6MkrLMM");
 
     const explore = await getSession(fetch, "/explore/repos");
     expect(explore.res.status).toBe(200);
@@ -341,16 +341,16 @@ describe("apps/git routes", () => {
     expect(repoHome.html).toContain('class="addfile-pop"');
     const bodyHtml = repoHome.html.split("<body>")[1] ?? repoHome.html;
     const navMatch = /<nav id="site-sections"[^>]*>([\s\S]*?)<\/nav>/.exec(bodyHtml);
-    expect(navMatch?.[1]).toContain(">Dashboard</a>");
+    expect(navMatch?.[1]).toContain(">Profile</a>");
     expect(navMatch?.[1]).toContain(">Issues</a>");
     expect(navMatch?.[1]).toContain(">Patches</a>");
     expect(navMatch?.[1]).toContain(">Explore</a>");
+    expect(navMatch?.[1]).not.toContain(">Dashboard</a>");
     expect(navMatch?.[1]).not.toContain(">Orgs</a>");
-    expect(navMatch?.[1]).not.toContain(">Profile</a>");
     expect(navMatch?.[1]).not.toContain(">Settings</a>");
     expect(navMatch?.[1]).not.toContain(">Admin</a>");
-    expect(repoHome.html).toContain('href="/u/bresilla"');
-    expect(repoHome.html).toContain(">Your Profile</span>");
+    expect(repoHome.html).not.toContain(">Your Profile</span>");
+    expect(repoHome.html).toContain('href="/?tab=stars"');
     expect(repoHome.html).toContain('href="/-/settings"');
     expect(repoHome.html).toContain('href="/-/admin"');
     expect(repoHome.html).toContain(">Site Administration</span>");

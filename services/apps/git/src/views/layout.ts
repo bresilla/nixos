@@ -702,7 +702,7 @@ function navFor(user: string | null): NavLink[] {
     return [["explore", "/explore/repos", "Explore"]];
   }
   return [
-    ["dash", "/", "Dashboard"],
+    ["profile", "/", "Profile"],
     ["issues", "/issues", "Issues"],
     ["pulls", "/pulls", "Patches"],
     ["explore", "/explore/repos", "Explore"],
@@ -721,12 +721,10 @@ function accountCreateMenu(): string {
   );
 }
 
-function accountUserMenu(user: string, isAdmin: boolean): string {
-  const encUser = encodeURIComponent(user);
+function accountUserMenu(_user: string, isAdmin: boolean): string {
   return (
     `<hr class="acct-sep">` +
-    `<a class="item" href="/u/${encUser}">${gitIcon("user", 14)}<span>Your Profile</span></a>` +
-    `<a class="item" href="/u/${encUser}?tab=stars">${gitIcon("star", 14)}<span>Your Starred</span></a>` +
+    `<a class="item" href="/?tab=stars">${gitIcon("star", 14)}<span>Your Starred</span></a>` +
     `<a class="item" href="/-/settings">${gitIcon("settings", 14)}<span>Settings</span></a>` +
     (isAdmin
       ? `<a class="item" href="/-/admin">${gitIcon("shield", 14)}<span>Site Administration</span></a>`

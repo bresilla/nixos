@@ -244,7 +244,6 @@ in {
       enable = true;
       globalConfig = "auto_https disable_redirects";
       virtualHosts = {
-        "http://:80".extraConfig = routes;
         "${cfg.domain}:443".extraConfig = ''
           ${tlsBlock}
           ${routes}

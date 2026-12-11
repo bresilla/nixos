@@ -5,7 +5,6 @@ let
   uid = 3001;
   hostAddress = "10.231.1.1";
   address = "10.231.1.2";
-  netbird = config.bresilla.server.overlay.address;
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
@@ -23,34 +22,6 @@ in {
 
     bresilla.server.overlay.sites."bank.bresilla.com" = "${address}:443";
     bresilla.server.overlay.sites."cache.bresilla.com" = "${address}:443";
-
-    networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 8080 ];
-    systemd.sockets.bank-netbird = {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${netbird}:8080" ];
-      socketConfig.FreeBind = true;
-    };
-    systemd.services.bank-netbird = {
-      requires = [ "container@bank.service" ];
-      after = [ "container@bank.service" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:8083";
-        DynamicUser = true;
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        CapabilityBoundingSet = "";
-      };
-    };
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-bank" ]; };
     bresilla.server.containerNet.bank = { host = hostAddress; local = address; };

@@ -26,10 +26,10 @@ Every web service on hive is reached only over NetBird (`services/overlay.nix`,
 | Container | IP | Domain | Role |
 | --- | --- | --- | --- |
 | `veco` | `10.231.0.2` | `veco.bresilla.com` | Git forge, Radicle node, SSH mirroring (port 2222 on NetBird) |
-| `bank` | `10.231.1.2` | `bank.bresilla.com` | Binary cache & pins API (direct NetBird on `:8080`, `cache.bresilla.com` alias) |
+| `bank` | `10.231.1.2` | `bank.bresilla.com` | Binary cache & pins API (`cache.bresilla.com` alias) |
 | `cast` | `10.231.2.2` | `cast.bresilla.com` | CI builder & queue manager |
 | `gate` | `10.231.3.2` | `gate.bresilla.com` | Identity provider, embedded Kanidm, OIDC & PQ JWS (`sudo gate-enroll <name>`) |
-| `silo` | `10.231.4.2` | `silo.bresilla.com` | S3 object storage & web UI (direct NetBird on `:9000`) |
+| `silo` | `10.231.4.2` | `silo.bresilla.com` | S3 object storage & web UI |
 | `warp` | `10.231.5.2` | `warp.bresilla.com` | Warp control plane & web UI |
 | `cert` | `10.231.6.2` | `cert.bresilla.com` | Internal `step-ca` ACME PKI on `:8443` |
 | `info` | `10.231.8.2` | `info.bresilla.com` | Hive/nest health, telemetry & dump targets |

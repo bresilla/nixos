@@ -112,7 +112,7 @@ export function renderBucketsPage(
 
   const bandHtml = band(assets, "Buckets", "box", { summary });
   const endpointUrl = ctx.origin || "https://silo.bresilla.com";
-  const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code> <span>·</span> <span>Direct NetBird:</span> <code>http://hive.netbird:9000</code></div>`;
+  const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code></div>`;
   const toolbar = `<div class=tb><form method=get action="/" class=joined><input name=q value="${e(query)}" placeholder="Filter buckets…"><button class=ghost>Filter</button></form></div>`;
   const createForm = ctx.isAdmin
     ? reveal(

@@ -6,7 +6,6 @@ let
   hostAddress = "10.231.4.1";
   address = "10.231.4.2";
   domain = "silo.bresilla.com";
-  netbird = config.bresilla.server.overlay.address;
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
@@ -46,34 +45,6 @@ in {
     };
 
     bresilla.server.overlay.sites.${domain} = "${address}:443";
-
-    networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 9000 ];
-    systemd.sockets.silo-netbird = {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${netbird}:9000" ];
-      socketConfig.FreeBind = true;
-    };
-    systemd.services.silo-netbird = {
-      requires = [ "container@silo.service" ];
-      after = [ "container@silo.service" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:80";
-        DynamicUser = true;
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        CapabilityBoundingSet = "";
-      };
-    };
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-silo" ]; };
     bresilla.server.containerNet.silo = { host = hostAddress; local = address; };

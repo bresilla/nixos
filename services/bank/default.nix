@@ -316,17 +316,6 @@ in {
           ${routes}
         '';
         "http://:8080".extraConfig = routes;
-        "http://:8083".extraConfig = ''
-          handle /-/* {
-            respond 404
-          }
-          handle /oauth2/* {
-            respond 404
-          }
-          handle {
-            reverse_proxy 127.0.0.1:8081
-          }
-        '';
       } // lib.optionalAttrs (cfg.alias != null) {
         "${cfg.alias}:443".extraConfig = ''
           ${tlsBlock}

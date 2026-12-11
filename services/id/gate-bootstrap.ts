@@ -154,7 +154,6 @@ async function main(): Promise<void> {
     attrs: { displayname: [cfg.admin.displayName], mail: [cfg.admin.mail] },
   });
 
-  await api(cfg.gateUrl, idmToken, "POST", "/v1/group/idm_all_persons/_attr/class", ["account_policy"], [200, 400, 409]);
   await api(cfg.gateUrl, idmToken, "PUT", "/v1/group/idm_all_persons/_attr/credential_type_minimum", ["passkey"]);
 
   const groupNames = new Set<string>();

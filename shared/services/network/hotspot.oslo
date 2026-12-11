@@ -1,70 +1,160 @@
 #!@oslo@
 # @describe A Wi-Fi hotspot sharing this machine's internet; its own Wi-Fi stays connected.
-#   Settings given to `hotspot up` are kept for the next time.
+#   Settings given to `hotspot up` are kept for the next time. `hotspot` alone shows its status.
 
 PATH=@path@:$PATH
 root=/run/current-system/sw/bin/hotspot-root
 
-# @cmd Start the hotspot (or restart it with new settings)
-# @option -n --name <SSID>          the network's name; the hostname the first time
-# @option -p --password <PASS>      8 to 63 characters; asked for when none is kept
-# @option -s --security <SEC>       wpa2 (default), wpa1+2 or open
-# @option -b --band <GHZ>           2.4 (default) or 5
-# @option -c --channel <N>          a fixed channel; empty (-c '') follows the Wi-Fi's own
-# @flag --hidden                    do not broadcast the name
-# @flag --visible                   broadcast the name again
-# @flag --isolate                   clients cannot reach each other
-# @flag --no-isolate                clients can reach each other again
-# @flag --ask-password              type a new password
-# @flag --qr                        show a QR code to join with, once up
+# Colours only on a terminal, and never with NO_COLOR.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' D=$'\e[2m' B=$'\e[1m' C=$'\e[36m' N=$'\e[0m'
+else
+  G= Y= R= D= B= C= N=
+fi
+
+# jq helpers: durations, byte counts, signal bars, and the band of a frequency.
+JQ_LIB='
+def dur: if . < 60 then "\(.)s" elif . < 3600 then "\(./60|floor)m"
+  elif . < 86400 then "\(./3600|floor)h \((.%3600)/60|floor)m" else "\(./86400|floor)d \((.%86400)/3600|floor)h" end;
+def bytes: if . < 1024 then "\(.)B" elif . < 1048576 then "\(./1024*10|floor/10)K"
+  elif . < 1073741824 then "\(./1048576*10|floor/10)M" else "\(./1073741824*10|floor/10)G" end;
+def bars: if . == null then "    " elif . >= -55 then "▂▄▆█" elif . >= -67 then "▂▄▆ " elif . >= -75 then "▂▄  " else "▂   " end;
+def ghz: if . >= 5000 then "5 GHz" else "2.4 GHz" end;
+def sec: {wpa2: "WPA2", "wpa1+2": "WPA1+2", open: "open"}[.] // .;
+'
+
+# Draws the status JSON.
+draw() {
+  local json=$1 now
+  now=$(date +%s)
+  printf '%s\n' "$json" | jq -r --argjson now "$now" \
+    --arg G "$G" --arg Y "$Y" --arg R "$R" --arg D "$D" --arg B "$B" --arg C "$C" --arg N "$N" \
+    "$JQ_LIB"'
+    def row($k; $v): "  \($D)\($k | . + "         " | .[0:9])\($N)\($v)";
+    . as $s
+    | (if .up then "\($G)●\($N) \($B)hotspot\($N) \($G)up\($N)    \($B)\(.name)\($N)"
+       else "\($D)○\($N) \($B)hotspot\($N) \($D)down\($N)  \(.name // "")" end),
+      row("wifi"; [ (.security | sec) + (if .security != "open" and (.password | not) then " \($R)(no password)\($N)" else "" end),
+                    (if .up and .live.freq then "\(.live.freq | ghz) channel \(.live.channel)"
+                     elif .band == "auto" then "band follows \(.card)" else "\(.band) GHz" end),
+                    (if .hidden then "hidden" else empty end),
+                    (if .isolate then "clients isolated" else empty end) ] | join("  ·  ")),
+      row("card"; "\(.card)" + (if .wifi then "  \($D)on \(.wifi.ssid), \(.wifi.freq | ghz)\($N)" else "  \($D)no Wi-Fi of its own\($N)" end)),
+      (if .up then
+         row("network"; "\(.subnet)  →  internet via \(.live.uplink // "nothing" | if . == "" then "nothing" else . end)"),
+         row("up for"; (if .live.since > 0 then ($now - .live.since | dur) else "?" end)),
+         row("clients"; "\(.clients | length)"),
+         (.clients | sort_by(.ip == null, .ip) | .[] |
+           "    \($C)\(.host // "?" | . + "                " | .[0:16])\($N) \(.ip // "no address yet" | . + "               " | .[0:15]) \($D)\(.mac)\($N)  \(.signal | bars) \(.signal // "?") dBm  \($D)\(.connected | dur)  ↓\(.tx | bytes) ↑\(.rx | bytes)\($N)")
+       else
+         "  \($D)→ hotspot up\($N)"
+       end)'
+}
+
+# Runs one command on the root side.
+r() { sudo -n "$root" "$@"; }
+
+# @cmd Start the hotspot, or restart it with new settings
+# @option -n --name <SSID>       the network's name; the hostname the first time
+# @option -p --password <PASS>   8 to 63 characters; asked for when none is kept
+# @option -s --security <SEC>    wpa2 (default), wpa1+2 or open
+# @option -b --band <GHZ>        2.4, 5, or auto (default): the card's current channel
+# @option -c --channel <N>       a fixed channel, for a card without Wi-Fi of its own
+# @option --card <IFACE>         the Wi-Fi card, e.g. a USB one (wlan1)
+# @flag --hidden                 do not broadcast the name
+# @flag --visible                broadcast the name again
+# @flag --isolate                clients cannot reach each other
+# @flag --no-isolate             clients can reach each other again
+# @flag --ask-password           type a new password
+# @flag --qr                     show a QR code to join with, once up
 up() {
   local -a set=()
   [ -n "${argc_name:-}" ] && set+=("name=$argc_name")
   [ -n "${argc_security:-}" ] && set+=("security=$argc_security")
   [ -n "${argc_band:-}" ] && set+=("band=$argc_band")
   [ -n "${argc_channel+x}" ] && set+=("channel=$argc_channel")
+  [ -n "${argc_card:-}" ] && set+=("card=$argc_card")
   [ -n "${argc_hidden:-}" ] && set+=("hidden=1")
   [ -n "${argc_visible:-}" ] && set+=("hidden=0")
   [ -n "${argc_isolate:-}" ] && set+=("isolate=1")
   [ -n "${argc_no_isolate:-}" ] && set+=("isolate=0")
   [ -n "${argc_password:-}" ] && set+=("password=$argc_password")
-  [ ${#set[@]} -eq 0 ] || printf '%s\n' "${set[@]}" | sudo -n "$root" set || return
+  [ ${#set[@]} -eq 0 ] || printf '%s\n' "${set[@]}" | r set || return
 
   local ready=0
-  sudo -n "$root" ready || ready=$?
+  r ready || ready=$?
   if [ "$ready" = 2 ]; then
-    printf 'name=%s\nsecurity=wpa2\nband=2.4\n' "$(uname -n)" | sudo -n "$root" set || return
-    sudo -n "$root" ready || ready=$?
+    printf 'name=%s\n' "$(uname -n)" | r set || return
+    r ready || ready=$?
   fi
   if [ "$ready" = 3 ] || [ -n "${argc_ask_password:-}" ]; then
     local pass
     read -rsp "hotspot password (8 to 63 characters): " pass; echo
-    printf 'password=%s\n' "$pass" | sudo -n "$root" set || return
+    printf 'password=%s\n' "$pass" | r set || return
   fi
 
-  sudo -n "$root" up || return
-  [ -z "${argc_qr:-}" ] || qr
+  r check || return
+  printf '%sstarting…%s\r' "$D" "$N"
+  r up || return
+  printf '\e[K'
+  draw "$(r status)"
+  [ -z "${argc_qr:-}" ] || { echo; qr; }
 }
 
 # @cmd Stop the hotspot
 down() {
-  exec sudo -n "$root" down
+  local n
+  n=$(r status | jq '.clients | length')
+  r down || return
+  echo "${D}○${N} ${B}hotspot${N} ${D}down${N}$([ "${n:-0}" -gt 0 ] && echo "  ($n client$([ "$n" -gt 1 ] && echo s) dropped)")"
 }
 
-# @cmd Whether it is up, and its settings (also `hotspot` alone)
+# @cmd Whether it is up, its settings and who is connected (also `hotspot` alone)
+# @flag --json       the status as JSON
+# @flag -w --watch   redraw every two seconds
 status() {
-  sudo -n "$root" status
-  sudo -n "$root" show | sed 's/^/  /'
+  local json
+  if [ -n "${argc_json:-}" ]; then
+    exec sudo -n "$root" status
+  fi
+  if [ -n "${argc_watch:-}" ]; then
+    while json=$(r status); do
+      printf '\e[H\e[2J%s%s%s\n\n' "$D" "$(date +%T)" "$N"
+      draw "$json"
+      sleep 2
+    done
+    return
+  fi
+  json=$(r status) || return
+  draw "$json"
 }
 
 # @cmd The devices connected to it
+# @flag --json  as JSON
 clients() {
-  exec sudo -n "$root" clients
+  local json
+  json=$(r status) || return
+  if [ -n "${argc_json:-}" ]; then
+    printf '%s\n' "$json" | jq .clients
+    return
+  fi
+  printf '%s\n' "$json" | jq -r "$JQ_LIB"'.clients | sort_by(.ip == null, .ip) | .[] |
+    [.host // "?", .ip // "-", .mac, "\(.signal | bars) \(.signal // "?") dBm", (.connected | dur), "↓\(.tx | bytes) ↑\(.rx | bytes)"] | @tsv' |
+    column -t -s $'\t' -N NAME,IP,MAC,SIGNAL,FOR,TRAFFIC 2>/dev/null || true
 }
 
-# @cmd A QR code a phone's camera joins with
+# @cmd A QR code to join with, and the name and password under it
 qr() {
-  sudo -n "$root" qr | qrencode -t ansiutf8
+  local json
+  json=$(r status) || return
+  r qr | qrencode -t ansiutf8 -m 2
+  printf '%s\n' "$json" | jq -r --arg p "$(r password)" --arg B "$B" --arg N "$N" \
+    '"  \($B)\(.name)\($N)" + (if .security == "open" then "  (open)" else "  ·  password \($B)\($p)\($N)" end)'
+}
+
+# @cmd Check whether it can start with the kept settings, without starting it
+check() {
+  r check && echo "${G}✓${N} ready to start"
 }
 
 # @cmd The hotspot's recent log

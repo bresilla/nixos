@@ -178,28 +178,56 @@ let
         # For the user, through the service, so it stays the one place that connects.
         connect) systemctl restart tunnel-mullvad ;;
         disconnect) systemctl stop tunnel-mullvad ;;
+        # Every tunnel as a JSON array; the user's side draws it.
         status)
+          now=$(date +%s)
+          out='[]'
+          add() { out=$(jq -c --argjson o "$1" '. + [$o]' <<< "$out"); }
+          procs() { ip netns pids "$1" 2>/dev/null | wc -l; }
+          since() {
+            local t; t=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value "$1" 2>/dev/null)
+            t=''${t#@}; echo "''${t:-0}"
+          }
+          dns() { awk '/^nameserver/{print $2}' "$1" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))'; }
           ${lib.optionalString cfg.mullvad.enable ''
+            loc=$(cat ${state}/location 2>/dev/null || echo any)
             if [ -s ${state}/relay ] && [ -e /run/netns/mullvad ]; then
-              shake=$(ip netns exec mullvad wg show wg-mullvad latest-handshakes | cut -f2)
-              echo "mullvad  up    $(cat ${state}/relay)  $(jq -r .ipv4_address ${state}/device.json)  handshake $(( $(date +%s) - ''${shake:-0} ))s ago"
-            elif [ -s ${state}/device.json ]; then echo "mullvad  down  at $(cat ${state}/location 2>/dev/null || echo any)"
-            else echo "mullvad  not logged in: tunnel mullvad --login"; fi
+              shake=$(ip netns exec mullvad wg show wg-mullvad latest-handshakes 2>/dev/null | cut -f2)
+              hs=-1; [ "''${shake:-0}" -gt 0 ] && hs=$(( now - shake ))
+              add "$(jq -nc --arg relay "$(cat ${state}/relay)" --arg ip "$(jq -r .ipv4_address ${state}/device.json)" \
+                --arg loc "$loc" --argjson hs "$hs" --argjson procs "$(procs mullvad)" --argjson since "$(since tunnel-mullvad)" \
+                '{name: "mullvad", state: (if $hs < 0 or $hs > 180 then "stale" else "up" end), exit: $relay, location: $loc,
+                  ip: $ip, handshake: $hs, procs: $procs, since: $since}')"
+            elif [ -s ${state}/device.json ]; then
+              add "$(jq -nc --arg loc "$loc" '{name: "mullvad", state: "down", location: $loc}')"
+            else add '{"name":"mullvad","state":"logged-out"}'; fi
           ''}
           ${lib.optionalString cfg.tor.enable ''
-            echo "tor      $(systemctl is-active tor)  $(systemctl is-active tunnel-tor >/dev/null && echo "namespace up" || echo "namespace down")"
+            if systemctl is-active -q tor && systemctl is-active -q tunnel-tor; then
+              add "$(jq -nc --argjson procs "$(procs tor)" --argjson since "$(since tor)" \
+                '{name: "tor", state: "up", exit: "tor network", procs: $procs, since: $since}')"
+            else add "$(jq -nc --arg s "$(systemctl is-active tor)" '{name: "tor", state: "down", service: $s}')"; fi
           ''}
           ${lib.optionalString cfg.uni.enable ''
+            gw=$(sed -n 's/^host *= *//p' ${uniState}/config 2>/dev/null || true)
             if ip -n uni -4 -o addr show dev ppp0 2>/dev/null | grep -q inet; then
-              echo "uni      up    $(sed -n 's/^host *= *//p' ${uniState}/config)  $(ip -n uni -4 -o addr show dev ppp0 | awk '{print $4}')  dns $(awk '/^nameserver/{print $2}' ${uniRun}/resolv.conf | xargs)"
-            elif [ -s ${uniState}/config ]; then echo "uni      down  $(systemctl is-active tunnel-uni-vpn)"
-            else echo "uni      not logged in: tunnel uni --login"; fi
+              add "$(jq -nc --arg gw "$gw" --arg ip "$(ip -n uni -4 -o addr show dev ppp0 | awk '{print $4}')" \
+                --argjson dns "$(dns ${uniRun}/resolv.conf)" --argjson procs "$(procs uni)" --argjson since "$(since tunnel-uni-vpn)" \
+                --argjson sso ${lib.boolToString cfg.uni.sso} \
+                '{name: "uni", state: "up", exit: $gw, ip: $ip, dns: $dns, procs: $procs, since: $since, sso: $sso}')"
+            elif [ -s ${uniState}/config ]; then
+              add "$(jq -nc --arg gw "$gw" --arg s "$(systemctl is-active tunnel-uni-vpn)" --argjson sso ${lib.boolToString cfg.uni.sso} \
+                '{name: "uni", state: "down", exit: $gw, service: $s, sso: $sso}')"
+            else add '{"name":"uni","state":"logged-out"}'; fi
           ''}
           ${lib.optionalString cfg.teleport.enable ''
             if ip -o route show table ${teleportTable} default | grep -q wgwfm; then
-              echo "teleport up    $(ip -o route show table ${teleportTable} default | awk '{print $3}')  dns $(awk '/^nameserver/{print $2}' ${teleportRun}/resolv.conf | xargs)"
-            else echo "teleport down"; fi
+              add "$(jq -nc --arg ep "$(ip -o route show table ${teleportTable} default | awk '{print $3}')" \
+                --argjson dns "$(dns ${teleportRun}/resolv.conf)" --argjson procs "$(procs teleport)" \
+                '{name: "teleport", state: "up", exit: $ep, dns: $dns, procs: $procs}')"
+            else add '{"name":"teleport","state":"down"}'; fi
           ''}
+          jq . <<< "$out"
           ;;
         teleport)
           case ''${1:-} in
@@ -310,7 +338,7 @@ let
     destination = "/bin/tunnel";
     text = builtins.replaceStrings [ "@oslo@" "@path@" "@webview@" ] [
       "${termworks.oslo.packages.${pkgs.stdenv.hostPlatform.system}.oslo}/bin/oslo"
-      (lib.makeBinPath [ pkgs.coreutils pkgs.gnused ])
+      (lib.makeBinPath [ pkgs.coreutils pkgs.gnused pkgs.gawk pkgs.jq ])
       (lib.optionalString (cfg.uni.enable && cfg.uni.sso) "${pkgs.openfortivpn-webview}/bin/openfortivpn-webview")
     ] (builtins.readFile ./tunnel.oslo);
   };

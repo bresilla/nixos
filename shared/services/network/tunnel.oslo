@@ -19,9 +19,85 @@ enter() {
   exec sudo -n "$root" enter "$name" "$envf" "$@"
 }
 
+# Colours only on a terminal, and never with NO_COLOR.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' D=$'\e[2m' B=$'\e[1m' C=$'\e[36m' N=$'\e[0m'
+else
+  G= Y= R= D= B= C= N=
+fi
+
+# jq helpers: durations and the detail line of one tunnel.
+JQ_LIB='
+def dur: if . < 60 then "\(.)s" elif . < 3600 then "\(./60|floor)m"
+  elif . < 86400 then "\(./3600|floor)h \((.%3600)/60|floor)m" else "\(./86400|floor)d \((.%86400)/3600|floor)h" end;
+def detail($now): [
+  (.exit // empty),
+  (.ip // empty),
+  (if .dns and (.dns|length) > 0 then "dns " + (.dns|join(" ")) else empty end),
+  (if .handshake and .handshake >= 0 then "handshake \(.handshake|dur) ago" elif .handshake then "no handshake" else empty end),
+  (if .since and .since > 0 and .state != "down" then "up \($now - .since|dur)" else empty end),
+  (if .procs and .procs > 0 then "\(.procs) running" else empty end),
+  (if .state == "down" and .location then "at \(.location)" else empty end)
+] | join("  ·  ");
+'
+
+# What to type next, for a tunnel that is not up.
+hint() {
+  case "$1:$2" in
+    *:logged-out) echo "tunnel $1 --login" ;;
+    tor:down) echo "systemctl start tor" ;;
+    teleport:down) echo "tunnel teleport -c <console>" ;;
+    *:down|*:stale) echo "tunnel $1 --up" ;;
+  esac
+}
+
+# Draws the tunnels: one line each, the uni drives under uni.
+draw() {
+  local json=$1 now name state detail mark colour tip drives
+  now=$(date +%s)
+  printf '%s\n' "$json" | jq -r --argjson now "$now" "$JQ_LIB"'.[] | [.name, .state, detail($now)] | @tsv' |
+  while IFS=$'\t' read -r name state detail; do
+    case "$state" in
+      up) mark=● colour=$G ;;
+      stale) mark=▲ colour=$Y ;;
+      down) mark=○ colour=$D ;;
+      *) mark=○ colour=$D state="logged out" ;;
+    esac
+    printf '%s%s%s %s%-9s%s %s%-10s%s %s\n' "$colour" "$mark" "$N" "$B" "$name" "$N" "$colour" "$state" "$N" "$detail"
+    tip=$(hint "$name" "${state/logged out/logged-out}")
+    [ -z "$tip" ] || [ "$state" = up ] || printf '            %s→ %s%s\n' "$D" "$tip" "$N"
+    if [ "$name" = uni ]; then
+      drives=$(systemctl --user list-units --plain --no-legend 'uni-mount-*.service' 2>/dev/null | awk '$3 == "active" {sub(/^uni-mount-/, "", $1); sub(/\.service$/, "", $1); print $1}' | xargs)
+      [ -z "$drives" ] || printf '            %sdrives %s%s\n' "$C" "$drives" "$N"
+    fi
+  done
+}
+
 # @cmd Status of every tunnel (also `tunnel` alone)
+# @flag --json       the status as JSON
+# @flag -w --watch   redraw every two seconds
 status() {
-  exec sudo -n "$root" status
+  local json
+  if [ -n "${argc_json:-}" ]; then
+    exec sudo -n "$root" status
+  fi
+  if [ -n "${argc_watch:-}" ]; then
+    while json=$(sudo -n "$root" status); do
+      printf '\e[H\e[2J%stunnels%s  %s%s%s\n\n' "$B" "$N" "$D" "$(date +%T)" "$N"
+      draw "$json"
+      sleep 2
+    done
+    return
+  fi
+  json=$(sudo -n "$root" status) || return
+  draw "$json"
+}
+
+# One tunnel's line, after it was changed.
+show() {
+  local json
+  json=$(sudo -n "$root" status) || return
+  draw "$(printf '%s\n' "$json" | jq -c --arg n "$1" 'map(select(.name == $n))')"
 }
 
 # @cmd Run a command through Mullvad, the tunnel's own device on your account
@@ -51,9 +127,9 @@ mullvad() {
   fi
   if [ -n "${argc_down:-}" ]; then
     [ ${#argc_cmd[@]} -eq 0 ] || { echo "--down leaves a command no network; drop one of them" >&2; return 1; }
-    exec sudo -n "$root" disconnect
+    sudo -n "$root" disconnect || return; show mullvad; return
   fi
-  [ -n "$acted" ] && [ ${#argc_cmd[@]} -eq 0 ] && return 0
+  [ -n "$acted" ] && [ ${#argc_cmd[@]} -eq 0 ] && { show mullvad; return 0; }
   enter mullvad "${argc_cmd[@]}"
 }
 
@@ -127,9 +203,9 @@ uni() {
   fi
   if [ -n "${argc_down:-}" ]; then
     [ ${#argc_cmd[@]} -eq 0 ] || { echo "--down leaves a command no network; drop one of them" >&2; return 1; }
-    exec sudo -n "$root" uni disconnect
+    sudo -n "$root" uni disconnect || return; show uni; return
   fi
-  [ -n "$acted" ] && [ ${#argc_cmd[@]} -eq 0 ] && return 0
+  [ -n "$acted" ] && [ ${#argc_cmd[@]} -eq 0 ] && { show uni; return 0; }
   enter uni "${argc_cmd[@]}"
 }
 

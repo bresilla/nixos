@@ -10,9 +10,10 @@ let
   iface = "hot0";
   gateway = "192.168.42.1";
 
-  # Reads one key from the settings file.
+  # Reads one key from the settings file; the card falls back to the configured one.
   getter = ''
-    get() { sed -n "s/^$1=//p" ${state}/settings 2>/dev/null | head -n1; }
+    get() { sed -n "s/^$1=//p" ${state}/settings 2>/dev/null | head -n1 || true; }
+    card() { local c; c=$(get card); echo "''${c:-${cfg.interface}}"; }
   '';
 
   # The service: the kept settings as lnxrouter's arguments.
@@ -20,13 +21,16 @@ let
     set -eu
     PATH=${lib.makeBinPath [ pkgs.gnused pkgs.coreutils ]}:$PATH
     ${getter}
-    set -- --ap ${cfg.interface} "$(get name)" --virt-name ${iface} -g ${gateway} --no-haveged
+    set -- --ap "$(card)" "$(get name)" --virt-name ${iface} -g ${gateway} --no-haveged
     case "$(get security)" in
       open) ;;
       wpa1+2) set -- "$@" -p "$(get password)" -w 1+2 ;;
       *) set -- "$@" -p "$(get password)" -w 2 ;;
     esac
-    [ "$(get band)" = 5 ] && set -- "$@" --freq-band 5
+    case "$(get band)" in
+      5) set -- "$@" --freq-band 5 ;;
+      2.4) set -- "$@" --freq-band 2.4 ;;
+    esac
     c=$(get channel); [ -z "$c" ] || set -- "$@" -c "$c"
     [ "$(get hidden)" = 1 ] && set -- "$@" --hidden
     [ "$(get isolate)" = 1 ] && set -- "$@" --isolate-clients
@@ -36,9 +40,63 @@ let
 
   root = pkgs.writeShellApplication {
     name = "hotspot-root";
-    runtimeInputs = with pkgs; [ coreutils gnused gnugrep systemd iproute2 linux-router ];
+    runtimeInputs = with pkgs; [ coreutils gnused gnugrep gawk findutils systemd iproute2 iw jq linux-router ];
     text = ''
       ${getter}
+      band() { awk -v f="$1" 'BEGIN { print (f >= 5000 ? "5" : "2.4") }'; }
+
+      # The card's own connection as "ssid<TAB>freq", empty when it has none.
+      link() {
+        iw dev "$1" link 2>/dev/null | awk '/^\s*SSID:/ {sub(/^\s*SSID: /, ""); s = $0} /freq:/ {f = int($2)} END {if (f) printf "%s\t%s\n", s, f}'
+      }
+
+      # Whether the card may start a network on that frequency.
+      transmits() {
+        local phy; phy=$(cat "/sys/class/net/$1/phy80211/name" 2>/dev/null) || return 0
+        ! iw phy "$phy" channels 2>/dev/null | awk -v f="$2" '
+          /^\s*\* [0-9]+ MHz/ { on = (int($2) == f) ; next }
+          on && /No IR|disabled/ { bad = 1 }
+          END { exit !bad }'
+      }
+
+      # Why the hotspot cannot start with these settings, if it cannot.
+      check() {
+        local c ssid freq want have ch
+        c=$(card)
+        [ -d "/sys/class/net/$c/wireless" ] || { echo "no Wi-Fi card $c: pick one with --card" >&2; return 1; }
+        IFS=$'\t' read -r ssid freq < <(link "$c") || true
+        [ -n "''${freq:-}" ] || return 0
+        ch=$(iw dev "$c" info 2>/dev/null | awk '/channel/ {print $2; exit}')
+        have=$(band "$freq")
+        want=$(get band)
+        if [ -n "$want" ] && [ "$want" != "$have" ]; then
+          echo "$c is on $ssid at $have GHz (channel $ch); the hotspot shares its channel, so it cannot be $want GHz." >&2
+          echo "  drop the band (-b auto), disconnect its Wi-Fi, or use another card (--card)" >&2
+          return 1
+        fi
+        if ! transmits "$c" "$freq"; then
+          echo "$c is on $ssid at $have GHz channel $ch, where this card may not start a network." >&2
+          echo "  disconnect its Wi-Fi (nmcli device disconnect $c), or use another card (--card)" >&2
+          return 1
+        fi
+      }
+
+      # Who is connected: the radio's stations joined with dnsmasq's leases.
+      clients() {
+        local leases stations
+        leases=$(find /dev/shm/lnxrouter_tmp -path "*lnxrouter.$(card).conf.*/dnsmasq.leases" -exec cat {} + 2>/dev/null || true)
+        stations=$(iw dev ${iface} station dump 2>/dev/null | awk '
+          /^Station/ { if (m) print m "\t" s "\t" t "\t" rx "\t" tx; m = $2; s = ""; t = ""; rx = 0; tx = 0 }
+          /signal:/ { s = $2 } /connected time:/ { t = $3 } /rx bytes:/ { rx = $3 } /tx bytes:/ { tx = $3 }
+          END { if (m) print m "\t" s "\t" t "\t" rx "\t" tx }')
+        jq -nc --arg st "$stations" --arg le "$leases" '
+          ($le | split("\n") | map(select(length > 0) | split(" ")
+            | {key: .[1], value: {ip: .[2], host: (if .[3] == "*" then null else .[3] end)}}) | from_entries) as $l
+          | $st | split("\n") | map(select(length > 0) | split("\t")
+            | {mac: .[0], signal: (.[1] | tonumber? // null), connected: (.[2] | tonumber? // 0),
+               rx: (.[3] | tonumber? // 0), tx: (.[4] | tonumber? // 0)} + ($l[.[0]] // {}))'
+      }
+
       cmd=''${1:-}; shift || true
       case "$cmd" in
         # key=value lines on stdin, each checked, merged into the kept settings.
@@ -50,40 +108,62 @@ let
               name) [ -n "$value" ] && [ "$(printf %s "$value" | wc -c)" -le 32 ] || { echo "a name is 1 to 32 bytes" >&2; exit 1; } ;;
               password) [[ "$value" =~ ^[[:print:]]{8,63}$ ]] || { echo "a password is 8 to 63 printable characters" >&2; exit 1; } ;;
               security) [[ "$value" =~ ^(wpa2|wpa1\+2|open)$ ]] || { echo "security is wpa2, wpa1+2 or open" >&2; exit 1; } ;;
-              band) [[ "$value" =~ ^(2\.4|5)$ ]] || { echo "the band is 2.4 or 5" >&2; exit 1; } ;;
+              band) [[ "$value" =~ ^(2\.4|5|auto)$ ]] || { echo "the band is 2.4, 5 or auto" >&2; exit 1; }
+                [ "$value" = auto ] && value= ;;
               channel) [[ "$value" =~ ^[0-9]{0,3}$ ]] || { echo "a channel is a number" >&2; exit 1; } ;;
+              card) [ -d "/sys/class/net/$value/wireless" ] || { echo "$value is not a Wi-Fi card" >&2; exit 1; } ;;
               hidden|isolate) [[ "$value" =~ ^[01]$ ]] || exit 1 ;;
               *) echo "no setting $key" >&2; exit 1 ;;
             esac
             grep -v "^$key=" ${state}/settings > ${state}/settings.new || true
-            printf '%s=%s\n' "$key" "$value" >> ${state}/settings.new
+            [ -z "$value" ] || printf '%s=%s\n' "$key" "$value" >> ${state}/settings.new
             mv ${state}/settings.new ${state}/settings
           done
           ;;
-        # The settings without the password.
-        show) grep -v '^password=' ${state}/settings 2>/dev/null || true ;;
-        # Whether a password is needed and kept.
+        # Exit 2 without a name, 3 without a needed password.
         ready)
           [ -n "$(get name)" ] || exit 2
           [ "$(get security)" = open ] || [ -n "$(get password)" ] || exit 3
           ;;
+        check) check ;;
         up)
+          check
           systemctl restart hotspot
-          for _ in $(seq 20); do
-            ip -4 -o addr show dev ${iface} 2>/dev/null | grep -q inet && { echo "hotspot up: $(get name)"; exit 0; }
+          for _ in $(seq 25); do
+            ip -4 -o addr show dev ${iface} 2>/dev/null | grep -q inet && exit 0
             systemctl is-active -q hotspot || break
             sleep 1
           done
-          echo "not up: hotspot log" >&2; exit 1
+          echo "the hotspot did not come up; its log:" >&2
+          journalctl -u hotspot -n 6 --no-pager -o cat | sed 's/^/  /' >&2
+          exit 1
           ;;
         down) systemctl stop hotspot ;;
+        # Everything about it as JSON; the password only as whether one is set.
         status)
-          if systemctl is-active -q hotspot; then
-            n=$(lnxrouter --lc ${iface} 2>/dev/null | grep -cE '([0-9a-f]{2}:){5}' || true)
-            echo "up    $(get name)  $(get security)  $(get band) GHz  ${gateway}/24  clients $n"
-          else echo "down  $(get name)"; fi
+          up=false ch=null freq=null uplink="" since=0 cl='[]'
+          if systemctl is-active -q hotspot && ip link show ${iface} >/dev/null 2>&1; then
+            up=true
+            read -r ch freq < <(iw dev ${iface} info 2>/dev/null | awk '/channel/ {print $2, int(substr($3, 2)); exit}') || true
+            uplink=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+            t=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value hotspot)
+            t=''${t#@}; since=''${t:-0}
+            cl=$(clients)
+          fi
+          IFS=$'\t' read -r lssid lfreq < <(link "$(card)") || true
+          jq -n --argjson up "$up" --arg name "$(get name)" --arg sec "$(get security)" --arg band "$(get band)" \
+            --arg chan "$(get channel)" --arg card "$(card)" --argjson ch "''${ch:-null}" --argjson freq "''${freq:-null}" \
+            --arg uplink "$uplink" --argjson since "$since" --argjson clients "$cl" \
+            --arg hidden "$(get hidden)" --arg isolate "$(get isolate)" --argjson pass "$([ -n "$(get password)" ] && echo true || echo false)" \
+            --arg lssid "''${lssid:-}" --arg lfreq "''${lfreq:-}" '
+            {up: $up, name: $name, security: (if $sec == "" then "wpa2" else $sec end), password: $pass,
+             band: (if $band == "" then "auto" else $band end), channel: (if $chan == "" then null else ($chan | tonumber) end),
+             card: $card, interface: "${iface}", gateway: "${gateway}", subnet: "${gateway}/24",
+             hidden: ($hidden == "1"), isolate: ($isolate == "1"),
+             live: (if $up then {channel: $ch, freq: $freq, uplink: $uplink, since: $since} else null end),
+             wifi: (if $lfreq == "" then null else {ssid: $lssid, freq: ($lfreq | tonumber)} end),
+             clients: $clients}'
           ;;
-        clients) exec lnxrouter --lc ${iface} ;;
         # The string a phone's camera joins with.
         qr)
           esc() { printf %s "$1" | sed 's/[\\;,:"]/\\&/g'; }
@@ -93,8 +173,9 @@ let
           [ "$(get hidden)" = 1 ] && printf 'H:true;'
           printf ';\n'
           ;;
-        log) exec journalctl -u hotspot -n "''${1:-40}" --no-pager ;;
-        *) echo "hotspot-root: set, show, ready, up, down, status, clients, qr or log" >&2; exit 1 ;;
+        password) get password ;;
+        log) exec journalctl -u hotspot -n "''${1:-40}" --no-pager -o short ;;
+        *) echo "hotspot-root: set, ready, check, up, down, status, qr, password or log" >&2; exit 1 ;;
       esac
     '';
   };
@@ -105,7 +186,7 @@ let
     destination = "/bin/hotspot";
     text = builtins.replaceStrings [ "@oslo@" "@path@" ] [
       "${termworks.oslo.packages.${pkgs.stdenv.hostPlatform.system}.oslo}/bin/oslo"
-      (lib.makeBinPath [ pkgs.coreutils pkgs.qrencode ])
+      (lib.makeBinPath [ pkgs.coreutils pkgs.qrencode pkgs.jq ])
     ] (builtins.readFile ./hotspot.oslo);
   };
 in
@@ -115,7 +196,7 @@ in
     interface = lib.mkOption {
       type = lib.types.str;
       default = "wlan0";
-      description = "The Wi-Fi card the hotspot shares; its own connection stays up.";
+      description = "The Wi-Fi card the hotspot uses unless --card picks another; its own connection stays up.";
     };
     country = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[A-Z]{2}");

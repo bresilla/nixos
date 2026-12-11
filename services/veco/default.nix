@@ -1,4 +1,4 @@
-# Container module for veco.bresilla.com: veco engine + Radicle node + Bun web UI.
+# Container module for veco.bresilla.com: unified veco engine (Git + embedded Radicle + russh mirror) + Bun web UI.
 { config, lib, pkgs, ... }:
 
 let
@@ -10,27 +10,23 @@ let
   gitWeb = import ../apps/veco/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
-    radicle = if cfg.radicle.enable then cfg.radicle.package else null;
   };
-  radicleSeeds = map (s: lib.last (lib.splitString "@" s))
-    (config.services.radicle.settings.node.connect or [ ]);
 in {
-  imports = [ ./radicle ];
-
   options.bresilla.services.veco = {
     domain = lib.mkOption { type = lib.types.str; };
     alias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     uid = lib.mkOption { type = lib.types.int; };
     proxy = lib.mkOption { type = lib.types.str; };
+    radicle = {
+      enable = lib.mkEnableOption "embedded Radicle P2P node inside veco";
+      alias = lib.mkOption { type = lib.types.str; default = "bresilla"; };
+      seeds = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+    };
     mirror = {
       enable = lib.mkEnableOption "mirroring repositories to and from remote git hosts";
-      agentSocket = lib.mkOption {
+      keyFile = lib.mkOption {
         type = lib.types.str;
-        default = "/run/git-mirror-agent/agent.sock";
-      };
-      uid = lib.mkOption {
-        type = lib.types.int;
-        default = 3010;
+        default = "${vecoStateDir}/mirror_ed25519";
       };
     };
     login = lib.mkOption {
@@ -65,8 +61,6 @@ in {
 
     users.users.git.uid = cfg.uid;
     users.groups.git.gid = cfg.uid;
-    users.groups.git-mirror = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid; };
-    users.groups.git-mirror-agent = lib.mkIf cfg.mirror.enable { gid = cfg.mirror.uid + 1; };
     environment.systemPackages = [ config.services.veco.package ];
 
     services.veco = {
@@ -92,18 +86,21 @@ in {
       };
       radicle = {
         enable = cfg.radicle.enable;
-        home = "/var/lib/radicle";
-        defaultSeeds = radicleSeeds;
+        nodeEnable = cfg.radicle.enable;
+        home = "${vecoStateDir}/radicle";
+        listen = [ "127.0.0.1:8776" ];
+        alias = cfg.radicle.alias;
+        defaultSeeds = cfg.radicle.seeds;
       };
       mirror = {
         enable = cfg.mirror.enable;
         intervalSecs = 300;
-        sshAuthSock = if cfg.mirror.enable then cfg.mirror.agentSocket else null;
+        sshKeyFile = if cfg.mirror.enable then cfg.mirror.keyFile else null;
         githubPort443 = true;
         allowPrivatePush = false;
       };
       ci = {
-        castUrl = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://cast.bresilla.com";
+        castUrl = "https://cast.bresilla.com";
         bankUrl = "https://bank.bresilla.com";
       };
     };
@@ -111,13 +108,12 @@ in {
     systemd.tmpfiles.rules = [ "d ${vecoStateDir} 0750 git git -" ];
 
     systemd.services.veco = {
-      path = [ pkgs.bash config.services.veco.package ] ++ lib.optional cfg.radicle.enable cfg.radicle.package;
+      path = [ pkgs.bash config.services.veco.package ];
       environment.VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
-      serviceConfig = {
-        SupplementaryGroups =
-          lib.optional cfg.mirror.enable "git-mirror-agent"
-          ++ lib.optional cfg.radicle.enable "radicle";
-        ReadOnlyPaths = lib.optional cfg.mirror.enable "/run/git-mirror-agent";
+      serviceConfig = lib.optionalAttrs cfg.mirror.enable {
+        ExecStartPre = [
+          "${pkgs.bash}/bin/bash -c '[ -s ${lib.escapeShellArg cfg.mirror.keyFile} ] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N \"\" -C veco@${cfg.domain} -f ${lib.escapeShellArg cfg.mirror.keyFile}'"
+        ];
       };
     };
 
@@ -134,8 +130,8 @@ in {
         GIT_DOMAIN = cfg.domain;
         GIT_ORIGIN = "https://${cfg.domain}";
         GIT_SSH_DOMAIN = cfg.domain;
-        GIT_CI_URL = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://cast.bresilla.com";
-        RADICLE_ALIAS = if cfg.radicle.enable then cfg.radicle.alias else "bresilla";
+        GIT_CI_URL = "https://cast.bresilla.com";
+        RADICLE_ALIAS = cfg.radicle.alias;
         NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;

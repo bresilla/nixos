@@ -1,27 +1,19 @@
-# Host module for veco.bresilla.com container, storage, overlay, and TPM agent.
+# Host module for veco.bresilla.com container, storage, and overlay.
 { config, lib, pkgs, veco, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.veco;
   uid = 3000;
-  idBase = config.bresilla.server.idBase;
   address = "10.231.0.2";
-  mirrorUid = 3010;
   overlay = { inherit (config.bresilla.server.overlay) address interface; };
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
-  imports = [ ./mirror/agent.nix ];
   options.bresilla.server.veco.enable = lib.mkEnableOption "veco, veco.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "veco" ];
-    bresilla.server.keep.veco = [
-      "/var/lib/nixos-containers/veco/var/lib/veco"
-      "/var/lib/nixos-containers/veco/var/lib/radicle-identity"
-    ];
+    bresilla.server.keep.veco = [ "/var/lib/nixos-containers/veco/var/lib/veco" ];
     bresilla.server.keepTo.veco = "${mnt}/git/config";
-
-    bresilla.services.gitMirrorAgent = { enable = true; gid = idBase + mirrorUid + 1; };
 
     bresilla.server.shares."git" = "git";
     systemd.services."container@veco".unitConfig.RequiresMountsFor = [ "${mnt}/git" ];
@@ -64,22 +56,12 @@ in {
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       bindMounts."/srv/veco" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
-      bindMounts."/run/git-mirror-agent" = { hostPath = "/run/git-mirror-agent"; isReadOnly = true; };
       config = {
         imports = [ ./. veco.nixosModules.veco ];
         networking.hosts = {
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
           "10.231.2.2" = [ "cast.bresilla.com" ];
         };
-        services.radicle.settings.node.connect = [
-          "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
-          "z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo@rosa.radicle.network:8776"
-          "z6MkuyPDChcwCruKGd2tw54FZo2HemY135JvTLzbVTvoWKJR@index.radicle.garden:8776"
-          "z6MkmXdBVkNiieUuEAgS6Td4qMzqP969tFfTpe3Lx79iS2Wf@seed.pipapo.org:8776"
-          "z6MkwfrBy9mKTfcVELcV4wc6zfN379FPMnAqsxnwt4j2TdQ2@radicle.jarg.io:8776"
-          "z6MkmvNrdsAihAGD4vz3wN7U8hy7SmZpBoDe28K1m3GFjkf2@seed.cielago.xyz:8776"
-          "z6MkiwJ4Y9Zuwx8oeTftuqQNdBDd9g6M8XCUoQXPz6bgkbQ7@seed.heptapod.dev:8776"
-        ];
         bresilla.services.veco = {
           domain = "veco.bresilla.com";
           alias = "git.bresilla.com";
@@ -88,16 +70,17 @@ in {
           radicle = {
             enable = true;
             alias = "bresilla";
-            backup = {
-              directory = "/srv/veco/backups";
-              recipients = config.bresilla.server.recipients;
-            };
-            bridge.ci = "https://cast.bresilla.com";
+            seeds = [
+              "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
+              "z6Mkmqogy2qEM2ummccUthFEaaHvyYmYBYh3dbe9W4ebScxo@rosa.radicle.network:8776"
+              "z6MkuyPDChcwCruKGd2tw54FZo2HemY135JvTLzbVTvoWKJR@index.radicle.garden:8776"
+              "z6MkmXdBVkNiieUuEAgS6Td4qMzqP969tFfTpe3Lx79iS2Wf@seed.pipapo.org:8776"
+              "z6MkwfrBy9mKTfcVELcV4wc6zfN379FPMnAqsxnwt4j2TdQ2@radicle.jarg.io:8776"
+              "z6MkmvNrdsAihAGD4vz3wN7U8hy7SmZpBoDe28K1m3GFjkf2@seed.cielago.xyz:8776"
+              "z6MkiwJ4Y9Zuwx8oeTftuqQNdBDd9g6M8XCUoQXPz6bgkbQ7@seed.heptapod.dev:8776"
+            ];
           };
-          mirror = {
-            enable = true;
-            uid = mirrorUid;
-          };
+          mirror.enable = true;
           login = {
             name = "gate";
             issuer = "https://gate.bresilla.com/oauth2/openid/veco";

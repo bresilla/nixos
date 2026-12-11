@@ -73,24 +73,10 @@ for u in cast-backup gate-backup silo-backup server-keep dump-hub; do
   printf "    %-26s %s\n" "$u" "$(systemctl show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp | cut -d= -f2- | tr '\n' ' ')"
 done
 
-# Radicle + veco in the veco container.
-if systemctl -M veco is-active veco >/dev/null 2>&1 || systemctl -M veco is-active radicle-node >/dev/null 2>&1; then
-  echo "== veco & radicle"
+# veco in the veco container.
+if systemctl -M veco is-active veco >/dev/null 2>&1; then
+  echo "== veco"
   timeout 60 nixos-container run veco -- bash -s <<'EOF'
-j() { journalctl -u "$1" --since "$2" -o cat --no-pager; }
 echo "  veco: $(systemctl is-active veco), veco-ui: $(systemctl is-active veco-ui)"
-if systemctl is-active radicle-node >/dev/null 2>&1; then
-  echo "  radicle-node: active, up since $(systemctl show radicle-node -p ActiveEnterTimestamp --value)"
-  echo "  peers in the last hour: $(j radicle-node -1h | grep -c '(Outbound)') outbound, $(j radicle-node -1h | grep -c '(Inbound)') inbound"
-fi
 EOF
-fi
-
-# Git mirror TPM agent on host.
-if systemctl cat git-mirror-agent >/dev/null 2>&1; then
-  echo "== git-mirror-agent"
-  echo "  agent: $(systemctl is-active git-mirror-agent), up since $(systemctl show git-mirror-agent -p ActiveEnterTimestamp --value)"
-  keys=$(SSH_AUTH_SOCK=/run/git-mirror-agent/agent.sock timeout 10 ssh-add -l 2>&1)
-  while IFS= read -r k; do echo "  key: $k"; done <<< "$keys"
-  echo "  socket: $(stat -c '%A %U:%G' /run/git-mirror-agent/agent.sock 2>&1)"
 fi

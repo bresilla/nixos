@@ -52,7 +52,5 @@ ceremonies. Every machine trusts the root through `shared/system/pki.nix`.
   that `info.bresilla.com` edits; nest's manager reads it and pushes nightly.
 - **keep** (`services/keep/`): every service secret, encrypted to the YubiKeys, into
   `/var/lib/server-keep` and each share's `config/`; `to-gopass.sh` syncs them into gopass.
-- **git-mirror-agent** (`services/veco/mirror/agent.nix`): TPM-backed ECDSA P-256 SSH
-  agent (`/run/git-mirror-agent`) shared read-only with the `veco` container.
 - **hive-check**: `sudo hive-check` inspects container isolation, store paths,
-  Radicle peering, and the TPM mirror agent.
+  and service health.

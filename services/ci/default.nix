@@ -80,6 +80,7 @@ in {
         publish = {
           bank-endpoint = cfg.cache;
           direct-endpoint = cfg.cache;
+          pin-endpoint = cfg.cache;
           default-cache = "packages";
           bank-token-file = "/run/credentials/cast.service/bank-token";
           pin-token-file = "/run/credentials/cast.service/pin-token";

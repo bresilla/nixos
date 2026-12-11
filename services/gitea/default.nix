@@ -113,8 +113,12 @@ in {
       wantedBy = [ "multi-user.target" ];
       before = [ "veco.service" ];
       path = [ pkgs.bun pkgs.gitMinimal pkgs.coreutils config.services.veco.package ];
-      environment = {
-        VECO_CONFIG = config.systemd.services.veco.environment.VECO_CONFIG;
+      environment = let
+        vecoConfig = config.systemd.services.veco.environment.VECO_SERVER_CONFIG
+          or config.systemd.services.veco.environment.VECO_CONFIG;
+      in {
+        VECO_SERVER_CONFIG = vecoConfig;
+        VECO_CONFIG = vecoConfig;
         VECO_REPOS_DIR = reposDir;
         VECO_STATE_DIR = vecoStateDir;
         GIT_SSH_DIR = "/var/lib/git-ssh";

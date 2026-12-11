@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { AuthConfig, Identity } from "./auth";
 import { resolveIdentity } from "./auth";
+import { createOidcHandler, loadOidcConfigFromEnv, type OidcConfig } from "./oidc";
 import { CliError } from "./runner";
 
 export type WebMode = "live" | "fixture";
@@ -14,6 +15,7 @@ export interface BaseConfig extends AuthConfig {
   port: number;
   siteUiDir: string;
   fixturesDir: string;
+  oidc?: OidcConfig | null;
 }
 
 export type AuditFn = (entry: Record<string, unknown>) => void;
@@ -57,6 +59,7 @@ export function loadBaseConfig(
     fixturesDir: env.FIXTURES_DIR || defaultFixturesDir,
     devUser: env.DEV_USER || null,
     devRoles,
+    oidc: mode === "live" ? loadOidcConfigFromEnv(site, env) : null,
   };
 }
 
@@ -181,6 +184,7 @@ export function createWebHandler(
 ): (req: Request) => Promise<Response> {
   const emitAudit: AuditFn =
     audit ?? ((entry) => console.log(JSON.stringify({ ts: new Date().toISOString(), site: cfg.site, ...entry })));
+  const oidc = cfg.oidc ? createOidcHandler(cfg.oidc) : null;
 
   return async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -189,7 +193,18 @@ export function createWebHandler(
       if (req.method === "HEAD") return new Response(null, { status: 200, headers: { "cache-control": "no-store" } });
       return jsonResponse({ error: "method not allowed" }, 405);
     }
-    const identity = resolveIdentity(req, cfg);
+    if (oidc && url.pathname.startsWith(`${oidc.prefix}/`)) {
+      try {
+        const oidcRes = await oidc.handle(req, url);
+        if (oidcRes) return oidcRes;
+      } catch (err) {
+        return errorResponse(err);
+      }
+    }
+    let identity = resolveIdentity(req, cfg);
+    if (!identity.user && oidc) {
+      identity = oidc.readSession(req) ?? identity;
+    }
     try {
       const res = await handle({ req, url, identity, audit: emitAudit });
       return res ?? jsonResponse({ error: "not found" }, 404);

@@ -19,7 +19,7 @@ in {
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };
-      envFile = lib.mkOption { type = lib.types.str; description = "oauth2-proxy client and cookie secrets."; };
+      envFile = lib.mkOption { type = lib.types.str; description = "OIDC client and cookie secrets."; };
       policyClaim = lib.mkOption { type = lib.types.str; default = "silo_policy"; };
     };
     ca = lib.mkOption {
@@ -136,10 +136,17 @@ in {
         SILO_TOKEN_FILE = "/run/credentials/silo-ui.service/silo-token";
         SILO_IDP_ENDPOINT = cfg.login.issuer;
         HOME = "/tmp";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        OIDC_ISSUER = cfg.login.issuer;
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
+        OIDC_ENV_FILE = "/run/credentials/silo-ui.service/oidc";
+        OIDC_COOKIE_NAME = "_silo_login";
+        OIDC_GROUPS_CLAIM = cfg.login.policyClaim;
       };
       serviceConfig = {
         ExecStart = "${storageWeb}/bin/bresilla-storage-web";
-        LoadCredential = [ "silo-token:${uiTokenFile}" ];
+        LoadCredential = [ "silo-token:${uiTokenFile}" "oidc:${cfg.login.envFile}" ];
         Restart = "on-failure";
         User = "silo-ui";
         Group = "silo-ui";
@@ -167,39 +174,6 @@ in {
       };
     };
 
-    systemd.services.oauth2-proxy = {
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 10;
-    };
-    services.oauth2-proxy = {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.envFile;
-      oidcIssuerUrl = cfg.login.issuer;
-      redirectURL = "https://${cfg.domain}/oauth2/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:8094" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_silo_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        skip-provider-button = true;
-        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = cfg.login.policyClaim;
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
-      };
-    };
-
     services.caddy = let
       tlsBlock = if cfg.ca == null then "tls internal" else ''
         tls {
@@ -211,7 +185,7 @@ in {
         }
       '';
       authBlock = ''
-        forward_auth 127.0.0.1:4180 {
+        forward_auth 127.0.0.1:8094 {
           uri /oauth2/auth
           copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
           @out status 401
@@ -227,7 +201,7 @@ in {
         request_header -X-Forwarded-Groups
         request_header -X-Forwarded-Email
         handle /oauth2/* {
-          reverse_proxy 127.0.0.1:4180
+          reverse_proxy 127.0.0.1:8094
         }
         @health {
           method GET HEAD

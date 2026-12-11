@@ -755,8 +755,7 @@ export function renderSystemPage(ctx: ViewContext, snap: IdSnapshot): string {
     `<div class="id-box-body">` +
     `<dl class="id-kv">` +
     `<dt>gate (:8443)</dt><dd class="id-mono">/oauth2/*, /.well-known/*, /v1/*, /scim/*, /ui/*, /pkg/*, /status</dd>` +
-    `<dt>oauth2-proxy (:4180)</dt><dd class="id-mono">/_/auth/*</dd>` +
-    `<dt>gate-ui (:4181)</dt><dd class="id-mono">/, /people/*, /groups/*, /clients/*, /service-accounts/*, /system/*</dd>` +
+    `<dt>gate-ui (:4181)</dt><dd class="id-mono">/, /_/auth/*, /people/*, /groups/*, /clients/*, /service-accounts/*, /system/*</dd>` +
     `<dt>Auth policy</dt><dd>Passkeys required for <code>idm_all_persons</code></dd>` +
     `</dl>` +
     `</div></div>`;

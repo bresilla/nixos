@@ -595,7 +595,7 @@ export function renderClusterPage(
     ]);
     const idpHtml = idpRows.length
       ? table(["provider", "type", "status", "endpoint"], idpRows)
-      : '<div class=empty>UI authentication handled via oauth2-proxy → gate.bresilla.com</div>';
+      : '<div class=empty>UI authentication handled via OIDC → gate.bresilla.com</div>';
 
     body =
       section("Scanner", scannerHtml) +

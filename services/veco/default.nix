@@ -135,9 +135,18 @@ in {
         GIT_SSH_DOMAIN = cfg.domain;
         GIT_CI_URL = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://cast.bresilla.com";
         RADICLE_ALIAS = if cfg.radicle.enable then cfg.radicle.alias else "bresilla";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+      } // lib.optionalAttrs (cfg.login != null) {
+        OIDC_ISSUER = cfg.login.issuer;
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
+        OIDC_ENV_FILE = "/run/credentials/veco-ui.service/oidc";
+        OIDC_COOKIE_NAME = "_veco_login";
+        OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
       serviceConfig = {
         ExecStart = "${gitWeb}/bin/bresilla-git-web";
+        LoadCredential = lib.optional (cfg.login != null) "oidc:${cfg.login.proxyEnvFile}";
         Restart = "on-failure";
         RestartSec = 3;
         User = "git";
@@ -167,39 +176,6 @@ in {
       };
     };
 
-    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      after = [ "network-online.target" "resolvconf.service" ];
-      wants = [ "network-online.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 5;
-    };
-    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.proxyEnvFile;
-      oidcIssuerUrl = cfg.login.issuer;
-      redirectURL = "https://${cfg.domain}/oauth2/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:8096" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_veco_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        skip-provider-button = true;
-        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = cfg.login.adminClaim;
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
-      };
-    };
-
     services.caddy = let
       routes = ''
         ${import ../headers.nix}
@@ -209,7 +185,7 @@ in {
         request_header -X-Forwarded-Email
         ${lib.optionalString (cfg.login != null) ''
         handle /oauth2/* {
-          reverse_proxy 127.0.0.1:4180
+          reverse_proxy 127.0.0.1:8096
         }
         ''}
         @health {
@@ -230,7 +206,7 @@ in {
         handle {
           route {
             ${lib.optionalString (cfg.login != null) ''
-            forward_auth 127.0.0.1:4180 {
+            forward_auth 127.0.0.1:8096 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
               @out status 401

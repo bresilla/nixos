@@ -142,12 +142,20 @@ in {
         CI_SYSTEMS = "x86_64-linux aarch64-linux riscv64-linux";
         NIX_SSHOPTS = "-F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oIdentitiesOnly=yes";
         HOME = "/tmp";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+      } // lib.optionalAttrs (cfg.login != null) {
+        OIDC_ISSUER = cfg.login.issuer;
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
+        OIDC_ENV_FILE = "/run/credentials/cast-ui.service/oidc";
+        OIDC_COOKIE_NAME = "_cast_login";
+        OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
       serviceConfig = {
         User = "cast";
         Group = "cast";
         ExecStart = "${buildWeb}/bin/bresilla-build-web";
-        LoadCredential = [ "builder-key:/var/lib/ci/builder_ed25519" ];
+        LoadCredential = [ "builder-key:/var/lib/ci/builder_ed25519" ] ++ lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
         StateDirectory = "cast-ui";
         StateDirectoryMode = "0700";
         WorkingDirectory = "/var/lib/cast-ui";
@@ -208,7 +216,7 @@ in {
         request_header -X-Forwarded-Email
         ${lib.optionalString (cfg.login != null) ''
           handle /oauth2/* {
-            reverse_proxy 127.0.0.1:4180
+            reverse_proxy 127.0.0.1:8091
           }
         ''}
         @health {
@@ -222,7 +230,7 @@ in {
         handle {
           route {
             ${lib.optionalString (cfg.login != null) ''
-              forward_auth 127.0.0.1:4180 {
+              forward_auth 127.0.0.1:8091 {
                 uri /oauth2/auth
                 copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
                 handle_response {
@@ -243,39 +251,6 @@ in {
           }
         }
       '';
-    };
-
-    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      after = [ "network-online.target" "resolvconf.service" ];
-      wants = [ "network-online.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 10;
-    };
-    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.envFile;
-      oidcIssuerUrl = cfg.login.issuer;
-      redirectURL = "https://${cfg.domain}/oauth2/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:8090" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_cast_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        skip-provider-button = true;
-        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = cfg.login.adminClaim;
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
-      };
     };
   };
 }

@@ -39,15 +39,25 @@ in
     systemd.services.status-ui = {
       description = cfg.domain;
       wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8093";
         STATUS_DATA = "/var/lib/status";
         STATUS_DUMP = "/var/lib/dump";
         STATUS_ORIGIN = "https://${cfg.domain}";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        OIDC_ISSUER = cfg.login.issuer;
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
+        OIDC_ENV_FILE = "/run/credentials/status-ui.service/oidc";
+        OIDC_COOKIE_NAME = "_info_login";
+        OIDC_GROUPS_CLAIM = "info_role";
       };
       serviceConfig = {
         ExecStart = "${statusWeb}/bin/bresilla-status-web";
+        LoadCredential = [ "oidc:${cfg.login.envFile}" ];
         Restart = "on-failure";
         User = "status";
         Group = "status";
@@ -94,11 +104,11 @@ in
         request_header -X-Forwarded-Groups
         request_header -X-Forwarded-Email
         handle /oauth2/* {
-          reverse_proxy 127.0.0.1:4180
+          reverse_proxy 127.0.0.1:8093
         }
         handle {
           route {
-            forward_auth 127.0.0.1:4180 {
+            forward_auth 127.0.0.1:8093 {
               uri /oauth2/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
               @out status 401
@@ -110,39 +120,6 @@ in
           }
         }
       '';
-    };
-
-    systemd.services.oauth2-proxy = {
-      after = [ "network-online.target" "resolvconf.service" ];
-      wants = [ "network-online.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 10;
-    };
-    services.oauth2-proxy = {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.envFile;
-      oidcIssuerUrl = cfg.login.issuer;
-      redirectURL = "https://${cfg.domain}/oauth2/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:8093" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_info_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        skip-provider-button = true;
-        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = "info_role";
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
-      };
     };
   };
 }

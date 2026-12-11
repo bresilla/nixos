@@ -16,7 +16,7 @@ export interface CsrfManager {
   injectForms(html: string, token: string): string;
 }
 
-function parseCookies(header: string | null): Record<string, string> {
+export function parseCookies(header: string | null): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
   for (const part of header.split(";")) {

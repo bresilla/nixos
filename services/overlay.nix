@@ -1,6 +1,6 @@
 # The sites reached only over the overlay share its port 443: a socket on hive's overlay
-# address hands each connection to a local nginx, which passes it on by the name the
-# browser asked for (TLS SNI) without decrypting it. Each container keeps its own cert.
+# address hands each connection to a local TLS-SNI router, which forwards it by hostname
+# without decrypting it so each container keeps its own cert.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.server.overlay;
@@ -23,8 +23,8 @@ in {
       socketConfig.FreeBind = true;
     };
     systemd.services.overlay-https = {
-      requires = [ "nginx.service" ];
-      after = [ "nginx.service" ];
+      requires = [ "overlay-sni.service" ];
+      after = [ "overlay-sni.service" ];
       serviceConfig = {
         ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${router}";
         DynamicUser = true;
@@ -43,19 +43,39 @@ in {
         CapabilityBoundingSet = "";
       };
     };
-    services.nginx = {
-      enable = true;
-      streamConfig = ''
-        map $ssl_preread_server_name $overlay_site {
-          ${lib.concatStrings (lib.mapAttrsToList (name: to: "${name} ${to};\n") cfg.sites)}
-          default 127.0.0.1:1;
-        }
-        server {
-          listen ${router};
-          ssl_preread on;
-          proxy_pass $overlay_site;
-        }
-      '';
+    systemd.services.overlay-sni = {
+      description = "TLS-SNI passthrough router for overlay sites";
+      wantedBy = [ "multi-user.target" ];
+      environment = {
+        OVERLAY_LISTEN = router;
+        OVERLAY_ROUTES = builtins.toJSON cfg.sites;
+      };
+      serviceConfig = {
+        ExecStart = "${pkgs.bun}/bin/bun ${./overlay-sni.ts}";
+        Restart = "always";
+        RestartSec = 1;
+        DynamicUser = true;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectProc = "invisible";
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
+        LockPersonality = true;
+        CapabilityBoundingSet = "";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" ];
+      };
     };
   };
 }

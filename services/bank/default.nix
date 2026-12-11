@@ -198,9 +198,18 @@ in {
         CACHE_ATTICADM = bankadm;
         CACHE_GC = gcOnce;
         HOME = "/tmp";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+      } // lib.optionalAttrs (cfg.login != null) {
+        OIDC_ISSUER = cfg.login.issuer;
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "${cfg.url}/oauth2/callback";
+        OIDC_ENV_FILE = "/run/credentials/bank-ui.service/oidc";
+        OIDC_COOKIE_NAME = "_bank_login";
+        OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
       serviceConfig = {
         ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
+        LoadCredential = lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
         EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bank.env" ];
         User = "bank";
         Group = "bank";
@@ -245,7 +254,7 @@ in {
         request_header -X-Forwarded-Email
       '';
       who = lib.optionalString (cfg.login != null) ''
-        forward_auth 127.0.0.1:4180 {
+        forward_auth 127.0.0.1:8082 {
           uri /oauth2/auth
           copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
           handle_response {
@@ -267,7 +276,7 @@ in {
           reverse_proxy 127.0.0.1:8082
         }
         handle /oauth2/* {
-          reverse_proxy 127.0.0.1:4180
+          reverse_proxy 127.0.0.1:8082
         }
         @page {
           path / /-/*
@@ -323,40 +332,6 @@ in {
           ${tlsBlock}
           ${routes}
         '';
-      };
-    };
-
-    systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      after = [ "network-online.target" "resolvconf.service" ];
-      wants = [ "network-online.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 10;
-    };
-
-    services.oauth2-proxy = lib.mkIf (cfg.login != null) {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.envFile;
-      oidcIssuerUrl = cfg.login.issuer;
-      redirectURL = "${cfg.url}/oauth2/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:8082" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_bank_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        skip-provider-button = true;
-        whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = cfg.login.adminClaim;
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
       };
     };
 

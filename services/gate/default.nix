@@ -137,7 +137,7 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "gate.service" ];
       requires = [ "gate.service" ];
-      before = [ "gate-ui.service" "oauth2-proxy.service" ];
+      before = [ "gate-ui.service" ];
       environment.GATE_BOOTSTRAP_CONFIG = "${bootstrapJson}";
       path = [ pkgs.bun gatePkg pkgs.coreutils ];
       serviceConfig = {
@@ -198,6 +198,15 @@ in
         KANIDM_SYSADMIN_NAME = "admin";
         KANIDM_SYSADMIN_PASSWORD_FILE = "/run/credentials/gate-ui.service/admin";
         KANIDM_ACCEPT_INVALID_CERTS = "true";
+        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        OIDC_ISSUER = "https://${cfg.domain}/oauth2/openid/${cfg.login.client}";
+        OIDC_CLIENT_ID = cfg.login.client;
+        OIDC_REDIRECT_URL = "https://${cfg.domain}/_/auth/callback";
+        OIDC_ENV_FILE = "/run/credentials/gate-ui.service/oidc";
+        OIDC_PREFIX = "/_/auth";
+        OIDC_COOKIE_NAME = "_gate_login";
+        OIDC_GROUPS_CLAIM = "gate_role";
+        OIDC_SESSION_TTL_SEC = "43200";
       };
       serviceConfig = {
         ExecStart = "${gateWeb}/bin/bresilla-id-web";
@@ -208,6 +217,7 @@ in
         LoadCredential = [
           "idm_admin:${secrets}/idm_admin"
           "admin:${secrets}/admin"
+          "oidc:${cfg.login.envFile}"
         ];
         NoNewPrivileges = true;
         PrivateTmp = true;
@@ -230,42 +240,6 @@ in
         SystemCallArchitectures = "native";
         SystemCallFilter = [ "@system-service" "~@privileged" ];
         UMask = "0077";
-      };
-    };
-
-    systemd.services.oauth2-proxy = {
-      after = [ "gate.service" "gate-bootstrap.service" "caddy.service" "network-online.target" "resolvconf.service" ];
-      wants = [ "network-online.target" ];
-      requires = [ "gate-bootstrap.service" ];
-      startLimitIntervalSec = 0;
-      serviceConfig.RestartSec = 5;
-    };
-
-    services.oauth2-proxy = {
-      enable = true;
-      provider = "oidc";
-      clientID = cfg.login.client;
-      keyFile = cfg.login.envFile;
-      oidcIssuerUrl = "https://${cfg.domain}/oauth2/openid/${cfg.login.client}";
-      redirectURL = "https://${cfg.domain}/_/auth/callback";
-      httpAddress = "http://127.0.0.1:4180";
-      upstream = [ "http://127.0.0.1:4181" ];
-      email.domains = [ "*" ];
-      reverseProxy = true;
-      trustedProxyIP = [ "127.0.0.1" ];
-      scope = "openid email profile";
-      cookie = { name = "_gate_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
-      approvalPrompt = "auto";
-      passBasicAuth = false;
-      extraConfig = {
-        proxy-prefix = "/_/auth";
-        skip-provider-button = true;
-        whitelist-domain = cfg.domain;
-        code-challenge-method = "S256";
-        cookie-samesite = "lax";
-        oidc-groups-claim = "gate_role";
-        set-xauthrequest = true;
-        insecure-oidc-allow-unverified-email = true;
       };
     };
 
@@ -301,7 +275,7 @@ in
         ${file "/pkg/style.js" "style.js"}
         ${file "/pkg/img/logo-square.svg" "logo.svg"}
         handle /_/auth/* {
-          reverse_proxy 127.0.0.1:4180
+          reverse_proxy 127.0.0.1:4181
         }
         @health {
           method GET HEAD
@@ -316,7 +290,7 @@ in
         }
         handle {
           route {
-            forward_auth 127.0.0.1:4180 {
+            forward_auth 127.0.0.1:4181 {
               uri /_/auth/auth
               copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
               @out status 401

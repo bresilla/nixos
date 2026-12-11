@@ -4,7 +4,7 @@ let
 in
 {
   imports = [ (modulesPath + "/profiles/qemu-guest.nix") ./storage.nix ./warp.nix ];
-  networking.hostName = "warp";
+  networking.hostName = "gate";
 
   services.qemuGuest.enable = true;
   boot.kernelParams = [ "console=tty0" "console=ttyS0,115200" "consoleblank=0" "memhp_default_state=online" ];

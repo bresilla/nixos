@@ -1,4 +1,4 @@
-{ cast, servworks, config, lib, pkgs, ... }:
+{ cast, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.cast;
@@ -57,8 +57,6 @@ in {
       privateNetwork = true;
       config = {
         imports = [ cast.nixosModules.cast ./. ];
-        services.cast.package = lib.mkIf (servworks.cast.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
-          servworks.cast.packages.${pkgs.stdenv.hostPlatform.system}.default;
         networking.hosts = {
           "10.231.0.2" = [ "veco.bresilla.com" "git.bresilla.com" ];
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];

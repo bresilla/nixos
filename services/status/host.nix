@@ -16,7 +16,7 @@ let
   certs = [
     "cert.bresilla.com=10.231.6.2:8443"
     "${domain}=${address}:443"
-    "id.bresilla.com=10.231.3.2:443"
+    "gate.bresilla.com=10.231.3.2:443"
     "git.bresilla.com=10.231.0.2:443"
     "cache.bresilla.com=10.231.1.2:443"
     "build.bresilla.com=10.231.2.2:443"
@@ -125,7 +125,7 @@ in {
         bresilla.services.status = {
           inherit domain;
           login = {
-            issuer = "https://id.bresilla.com/oauth2/openid/status";
+            issuer = "https://gate.bresilla.com/oauth2/openid/status";
             client = "status";
             envFile = "/var/lib/oidc/proxy.env";
           };

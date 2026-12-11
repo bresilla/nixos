@@ -35,7 +35,7 @@ let
     UMask = "0077";
   };
 in {
-  imports = [ ../../services/gate ];
+  imports = [ ../../services/warp ];
 
   users.groups.warp = { };
   users.users.warp = { isSystemUser = true; group = "warp"; home = "/var/lib/warp"; };
@@ -43,8 +43,8 @@ in {
 
   systemd.services.warp-env = {
     description = "Prepare warp runtime secrets";
-    before = [ "warp.service" "gate-ui.service" ];
-    requiredBy = [ "warp.service" "gate-ui.service" ];
+    before = [ "warp.service" "warp-ui.service" ];
+    requiredBy = [ "warp.service" "warp-ui.service" ];
     path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.openssl ];
     serviceConfig = {
       Type = "oneshot";
@@ -215,34 +215,34 @@ in {
   services.oauth2-proxy = {
     enable = true;
     provider = "oidc";
-    clientID = "gate";
+    clientID = "warp";
     keyFile = oidcEnv;
-    oidcIssuerUrl = "https://id.bresilla.com/oauth2/openid/gate";
-    redirectURL = "https://gate.bresilla.com/oauth2/callback";
+    oidcIssuerUrl = "https://gate.bresilla.com/oauth2/openid/warp";
+    redirectURL = "https://warp.bresilla.com/oauth2/callback";
     httpAddress = "http://127.0.0.1:4180";
     upstream = [ "http://127.0.0.1:8097" ];
     email.domains = [ "*" ];
     reverseProxy = true;
     trustedProxyIP = [ "127.0.0.1" ];
     scope = "openid email profile";
-    cookie = { name = "_gate_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
+    cookie = { name = "_warp_login"; secure = true; expire = "12h0m0s"; refresh = "15m0s"; };
     approvalPrompt = "auto";
     passBasicAuth = false;
     extraConfig = {
       skip-provider-button = true;
-      whitelist-domain = "id.bresilla.com";
+      whitelist-domain = "gate.bresilla.com";
       code-challenge-method = "S256";
       cookie-samesite = "lax";
-      oidc-groups-claim = "gate_role";
+      oidc-groups-claim = "warp_role";
       set-xauthrequest = true;
       insecure-oidc-allow-unverified-email = true;
     };
   };
 
-  bresilla.services.gate = {
+  bresilla.services.warp = {
     enable = true;
     inherit warpPkg;
-    domain = "gate.bresilla.com";
+    domain = "warp.bresilla.com";
     edgeDomain = tunnelDomain;
     databaseUrl = dbUrl;
     stateDir = "/var/lib/warp";
@@ -252,7 +252,7 @@ in {
     group = "warp";
   };
 
-  systemd.services.gate-ui = {
+  systemd.services.warp-ui = {
     after = [ "warp-env.service" ];
     requires = [ "warp-env.service" "warp-migrate.service" ];
   };
@@ -270,13 +270,16 @@ in {
       }
     '';
   };
-  services.caddy.virtualHosts."gate.bresilla.com".extraConfig = ''
+  services.caddy.virtualHosts."warp.bresilla.com".extraConfig = ''
     ${import ../../services/headers.nix}
     request_header -X-Forwarded-User
     request_header -X-Forwarded-Preferred-Username
     request_header -X-Forwarded-Groups
     request_header -X-Forwarded-Email
     handle /v1/* {
+      reverse_proxy 127.0.0.1:8080
+    }
+    handle /api/v1/auth/* {
       reverse_proxy 127.0.0.1:8080
     }
     handle /oauth2/* {

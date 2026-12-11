@@ -67,7 +67,7 @@ in {
           proxy = hostAddress;
           inherit uid;
           login = {
-            issuer = "https://id.bresilla.com/oauth2/openid/cache";
+            issuer = "https://gate.bresilla.com/oauth2/openid/cache";
             client = "cache";
             envFile = "/var/lib/oidc/proxy.env";
             adminClaim = "cache_role";

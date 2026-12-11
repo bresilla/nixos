@@ -53,7 +53,7 @@ import {
   runSlug,
 } from "./views";
 
-const ADMINS_ONLY = "only build admins on id.bresilla.com may do that";
+const ADMINS_ONLY = "only build admins on gate.bresilla.com may do that";
 const DEFAULT_SYSTEMS = ["x86_64-linux", "aarch64-linux", "riscv64-linux"];
 
 export interface BuildAppDeps {

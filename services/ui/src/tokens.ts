@@ -56,13 +56,13 @@ export const TOKENS = {
 export type Tokens = typeof TOKENS;
 
 export const SERVICES: readonly ServiceEntry[] = [
-  { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/", icon: "globe", scope: "public", description: "Tunnet dashboard" },
+  { id: "warp", name: "warp", host: "warp.bresilla.com", url: "https://warp.bresilla.com/", icon: "globe", scope: "public", description: "Warp mesh & tunnels" },
   { id: "git", name: "git", host: "git.bresilla.com", url: "https://git.bresilla.com/", icon: "repo", scope: "overlay", description: "Repositories & wikis" },
   { id: "build", name: "build", host: "build.bresilla.com", url: "https://build.bresilla.com/", icon: "builds", scope: "overlay", description: "CI builds & builders" },
   { id: "cache", name: "cache", host: "cache.bresilla.com", url: "https://cache.bresilla.com/", icon: "database", scope: "overlay", description: "Nix binary caches" },
   { id: "storage", name: "storage", host: "storage.bresilla.com", url: "https://storage.bresilla.com/", icon: "box", scope: "overlay", description: "S3 object storage" },
   { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "overlay", description: "Web & local search" },
-  { id: "id", name: "id", host: "id.bresilla.com", url: "https://id.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
+  { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
   { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
 ];
 

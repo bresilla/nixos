@@ -484,7 +484,7 @@ export function renderBucketSettingsPage(
 
   const danger = section(
     "Delete bucket",
-    `<p class=mute>Remove this bucket from RustFS. Check force delete to empty remaining objects first.</p>
+    `<p class=mute>Remove this bucket from Silo. Check force delete to empty remaining objects first.</p>
      <form method=post action="${e(base)}/remove" class=fields data-confirm="Delete bucket ${e(cfg.name)}?">
        <label>force</label><label class=check><input type=checkbox name=force value=on> delete objects inside bucket</label>
        <span></span><button class="danger small">Delete bucket</button>
@@ -518,7 +518,7 @@ export function renderClusterPage(
   const bandHtml = band(assets, "Cluster", "server", {
     summary:
       `${pill(healthState, info.status)} ` +
-      (info.version ? `${pill("none", `RustFS ${info.version}`)} ` : "") +
+      (info.version ? `${pill("none", `${info.version}`)} ` : "") +
       `${pill("none", `${info.buckets} buckets · ${info.objects} objects`)}` +
       (info.latencyMs !== null ? ` ${pill("ok", `${info.latencyMs.toFixed(1)} ms`)}` : ""),
     items: [
@@ -595,18 +595,18 @@ export function renderClusterPage(
     ]);
     const idpHtml = idpRows.length
       ? table(["provider", "type", "status", "endpoint"], idpRows)
-      : '<div class=empty>UI authentication handled via oauth2-proxy → id.bresilla.com</div>';
+      : '<div class=empty>UI authentication handled via oauth2-proxy → gate.bresilla.com</div>';
 
     body =
       section("Scanner", scannerHtml) +
       section("Cluster Healing", healHtml) +
-      section("Identity Providers (RustFS Native OIDC)", idpHtml) +
+      section("Identity Providers", idpHtml) +
       section(
         "Deployment Info",
         `<dl class=kv>
           <dt>Deployment ID</dt><dd><code>${e(info.deploymentId || "—")}</code></dd>
           <dt>Region</dt><dd><code>${e(info.region || "us-east-1")}</code></dd>
-          <dt>RustFS version</dt><dd><code>${e(info.version || "—")}</code></dd>
+          <dt>Storage engine</dt><dd><code>${e(info.version || "—")}</code></dd>
         </dl>`,
       );
   } else {

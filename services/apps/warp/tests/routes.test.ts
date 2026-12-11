@@ -10,7 +10,7 @@ const siteUiDir = process.env.SITE_UI || "";
 
 function makeConfig(mode: "fixture" | "live" = "fixture"): BaseConfig {
   return {
-    site: "gate",
+    site: "warp",
     listen: "127.0.0.1:4180",
     hostname: "127.0.0.1",
     port: 4180,
@@ -26,7 +26,7 @@ function makeApp(mode: "fixture" | "live" = "fixture") {
   const config = makeConfig(mode);
   const assets = loadSiteUi(config.siteUiDir);
   const backend = new FixtureGateBackend(fixturesDir);
-  const csrf = createCsrfManager("gate-ui", Buffer.alloc(32, 9));
+  const csrf = createCsrfManager("warp-ui", Buffer.alloc(32, 9));
   return { config, backend, csrf, fetch: createGateApp({ config, assets, backend, csrf }) };
 }
 
@@ -65,7 +65,7 @@ describe("apps/gate (warp) routes", () => {
     const home = await getSession(fetch, "/");
     expect(home.res.status).toBe(200);
     expect(home.res.headers.get("x-frame-options")).toBe("DENY");
-    expect(home.html).toContain("<title>meshes · gate</title>");
+    expect(home.html).toContain("<title>meshes · warp</title>");
     expect(home.html).toContain("10.70.0.0/24");
     expect(home.html).toContain("lab-p2p");
     expect(home.html).toContain("pending approval");
@@ -254,7 +254,7 @@ describe("apps/gate (warp) routes", () => {
     const mkEdge = await postForm(fetch, "/edges/create", cookie, { csrf: token, org: "bresilla", name: "gate-de-2", domain: "de.bresilla.app", region: "eu-central", capacity_limit: "150", ttl_minutes: "60" });
     expect(mkEdge.status).toBe(303);
     const edgePage = await (await fetch(new Request(`http://127.0.0.1:4180${mkEdge.headers.get("location")}`))).text();
-    expect(edgePage).toContain("warp edge register --control-url https://gate.bresilla.com --token we_");
+    expect(edgePage).toContain("warp edge register --control-url https://warp.bresilla.com --token we_");
     expect((await postForm(fetch, "/domains/add", cookie, { csrf: token, org: "bresilla", domain: "custom.bresilla.com", tls_mode: "acme_http01" })).status).toBe(303);
     expect((await postForm(fetch, "/ca/rotate", cookie, { csrf: token, org: "bresilla" })).status).toBe(303);
     expect((await postForm(fetch, "/relays/create", cookie, { csrf: token, org: "bresilla", name: "relay-nbg", url: "https://relay-nbg.bresilla.com", region: "eu-central" })).status).toBe(303);
@@ -349,7 +349,7 @@ describe("apps/gate (warp) routes", () => {
     const upgradeRes = await postForm(fetch, "/p2p/field-mesh/upgrade", cookie, { csrf: token, target_network_id: "" });
     expect(upgradeRes.status).toBe(303);
     const upPage = await (await fetch(new Request(`http://127.0.0.1:4180${upgradeRes.headers.get("location")}`))).text();
-    expect(upPage).toContain("sudo warp upgrade-to-managed --control-url https://gate.bresilla.com --token wt_");
+    expect(upPage).toContain("sudo warp upgrade-to-managed --control-url https://warp.bresilla.com --token wt_");
 
     expect((await postForm(fetch, "/p2p/remote/leave", cookie, { csrf: token })).status).toBe(303);
 
@@ -373,7 +373,7 @@ describe("apps/gate (warp) routes", () => {
       new Request("http://127.0.0.1:4180/", {
         headers: {
           "x-forwarded-preferred-username": "bresilla",
-          "x-forwarded-groups": "gate_admin",
+          "x-forwarded-groups": "warp_admin",
         },
       }),
     );
@@ -383,8 +383,8 @@ describe("apps/gate (warp) routes", () => {
 
   test("binds issuedStore secrets to creator, rejects open redirects, sanitizes SSH exports, and bounds POST bodies", async () => {
     const { fetch, backend } = makeApp("live");
-    const aliceHeaders = { "x-forwarded-preferred-username": "alice", "x-forwarded-groups": "gate_admin" };
-    const bobHeaders = { "x-forwarded-preferred-username": "bob", "x-forwarded-groups": "gate_admin" };
+    const aliceHeaders = { "x-forwarded-preferred-username": "alice", "x-forwarded-groups": "warp_admin" };
+    const bobHeaders = { "x-forwarded-preferred-username": "bob", "x-forwarded-groups": "warp_admin" };
 
     const seed = await fetch(new Request("http://127.0.0.1:4180/ops/keys", { headers: aliceHeaders }));
     const cookie = (seed.headers.get("set-cookie") || "").split(";")[0];

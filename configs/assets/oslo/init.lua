@@ -16,7 +16,7 @@ if (oslo.fs.read("/etc/hostname") or ""):match("^%S+") == "core"
     return { "besa", "pw", "get", "--local", "devices/" .. host .. "/bresilla" }
   end
 
-  local gate = "gate.bresilla.com"
+  local gate = "warp.bresilla.com"
   oslo.secret.bind("machine-pass", machine_password("core"))
   oslo.ssh.secrets.rules = {
     { host = gate, allow = { "machine-pass", "sudo-pass", "cloudflare-dns-token" } },

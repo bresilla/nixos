@@ -1,3 +1,4 @@
+# Container module for gate.bresilla.com: Servworks Gate + embedded Kanidm + Bun ID UI.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.id;
@@ -6,8 +7,18 @@ let
     inherit pkgs siteUi;
     libDir = ../lib;
   };
-  tls = "/var/lib/kanidm-tls";
-  secrets = "/var/lib/kanidm-secrets";
+  gatePkg = config.services.gate.package;
+  secrets = "/var/lib/gate-secrets";
+  mldsaKey = "${secrets}/token-mldsa65";
+  bootstrapJson = pkgs.writeText "gate-bootstrap.json" (builtins.toJSON {
+    gateUrl = "http://127.0.0.1:8443";
+    inherit (cfg) domain displayName admin;
+    secretsDir = secrets;
+    oidcOutDir = "/var/lib/oidc-out";
+    gateBin = "${gatePkg}/bin/gate";
+    gateConfig = "/etc/gate/server.toml";
+    sites = cfg.sites;
+  });
   theme = pkgs.runCommand "id-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
     mkdir -p $out
     cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/id-header.css ${./override.css} > $out/override.css
@@ -16,7 +27,7 @@ let
     substitute ${./hue.js} adapter.js \
       --replace-fail @VERSION@ ${builtins.substring 0 12 (builtins.hashString "sha256" "${siteUi}:${builtins.hashFile "sha256" ./override.css}")} \
       --replace-fail @LOGO@ "$logo"
-    cat ${config.services.kanidm.package}/ui/hpkg/style.js ${siteUi}/theme.js adapter.js > $out/style.js
+    cat ${gatePkg}/share/gate/ui/style.js ${siteUi}/theme.js adapter.js > $out/style.js
     cp ${siteUi}/logo.svg $out/logo.svg
   '';
 in
@@ -33,6 +44,20 @@ in
     login = {
       client = lib.mkOption { type = lib.types.str; default = "id"; };
       envFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
+    };
+    sites = lib.mkOption {
+      default = [ ];
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          id = lib.mkOption { type = lib.types.str; };
+          name = lib.mkOption { type = lib.types.str; };
+          landing = lib.mkOption { type = lib.types.str; };
+          callbacks = lib.mkOption { type = lib.types.listOf lib.types.str; };
+          group = lib.mkOption { type = lib.types.str; };
+          container = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+          claimMaps = lib.mkOption { type = lib.types.attrsOf (lib.types.attrsOf (lib.types.listOf lib.types.str)); default = { }; };
+        };
+      });
     };
     ca = lib.mkOption {
       default = null;
@@ -58,121 +83,116 @@ in
     users.users.id-ui = { isSystemUser = true; group = "id-ui"; };
     users.groups.id-ui = { };
 
-    systemd.services.kanidm-tls = {
-      description = "Kanidm internal certificate and secrets";
-      before = [ "kanidm.service" "id-ui.service" ];
-      requiredBy = [ "kanidm.service" ];
-      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+    services.gate = {
+      enable = true;
+      listen = "127.0.0.1:8443";
+      domain = cfg.domain;
+      origin = "https://${cfg.domain}";
+      issuer = "https://${cfg.domain}/";
+      audience = "gate";
+      mldsa65SecretFile = mldsaKey;
+      kanidm = {
+        enable = true;
+        internalBind = "127.0.0.1:18443";
+        enableUi = true;
+        threads = 4;
+        onlineBackup = {
+          enable = true;
+          path = "/var/lib/gate/backups";
+          schedule = "00 03 * * *";
+          versions = 3;
+        };
+      };
+      forwardAuth = {
+        loginUrl = "/ui/login";
+        adminGroup = "id_admins";
+      };
+      settings = {
+        allowed-hosts = [ cfg.domain "127.0.0.1" "localhost" ];
+      };
+    };
+
+    # Expose generated server.toml at a stable path for gate-bootstrap.
+    environment.etc."gate/server.toml".source =
+      builtins.head (builtins.match ".* -f ([^ ]+)" config.systemd.services.gate.serviceConfig.ExecStart);
+
+    systemd.services.gate-secrets = {
+      description = "Generate Gate ML-DSA-65 signing key";
+      before = [ "gate.service" ];
+      requiredBy = [ "gate.service" ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
+      path = [ pkgs.coreutils gatePkg ];
       script = ''
-        [ ! -L ${secrets} ]
-        install -d -m 0700 -o kanidm -g kanidm ${secrets}
-        for a in admin idm_admin; do
-          [ ! -L ${secrets}/$a ]
-          [ -s ${secrets}/$a ] || (umask 077; ${pkgs.openssl}/bin/openssl rand -hex 24 > ${secrets}/$a)
-          chown kanidm:kanidm ${secrets}/$a
-          chmod 0600 ${secrets}/$a
-        done
-        for f in /var/lib/oidc/*; do
-          [ -f "$f" ] && [ ! -L "$f" ] || continue
-          case "$(basename "$f")" in *.env) continue ;; esac
-          [ ! -L "${secrets}/$(basename "$f")" ]
-          install -m 0600 -o kanidm -g kanidm "$f" "${secrets}/$(basename "$f")"
-        done
-        [ -s ${tls}/key.pem ] && exit 0
-        mkdir -p ${tls}
-        ${pkgs.openssl}/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-          -subj "/CN=${cfg.domain}" -addext "subjectAltName=DNS:${cfg.domain},IP:127.0.0.1" \
-          -keyout ${tls}/key.pem -out ${tls}/chain.pem
-        chown -R kanidm:kanidm ${tls}
-        chmod 0600 ${tls}/key.pem
+        install -d -m 0700 -o root -g root ${secrets}
+        [ -s ${mldsaKey} ] || gate admin token keygen --alg mldsa65 --out ${mldsaKey}
       '';
     };
 
-    services.kanidm = {
-      package = pkgs.kanidmWithSecretProvisioning_1_12;
-      server.enable = true;
-      server.settings = {
-        inherit (cfg) domain;
-        origin = "https://${cfg.domain}";
-        bindaddress = "127.0.0.1:8443";
-        tls_chain = "${tls}/chain.pem";
-        tls_key = "${tls}/key.pem";
-        http_client_address_info.x-forward-for = [ "127.0.0.1" ];
-        online_backup = { path = "/var/lib/kanidm/backups"; schedule = "00 03 * * *"; versions = 3; };
+    systemd.services.gate = {
+      after = [ "gate-secrets.service" ];
+      requires = [ "gate-secrets.service" ];
+    };
+
+    systemd.services.gate-bootstrap = {
+      description = "Bootstrap Gate users, groups, OAuth2 clients, and exported secrets";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "gate.service" ];
+      requires = [ "gate.service" ];
+      before = [ "id-ui.service" "oauth2-proxy.service" ];
+      environment.GATE_BOOTSTRAP_CONFIG = "${bootstrapJson}";
+      path = [ pkgs.bun gatePkg pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        UMask = "0027";
       };
-      provision = {
-        enable = true;
-        instanceUrl = "https://127.0.0.1:8443";
-        acceptInvalidCerts = true;
-        adminPasswordFile = "${secrets}/admin";
-        idmAdminPasswordFile = "${secrets}/idm_admin";
-        persons.${cfg.admin.name} = {
-          inherit (cfg.admin) displayName;
-          mailAddresses = [ cfg.admin.mail ];
-        };
-      };
+      script = ''
+        exec ${pkgs.bun}/bin/bun ${./gate-bootstrap.ts}
+      '';
     };
 
     environment.systemPackages = [
       (pkgs.writeShellScriptBin "id-enroll" ''
         set -euo pipefail
-        umask 077
         name=''${1:?usage: id-enroll <name>}
-        HOME=$(mktemp -d)
-        trap 'rm -rf "$HOME"' EXIT
-        export HOME KANIDM_URL=https://127.0.0.1:8443 KANIDM_ACCEPT_INVALID_CERTS=true KANIDM_NAME=idm_admin
-        KANIDM_PASSWORD=$(< ${secrets}/idm_admin) ${config.services.kanidm.package}/bin/kanidm login >/dev/null 2>&1
-        ${config.services.kanidm.package}/bin/kanidm person credential create-reset-token --ttl 86400 "$name" 2>&1 \
-          | grep -v "WARN" | sed "s|https://127.0.0.1:8443|https://${cfg.domain}|"
+        exec ${pkgs.bun}/bin/bun -e '
+          import { readFileSync } from "node:fs";
+          const name = process.argv[1]!;
+          const pw = readFileSync("${secrets}/idm_admin", "utf8").trim();
+          const base = "http://127.0.0.1:8443";
+          const step = async (body: unknown, sid?: string) => {
+            const h: Record<string, string> = { "content-type": "application/json" };
+            if (sid) h["x-kanidm-auth-session-id"] = sid;
+            const r = await fetch(base + "/v1/auth", { method: "POST", headers: h, body: JSON.stringify(body) });
+            if (!r.ok) throw new Error("auth failed " + r.status);
+            const j = await r.json() as any;
+            return { sid: r.headers.get("x-kanidm-auth-session-id") || j.sessionid || sid, state: j.state };
+          };
+          const s1 = await step({ step: { init2: { username: "idm_admin", issue: "token", privileged: true } } });
+          await step({ step: { begin: "password" } }, s1.sid);
+          const s3 = await step({ step: { cred: { password: pw } } }, s1.sid);
+          const tok = s3.state?.success;
+          if (!tok) throw new Error("login failed");
+          const r = await fetch(base + "/v1/person/" + encodeURIComponent(name) + "/_credential/_update_intent/86400", {
+            headers: { authorization: "Bearer " + tok },
+          });
+          if (!r.ok) throw new Error("intent failed " + r.status + " " + await r.text());
+          const j = await r.json() as { token?: string };
+          console.log("https://${cfg.domain}/ui/reset?token=" + j.token);
+        ' "$name"
       '')
     ];
-
-    systemd.services.kanidm-domain = {
-      description = "Kanidm display name";
-      after = [ "kanidm.service" ];
-      requires = [ "kanidm.service" ];
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = { Type = "oneshot"; RuntimeDirectory = "kanidm-domain"; };
-      environment = {
-        HOME = "/run/kanidm-domain";
-        KANIDM_URL = "https://127.0.0.1:8443";
-        KANIDM_ACCEPT_INVALID_CERTS = "true";
-        KANIDM_NAME = "admin";
-      };
-      script = ''
-        KANIDM_PASSWORD=$(< ${secrets}/admin) ${config.services.kanidm.package}/bin/kanidm login
-        ${config.services.kanidm.package}/bin/kanidm system domain set-displayname ${lib.escapeShellArg cfg.displayName}
-      '';
-    };
-
-    systemd.services.kanidm-policy = {
-      description = "Kanidm passkey minimum credential policy";
-      after = [ "kanidm.service" ];
-      requires = [ "kanidm.service" ];
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = { Type = "oneshot"; RuntimeDirectory = "kanidm-policy"; };
-      environment = {
-        HOME = "/run/kanidm-policy";
-        KANIDM_URL = "https://127.0.0.1:8443";
-        KANIDM_ACCEPT_INVALID_CERTS = "true";
-        KANIDM_NAME = "idm_admin";
-      };
-      script = let kanidm = "${config.services.kanidm.package}/bin/kanidm"; in ''
-        KANIDM_PASSWORD=$(< ${secrets}/idm_admin) ${kanidm} login
-        ${kanidm} group account-policy enable idm_all_persons || true
-        ${kanidm} group account-policy credential-type-minimum idm_all_persons passkey
-      '';
-    };
 
     systemd.services.id-ui = {
       description = "${cfg.domain} web UI";
       wantedBy = [ "multi-user.target" ];
-      after = [ "kanidm.service" "kanidm-tls.service" ];
-      wants = [ "kanidm.service" ];
+      after = [ "gate.service" "gate-bootstrap.service" ];
+      wants = [ "gate.service" ];
+      requires = [ "gate-bootstrap.service" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:4181";
-        KANIDM_URL = "https://127.0.0.1:8443";
+        KANIDM_URL = "https://127.0.0.1:18443";
         KANIDM_PUBLIC_ORIGIN = "https://${cfg.domain}";
         KANIDM_NAME = "idm_admin";
         KANIDM_PASSWORD_FILE = "/run/credentials/id-ui.service/idm_admin";
@@ -215,8 +235,9 @@ in
     };
 
     systemd.services.oauth2-proxy = {
-      after = [ "kanidm.service" "caddy.service" "network-online.target" "resolvconf.service" ];
+      after = [ "gate.service" "gate-bootstrap.service" "caddy.service" "network-online.target" "resolvconf.service" ];
       wants = [ "network-online.target" ];
+      requires = [ "gate-bootstrap.service" ];
       startLimitIntervalSec = 0;
       serviceConfig.RestartSec = 5;
     };
@@ -290,14 +311,9 @@ in
         handle @health {
           reverse_proxy 127.0.0.1:4181
         }
-        @kanidm path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /pkg/* /status /manifest.webmanifest /robots.txt
-        handle @kanidm {
-          reverse_proxy https://127.0.0.1:8443 {
-            transport http {
-              tls_insecure_skip_verify
-              tls_server_name ${cfg.domain}
-            }
-          }
+        @gate path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /pkg/* /status /api/v1/* /readyz /metrics /manifest.webmanifest /robots.txt
+        handle @gate {
+          reverse_proxy 127.0.0.1:8443
         }
         handle {
           route {

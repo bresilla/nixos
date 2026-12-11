@@ -31,7 +31,7 @@ import {
   renderMaintenancePage,
 } from "./views";
 
-const ADMINS_ONLY = "only cache admins on id.bresilla.com may do that";
+const ADMINS_ONLY = "only cache admins on gate.bresilla.com may do that";
 
 export interface CacheAppDeps {
   config: BaseConfig;

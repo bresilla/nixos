@@ -40,10 +40,12 @@
     disko.inputs.nixpkgs.follows = "nixpkgs";
     home-manager.url = "git+https://github.com/nix-community/home-manager?ref=release-26.05&shallow=1";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
-    warp.url = "git+https://github.com/bresilla/warp?shallow=1";
+    warp.url = "git+https://github.com/servworks/warp?shallow=1";
     bank.url = "git+https://github.com/servworks/bank?shallow=1";
     cast.url = "git+https://github.com/servworks/cast?shallow=1";
     veco.url = "git+https://github.com/servworks/veco?shallow=1";
+    silo.url = "git+https://github.com/servworks/silo?shallow=1";
+    gate.url = "git+https://github.com/servworks/gate?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -96,6 +98,8 @@
           bank = inputs.bank;
           cast = inputs.cast;
           veco = inputs.veco;
+          silo = inputs.silo;
+          gate = inputs.gate;
         };
       };
       profiles = lib.genAttrs roles (role: {

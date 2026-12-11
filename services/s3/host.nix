@@ -1,4 +1,4 @@
-{ config, lib, pkgs, pkgsUnstable, ... }:
+{ config, lib, pkgs, silo, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.s3;
@@ -16,10 +16,35 @@ in {
   config = lib.mkIf cfg.enable {
 
     bresilla.server.containers = [ "s3" ];
-    bresilla.server.keep.s3 = [ "/var/lib/nixos-containers/s3/var/lib/s3/root.env" ];
+    bresilla.server.keep.s3 = [ "/var/lib/nixos-containers/s3/var/lib/silo-secrets" ];
     bresilla.server.keepTo.s3 = "${mnt}/s3/config";
     bresilla.server.shares."s3" = "s3";
     systemd.services."container@s3".unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
+
+    systemd.services.s3-backup = {
+      description = "Copy storage.bresilla.com's silo database to nest";
+      unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
+      serviceConfig = { Type = "oneshot"; Nice = 10; };
+      path = [ pkgs.sqlite pkgs.coreutils pkgs.util-linux ];
+      script = ''
+        db=/var/lib/nixos-containers/s3/var/lib/silo/silo.db
+        [ -f "$db" ] && [ ! -L "$db" ] || exit 0
+        dst=${mnt}/s3/config/silo.db
+        install -d -m 0700 "$(dirname "$dst")"
+        u=$(stat -c %u "$db")
+        g=$(stat -c %g "$db")
+        tmp=$(mktemp)
+        chown "$u:$g" "$tmp"
+        setpriv --reuid="$u" --regid="$g" --clear-groups --no-new-privs \
+          sqlite3 "$db" ".backup '$tmp'"
+        install -m 0600 "$tmp" "$dst"
+        rm -f "$tmp"
+      '';
+    };
+    systemd.timers.s3-backup = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = { OnCalendar = "03:30 UTC"; Persistent = true; };
+    };
 
     bresilla.server.overlay.sites = {
       ${domain} = "${address}:443";
@@ -63,15 +88,13 @@ in {
       privateNetwork = true;
       bindMounts."/srv/s3" = { hostPath = "${mnt}/s3/data"; isReadOnly = false; };
       config = {
-        imports = [ ./. ];
-        _module.args.pkgsUnstable = pkgsUnstable;
+        imports = [ silo.nixosModules.silo ./. ];
         bresilla.services.s3 = {
           inherit domain uid;
           consoleAlias = alias;
           proxy = hostAddress;
-          package = pkgsUnstable.rustfs;
           login = {
-            issuer = "https://id.bresilla.com/oauth2/openid/s3";
+            issuer = "https://gate.bresilla.com/oauth2/openid/s3";
             client = "s3";
             envFile = "/var/lib/oidc/proxy.env";
             policyClaim = "s3_policy";

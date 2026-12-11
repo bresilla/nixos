@@ -1,20 +1,23 @@
-{ config, lib, pkgs, pkgsUnstable ? pkgs, ... }:
+# Container module for storage.bresilla.com / s3.bresilla.com: silo + Bun storage UI.
+{ config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.s3;
   siteUi = import ../ui { inherit pkgs; };
   storageWeb = import ../apps/storage/package.nix {
-    inherit pkgs pkgsUnstable siteUi;
+    inherit pkgs siteUi;
     libDir = ../lib;
   };
-  rootEnv = "/var/lib/s3/root.env";
-  rcDir = "/var/lib/s3/rc";
+  secretsDir = "/var/lib/silo-secrets";
+  hs512File = "${secretsDir}/token-hs512";
+  kekFile = "${secretsDir}/s3-kek";
+  uiTokenFile = "/var/lib/silo/ui-token";
+  siloPkg = config.services.silo.package;
 in {
   options.bresilla.services.s3 = {
     domain = lib.mkOption { type = lib.types.str; };
     consoleAlias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     proxy = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
-    package = lib.mkOption { type = lib.types.package; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };
@@ -33,142 +36,115 @@ in {
   };
 
   config = {
-    users.users.rustfs = { isSystemUser = true; uid = cfg.uid; group = "rustfs"; };
-    users.groups.rustfs.gid = cfg.uid;
+    users.users.silo.uid = cfg.uid;
+    users.groups.silo.gid = cfg.uid;
     users.users.storage-ui = { isSystemUser = true; group = "storage-ui"; };
     users.groups.storage-ui = { };
 
-    systemd.services.s3-root = {
-      description = "RustFS's root key";
-      before = [ "rustfs.service" "storage-ui-rc-alias.service" ];
-      requiredBy = [ "rustfs.service" "storage-ui-rc-alias.service" ];
-      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
-      path = [ pkgs.openssl pkgs.coreutils ];
+    services.silo = {
+      enable = true;
+      user = "silo";
+      group = "silo";
+      credentials = {
+        token-hs512 = hs512File;
+        s3-kek = kekFile;
+      };
+      settings = {
+        listen = "127.0.0.1:9000";
+        control-listen = "127.0.0.1:9001";
+        region = "us-east-1";
+        database.url = "sqlite:///var/lib/silo/silo.db?mode=rwc";
+        storage = {
+          type = "fs";
+          path = "/srv/s3";
+        };
+        auth = {
+          token = {
+            hs512-secret-file = "/run/credentials/silo.service/token-hs512";
+            issuer = "https://${cfg.domain}/";
+            audience = "silo";
+          };
+          proxy = {
+            trusted-proxies = [ "127.0.0.1" "::1" ];
+            header = "X-Forwarded-Preferred-Username";
+            groups-header = "X-Forwarded-Groups";
+            admin-group = "consoleAdmin";
+          };
+          s3 = {
+            kek-file = "/run/credentials/silo.service/s3-kek";
+          };
+        };
+      };
+    };
+
+    systemd.services.silo-secrets = {
+      description = "Generate silo signing key and S3 KEK";
+      before = [ "silo.service" "silo-ui-token.service" ];
+      requiredBy = [ "silo.service" "silo-ui-token.service" ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
+      path = [ pkgs.coreutils siloPkg ];
       script = ''
-        install -d -m 0710 -o root -g storage-ui /var/lib/s3
-        [ -s ${rootEnv} ] && exit 0
-        (umask 077; printf 'RUSTFS_ACCESS_KEY=root\nRUSTFS_SECRET_KEY=%s\n' "$(openssl rand -hex 24)" > ${rootEnv})
+        install -d -m 0700 -o root -g root ${secretsDir}
+        install -d -m 0750 -o silo -g silo /var/lib/silo /srv/s3
+        [ -s ${hs512File} ] || silo admin token keygen --alg hs512 --out ${hs512File}
+        [ -s ${kekFile} ] || silo admin kek keygen --out ${kekFile}
       '';
     };
 
-    systemd.services.rustfs = {
-      description = "RustFS object storage";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      wantedBy = [ "multi-user.target" ];
-      unitConfig.RequiresMountsFor = [ "/srv/s3" ];
-      environment = {
-        RUSTFS_VOLUMES = "/srv/s3";
-        RUSTFS_ADDRESS = "127.0.0.1:9000";
-        RUSTFS_CONSOLE_ENABLE = "false";
-        RUSTFS_BROWSER_REDIRECT_URL = "https://${cfg.domain}";
-        RUSTFS_OBS_LOG_DIRECTORY = "/var/lib/rustfs/logs";
-      };
-      serviceConfig = {
-        Type = "notify";
-        NotifyAccess = "main";
-        User = "rustfs";
-        Group = "rustfs";
-        StateDirectory = "rustfs";
-        EnvironmentFile = [ rootEnv ];
-        ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /srv/s3";
-        ExecStart = lib.getExe cfg.package;
-        LimitNOFILE = 1048576;
-        Restart = "always";
-        RestartSec = "10s";
-        TimeoutStartSec = "60s";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ReadWritePaths = [ "/srv/s3" ];
-        ProtectHome = true;
-        ProtectClock = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictSUIDSGID = true;
-        RestrictRealtime = true;
-        MemoryDenyWriteExecute = true;
-        UMask = "0077";
-      };
-    };
-
-    systemd.services.storage-ui-rc-alias = {
-      description = "Provision loopback rc alias config for storage-web";
-      after = [ "s3-root.service" ];
-      requires = [ "s3-root.service" ];
-      before = [ "storage-ui.service" ];
+    systemd.services.silo-ui-token = {
+      description = "Provision silo admin token for storage-ui";
+      after = [ "silo-secrets.service" ];
+      requires = [ "silo-secrets.service" ];
+      before = [ "silo.service" "storage-ui.service" ];
       requiredBy = [ "storage-ui.service" ];
-      path = [ pkgs.jq pkgs.coreutils ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        EnvironmentFile = [ rootEnv ];
+        User = "silo";
+        Group = "silo";
+        StateDirectory = "silo";
+        StateDirectoryMode = "0750";
+        LoadCredential = [ "token-hs512:${hs512File}" "s3-kek:${kekFile}" ];
         UMask = "0077";
       };
+      path = [ pkgs.coreutils siloPkg ];
       script = ''
-        install -d -m 0710 -o root -g storage-ui /var/lib/s3
-        install -d -m 0750 -o root -g storage-ui ${rcDir}
-        ak=$(printf '%s' "$RUSTFS_ACCESS_KEY" | jq -Rs .)
-        sk=$(printf '%s' "$RUSTFS_SECRET_KEY" | jq -Rs .)
-        pub=$(printf '%s' "https://${cfg.domain}" | jq -Rs .)
-        cat > ${rcDir}/config.toml.tmp <<EOF
-        schema_version = 1
-
-        [defaults]
-        output = "human"
-        color = "never"
-        progress = false
-
-        [[aliases]]
-        name = "storage"
-        endpoint = "http://127.0.0.1:9000"
-        access_key = $ak
-        secret_key = $sk
-        anonymous = false
-        region = "us-east-1"
-        signature = "v4"
-        bucket_lookup = "path"
-        insecure = false
-
-        [[aliases]]
-        name = "public"
-        endpoint = $pub
-        access_key = $ak
-        secret_key = $sk
-        anonymous = false
-        region = "us-east-1"
-        signature = "v4"
-        bucket_lookup = "path"
-        insecure = false
-        EOF
-        chown root:storage-ui ${rcDir}/config.toml.tmp
-        chmod 0640 ${rcDir}/config.toml.tmp
-        mv -f ${rcDir}/config.toml.tmp ${rcDir}/config.toml
+        silo admin -f ${config.services.silo.configFile} db migrate
+        [ -s ${uiTokenFile} ] && exit 0
+        silo admin -f ${config.services.silo.configFile} token create \
+          --sub storage-ui --admin --ttl 3650d --name storage-ui > ${uiTokenFile}.tmp
+        chmod 0600 ${uiTokenFile}.tmp
+        mv -f ${uiTokenFile}.tmp ${uiTokenFile}
       '';
+    };
+
+    systemd.services.silo = {
+      unitConfig.RequiresMountsFor = [ "/srv/s3" ];
+      after = [ "silo-secrets.service" "silo-ui-token.service" ];
+      requires = [ "silo-secrets.service" ];
     };
 
     systemd.services.storage-ui = {
       description = "${cfg.domain} web UI";
-      after = [ "rustfs.service" "storage-ui-rc-alias.service" ];
-      wants = [ "rustfs.service" ];
+      after = [ "silo.service" "silo-ui-token.service" ];
+      wants = [ "silo.service" ];
       wantedBy = [ "multi-user.target" ];
       environment = {
         WEB_MODE = "live";
         WEB_LISTEN = "127.0.0.1:8094";
         STORAGE_ORIGIN = "https://${cfg.domain}";
-        RC_ALIAS = "storage";
-        RC_PUBLIC_ALIAS = "public";
-        RC_CONFIG_DIR = rcDir;
+        SILO_S3_URL = "http://127.0.0.1:9000";
+        SILO_CONTROL_URL = "http://127.0.0.1:9001";
+        SILO_TOKEN_FILE = "/run/credentials/storage-ui.service/silo-token";
+        SILO_IDP_ENDPOINT = cfg.login.issuer;
         HOME = "/tmp";
       };
       serviceConfig = {
         ExecStart = "${storageWeb}/bin/bresilla-storage-web";
+        LoadCredential = [ "silo-token:${uiTokenFile}" ];
         Restart = "on-failure";
         User = "storage-ui";
         Group = "storage-ui";
-        ReadOnlyPaths = [ rcDir ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;
@@ -236,6 +212,16 @@ in {
           }
         }
       '';
+      authBlock = ''
+        forward_auth 127.0.0.1:4180 {
+          uri /oauth2/auth
+          copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+          @out status 401
+          handle_response @out {
+            redir * /oauth2/start?rd={uri}
+          }
+        }
+      '';
       routes = ''
         ${import ../headers.nix}
         request_header -X-Forwarded-User
@@ -263,6 +249,18 @@ in {
         handle @health {
           reverse_proxy 127.0.0.1:8094
         }
+        handle /readyz {
+          reverse_proxy 127.0.0.1:9001
+        }
+        handle /api/v1/auth/cli-login {
+          route {
+            ${authBlock}
+            reverse_proxy 127.0.0.1:9001
+          }
+        }
+        handle /api/v1/* {
+          reverse_proxy 127.0.0.1:9001
+        }
         handle /rustfs/console* {
           redir * / 302
         }
@@ -274,14 +272,7 @@ in {
         }
         handle @ui {
           route {
-            forward_auth 127.0.0.1:4180 {
-              uri /oauth2/auth
-              copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
-              @out status 401
-              handle_response @out {
-                redir * /oauth2/start?rd={uri}
-              }
-            }
+            ${authBlock}
             reverse_proxy 127.0.0.1:8094
           }
         }

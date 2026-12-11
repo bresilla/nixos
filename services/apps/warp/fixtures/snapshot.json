@@ -722,7 +722,7 @@
     }
   ],
   "ops": {
-    "control_url": "https://gate.bresilla.com",
+    "control_url": "https://warp.bresilla.com",
     "edge_domain": "bresilla.app",
     "posture_enforcement": "warn",
     "migrations_applied": 19,

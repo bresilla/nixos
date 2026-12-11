@@ -651,7 +651,7 @@ export class KanidmCliBackend implements IdBackend {
   constructor(opts: KanidmCliOptions = {}) {
     this.kanidmBin = opts.kanidmBin ?? process.env.KANIDM_BIN ?? Bun.which("kanidm") ?? "/run/current-system/sw/bin/kanidm";
     this.url = opts.url ?? process.env.KANIDM_URL ?? "https://127.0.0.1:8443";
-    this.publicOrigin = (opts.publicOrigin ?? process.env.KANIDM_PUBLIC_ORIGIN ?? "https://id.bresilla.com").replace(/\/$/, "");
+    this.publicOrigin = (opts.publicOrigin ?? process.env.KANIDM_PUBLIC_ORIGIN ?? "https://gate.bresilla.com").replace(/\/$/, "");
     this.adminName = opts.adminName ?? process.env.KANIDM_NAME ?? "idm_admin";
     this.passwordFile = opts.passwordFile ?? process.env.KANIDM_PASSWORD_FILE ?? "";
     this.password = opts.password ?? process.env.KANIDM_PASSWORD ?? "";

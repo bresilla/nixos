@@ -21,7 +21,7 @@ import { buildViews } from "./types";
 import { firstPath, renderStatusErrorPage, renderStatusPage } from "./views";
 
 const VIEW_COOKIE = "status_view";
-const ADMINS_ONLY = "only status admins on id.bresilla.com may change targets";
+const ADMINS_ONLY = "only status admins on gate.bresilla.com may change targets";
 
 export interface StatusAppDeps {
   config: BaseConfig;
@@ -96,7 +96,7 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
           return replyPage(
             renderStatusErrorPage(deps.assets, EMPTY_SNAPSHOT, {
               title: "sign in",
-              message: "sign in on id.bresilla.com first",
+              message: "sign in on gate.bresilla.com first",
               view: chosen,
               user: null,
               here: path,

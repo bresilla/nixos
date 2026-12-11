@@ -115,7 +115,7 @@ function parseEnforcement(raw: string | undefined): PostureEnforcement {
 }
 
 export function createGateApp(deps: GateAppDeps): (req: Request) => Promise<Response> {
-  const csrf = deps.csrf ?? createCsrfManager("gate-ui");
+  const csrf = deps.csrf ?? createCsrfManager("warp-ui");
   const issuedStore = new Map<string, { value: IssuedSecretResult; user: string; expiresAt: number }>();
 
   function storeIssued(value: IssuedSecretResult, user: string): string {
@@ -144,7 +144,7 @@ export function createGateApp(deps: GateAppDeps): (req: Request) => Promise<Resp
   return createWebHandler(
     deps.config,
     async ({ req, url, identity, audit }) => {
-      const admin = isAdmin(identity, "gate_admin");
+      const admin = isAdmin(identity, "warp_admin");
       const expectedOrigin = deps.origin ?? url.origin;
       const secure = expectedOrigin.startsWith("https:");
       const flash = url.searchParams.get("msg") ?? "";
@@ -277,7 +277,7 @@ export function createGateApp(deps: GateAppDeps): (req: Request) => Promise<Resp
         }
 
         const logAudit = (action: string, extra: Record<string, unknown> = {}) =>
-          audit({ service: "gate", user: identity.user ?? "anon", action, ...extra });
+          audit({ service: "warp", user: identity.user ?? "anon", action, ...extra });
 
         const path = url.pathname.replace(/\/+$/, "") || "/";
         try {
@@ -876,7 +876,7 @@ export function createGateApp(deps: GateAppDeps): (req: Request) => Promise<Resp
 
 if (import.meta.main) {
   const fixturesDir = resolve(dirname(import.meta.path), "../fixtures");
-  const config = loadBaseConfig("gate", DEFAULT_PORT, fixturesDir);
+  const config = loadBaseConfig("warp", DEFAULT_PORT, fixturesDir);
   const assets = loadSiteUi(config.siteUiDir);
   const backend: GateBackend =
     config.mode === "live" ? new LiveGateBackend() : new FixtureGateBackend(config.fixturesDir);
@@ -884,7 +884,7 @@ if (import.meta.main) {
     config,
     assets,
     backend,
-    origin: process.env.CONTROL_PLANE_URL || process.env.GATE_ORIGIN || undefined,
+    origin: process.env.CONTROL_PLANE_URL || process.env.WARP_ORIGIN || undefined,
   });
   serveWebApp(config, handler);
 }

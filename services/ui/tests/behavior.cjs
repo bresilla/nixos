@@ -94,7 +94,7 @@ const servicesDir = path.resolve(uiDir, '..');
       const beforeIcon = await page.locator('link[rel="icon"]').last().getAttribute('href');
       await page.locator('.site-switch-btn').click();
       await page.locator('[role="dialog"]').waitFor({ state: 'visible' });
-      assert.equal(await page.locator('.site-palette-item[href="https://gate.bresilla.com/"]').count(), 1);
+      assert.equal(await page.locator('.site-palette-item[href="https://warp.bresilla.com/"]').count(), 1);
       const filter = page.getByRole('combobox', { name: 'Find a service' });
       await page.keyboard.press('ArrowUp');
       assert.equal(await filter.getAttribute('aria-activedescendant'), 'site-option-status');
@@ -315,7 +315,7 @@ const servicesDir = path.resolve(uiDir, '..');
           role === 'anonymous'
             ? ''
             : `<nav class="navbar"><div class="navbar-nav"><a class="nav-link" href="/ui/apps"><i data-feather="grid"></i>Applications</a><a class="nav-link" href="/ui/profile">Profile</a>${role === 'admin' ? '<a class="nav-link" href="/ui/admin">Administration</a>' : ''}</div><div class="navbar-nav ms-md-auto"><a class="nav-link" href="/ui/logout">Sign out</a></div></nav>`;
-        await context.route('https://id.bresilla.com/**', (r) => {
+        await context.route('https://gate.bresilla.com/**', (r) => {
           const p = new URL(r.request().url()).pathname;
           if (p === '/v1/self') return r.fulfill({ json: { youare: { attrs: { name: ['alice'] } } } });
           if (p === '/pkg/override.css') return r.fulfill({ contentType: 'text/css', body: idCss });
@@ -327,7 +327,7 @@ const servicesDir = path.resolve(uiDir, '..');
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', (e) => errors.push(e.message));
-        await page.goto('https://id.bresilla.com/ui/apps');
+        await page.goto('https://gate.bresilla.com/ui/apps');
         if (role !== 'anonymous') {
           await page.getByLabel('alice account').click();
           await page.locator('header.site .who span').waitFor();

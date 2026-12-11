@@ -40,8 +40,8 @@ const {PNG}=require(path.join(process.env.SITE_PLAYWRIGHT,'lib/utilsBundle.js'))
       if(width===1280 && colorScheme==='light' && specimen.name!=='id') {
         const page=pages[1];
         await page.locator(selector+' a').filter({hasText:/Sign [Ii]n/}).click();
-        await page.waitForURL(url=>url.hostname==='id.bresilla.com',{waitUntil:'networkidle'});
-        assert.equal(new URL(page.url()).hostname,'id.bresilla.com');
+        await page.waitForURL(url=>url.hostname==='gate.bresilla.com',{waitUntil:'networkidle'});
+        assert.equal(new URL(page.url()).hostname,'gate.bresilla.com');
       }
       for(const context of contexts) await context.close();
     }

@@ -19,6 +19,7 @@ import {
 } from "../../../lib";
 import type { StorageBackend } from "./backend";
 import { FixtureStorageBackend, McCliBackend, RcCliBackend } from "./backend";
+import { SiloBackend } from "./silo-backend";
 import type { AnonymousPolicy } from "./types";
 import { isValidBucket, isValidExpire, isValidIamName, isValidKey, isValidPrefix } from "./types";
 import {
@@ -32,7 +33,7 @@ import {
   renderPolicyDetailPage,
 } from "./views";
 
-const ADMINS_ONLY = "only storage admins on id.bresilla.com may do that";
+const ADMINS_ONLY = "only storage admins on gate.bresilla.com may do that";
 const WRITERS_ONLY = "readwrite or admin permission required";
 
 export interface StorageAppDeps {
@@ -594,19 +595,28 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: StorageBackend =
     config.mode === "live"
-      ? process.env.RC_BIN && (process.env.RC_CONFIG_DIR || !process.env.MC_BIN)
-        ? new RcCliBackend({
-            bin: process.env.RC_BIN,
-            alias: process.env.RC_ALIAS || "storage",
-            publicAlias: process.env.RC_PUBLIC_ALIAS || null,
-            configDir: process.env.RC_CONFIG_DIR || null,
+      ? process.env.SILO_S3_URL || process.env.SILO_CONTROL_URL
+        ? new SiloBackend({
+            s3Url: process.env.SILO_S3_URL || "http://127.0.0.1:9000",
+            controlUrl: process.env.SILO_CONTROL_URL || "http://127.0.0.1:9001",
+            publicUrl: process.env.STORAGE_ORIGIN || "https://storage.bresilla.com",
+            token: process.env.SILO_TOKEN || undefined,
+            tokenFile: process.env.SILO_TOKEN_FILE || undefined,
+            idpEndpoint: process.env.SILO_IDP_ENDPOINT || "https://gate.bresilla.com/oauth2/openid/s3",
           })
-        : new McCliBackend({
-            bin: process.env.MC_BIN || "",
-            alias: process.env.MC_ALIAS || "storage",
-            publicAlias: process.env.MC_PUBLIC_ALIAS || null,
-            configDir: process.env.MC_CONFIG_DIR || null,
-          })
+        : process.env.RC_BIN && (process.env.RC_CONFIG_DIR || !process.env.MC_BIN)
+          ? new RcCliBackend({
+              bin: process.env.RC_BIN,
+              alias: process.env.RC_ALIAS || "storage",
+              publicAlias: process.env.RC_PUBLIC_ALIAS || null,
+              configDir: process.env.RC_CONFIG_DIR || null,
+            })
+          : new McCliBackend({
+              bin: process.env.MC_BIN || "",
+              alias: process.env.MC_ALIAS || "storage",
+              publicAlias: process.env.MC_PUBLIC_ALIAS || null,
+              configDir: process.env.MC_CONFIG_DIR || null,
+            })
       : new FixtureStorageBackend(config.fixturesDir);
   serveWebApp(config, createStorageApp({ config, assets, backend, origin: process.env.STORAGE_ORIGIN || undefined }));
 }

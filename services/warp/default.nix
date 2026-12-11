@@ -1,15 +1,15 @@
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.services.gate;
+  cfg = config.bresilla.services.warp;
   siteUi = import ../ui { inherit pkgs; };
-  gateWeb = import ../apps/gate/package.nix {
+  warpWeb = import ../apps/warp/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
   };
 in {
-  options.bresilla.services.gate = {
-    enable = lib.mkEnableOption "gate.bresilla.com";
-    domain = lib.mkOption { type = lib.types.str; default = "gate.bresilla.com"; };
+  options.bresilla.services.warp = {
+    enable = lib.mkEnableOption "warp.bresilla.com";
+    domain = lib.mkOption { type = lib.types.str; default = "warp.bresilla.com"; };
     edgeDomain = lib.mkOption { type = lib.types.str; default = "bresilla.app"; };
     warpPkg = lib.mkOption { type = lib.types.package; description = "Pinned warp CLI package."; };
     databaseUrl = lib.mkOption { type = lib.types.str; default = "sqlite:///var/lib/warp/warp.db?mode=rwc"; };
@@ -21,7 +21,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.services.gate-ui = {
+    systemd.services.warp-ui = {
       description = "${cfg.domain} web UI";
       after = [ "warp-migrate.service" ];
       wants = [ "warp.service" ];
@@ -36,7 +36,7 @@ in {
         HOME = "/tmp";
       };
       serviceConfig = {
-        ExecStart = "${gateWeb}/bin/bresilla-gate-web";
+        ExecStart = "${warpWeb}/bin/bresilla-warp-web";
         EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
         User = cfg.user;

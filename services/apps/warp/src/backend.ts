@@ -339,7 +339,7 @@ export class FixtureGateBackend implements GateBackend {
     this.policies = structuredClone(raw.policies ?? []);
     this.directMeshes = structuredClone(raw.direct_meshes ?? []);
     this.ops = {
-      control_url: raw.ops?.control_url ?? "https://gate.bresilla.com",
+      control_url: raw.ops?.control_url ?? "https://warp.bresilla.com",
       edge_domain: raw.ops?.edge_domain ?? "bresilla.app",
       posture_enforcement: raw.ops?.posture_enforcement ?? "warn",
       migrations_applied: raw.ops?.migrations_applied ?? 19,
@@ -1574,7 +1574,7 @@ export class LiveGateBackend implements GateBackend {
   constructor(opts: LiveGateOptions = {}) {
     this.bin = opts.warpBin ?? process.env.WARP_BIN ?? Bun.which("warp") ?? "/run/current-system/sw/bin/warp";
     this.databaseUrl = opts.databaseUrl ?? process.env.DATABASE_URL ?? "sqlite:///var/lib/warp/warp.db?mode=rwc";
-    this.controlUrl = opts.controlUrl ?? process.env.CONTROL_PLANE_URL ?? "https://gate.bresilla.com";
+    this.controlUrl = opts.controlUrl ?? process.env.CONTROL_PLANE_URL ?? "https://warp.bresilla.com";
     this.edgeDomain = opts.edgeDomain ?? process.env.WARP_EDGE_DOMAIN ?? "bresilla.app";
     this.stateDir = opts.stateDir ?? process.env.WARP_STATE_DIR;
   }

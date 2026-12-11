@@ -7,7 +7,7 @@ let
   mkBunWebApp = import (libDir + "/package.nix") { inherit pkgs; };
 in
 mkBunWebApp {
-  name = "gate";
+  name = "warp";
   appDir = ./.;
   inherit libDir siteUi;
 }

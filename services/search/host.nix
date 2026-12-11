@@ -34,7 +34,7 @@ in {
           own = { gitea = "http://${gitea}:80"; };
           ollama = "http://${lama}:11434";
           login = {
-            issuer = "https://id.bresilla.com/oauth2/openid/search";
+            issuer = "https://gate.bresilla.com/oauth2/openid/search";
             client = "search";
             envFile = "/var/lib/oidc/proxy.env";
           };

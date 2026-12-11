@@ -22,7 +22,7 @@ export interface SiteUiAssets {
   icons: Record<string, string>;
 }
 
-export const SIGN_OUT = "/oauth2/sign_out?rd=https%3A%2F%2Fid.bresilla.com%2Fui%2Flogout";
+export const SIGN_OUT = "/oauth2/sign_out?rd=https%3A%2F%2Fgate.bresilla.com%2Fui%2Flogout";
 export const RANK: Record<State, number> = { ok: 0, none: 0, warn: 1, fail: 2 };
 const PAGE_NAMES = new Set([
   "caches",
@@ -265,7 +265,7 @@ export function renderPage(
 ): string {
   const e = escapeHtml;
   const authPrefix = opts.authPrefix ?? "/oauth2";
-  const signOutHref = `${authPrefix}/sign_out?rd=https%3A%2F%2Fid.bresilla.com%2Fui%2Flogout`;
+  const signOutHref = `${authPrefix}/sign_out?rd=https%3A%2F%2Fgate.bresilla.com%2Fui%2Flogout`;
   const nav = opts.links
     .map(([key, href, label]) => `<a href="${e(href)}" ${key === opts.active ? "class=on aria-current=location" : ""}>${e(label)}</a>`)
     .join("");

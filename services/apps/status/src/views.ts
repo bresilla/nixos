@@ -622,7 +622,7 @@ class ReportRenderer {
         "copies stay where they are until forgotten or wiped",
       );
     }
-    if (!this.admin) body += "<p class=mute>Only status admins on id.bresilla.com can add or remove targets.</p>";
+    if (!this.admin) body += "<p class=mute>Only status admins on gate.bresilla.com can add or remove targets.</p>";
     return body;
   }
 

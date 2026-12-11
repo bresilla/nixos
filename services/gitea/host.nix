@@ -107,7 +107,7 @@ in {
           };
           login = {
             name = "id";
-            issuer = "https://id.bresilla.com/oauth2/openid/git";
+            issuer = "https://gate.bresilla.com/oauth2/openid/git";
             client = "git";
             proxyEnvFile = "/var/lib/oidc/proxy.env";
             adminClaim = "git_role";

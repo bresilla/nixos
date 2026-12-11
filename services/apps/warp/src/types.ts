@@ -1,4 +1,4 @@
-export const ADMINS_ONLY = "This service is restricted to gate administrators.";
+export const ADMINS_ONLY = "This service is restricted to warp administrators.";
 
 export const ORG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const NET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;

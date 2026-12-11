@@ -90,7 +90,7 @@ esac
       const backend = new LiveGateBackend({
         warpBin: fakeBin,
         databaseUrl: "postgresql:///warp?host=/run/postgresql",
-        controlUrl: "https://gate.bresilla.com",
+        controlUrl: "https://warp.bresilla.com",
         edgeDomain: "bresilla.app",
       });
 

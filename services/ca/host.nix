@@ -58,7 +58,7 @@ in {
         bresilla.services.ca = {
           inherit domain port;
           allow = [
-            "id.bresilla.com"
+            "gate.bresilla.com"
             "git.bresilla.com"
             "cache.bresilla.com"
             "build.bresilla.com"
@@ -68,7 +68,7 @@ in {
             "status.bresilla.com"
           ];
           # Before signing for a service, it checks the service's own port.
-          hosts."id.bresilla.com" = "10.231.3.2";
+          hosts."gate.bresilla.com" = "10.231.3.2";
           hosts."git.bresilla.com" = "10.231.0.2";
           hosts."cache.bresilla.com" = "10.231.1.2";
           hosts."build.bresilla.com" = "10.231.2.2";

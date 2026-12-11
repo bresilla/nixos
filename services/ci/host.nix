@@ -69,7 +69,7 @@ in {
         bresilla.services.ci = {
           domain = "build.bresilla.com";
           login = {
-            issuer = "https://id.bresilla.com/oauth2/openid/build";
+            issuer = "https://gate.bresilla.com/oauth2/openid/build";
             client = "build";
             envFile = "/var/lib/oidc/proxy.env";
             adminClaim = "build_role";

@@ -11,7 +11,7 @@ let
     gitea = { MemoryMax = "3G"; TasksMax = 2048; };
     cache = { MemoryMax = "8G"; TasksMax = 4096; };
     ci = { MemoryMax = "14G"; TasksMax = 8192; };
-    id = { MemoryMax = "1G"; TasksMax = 512; };
+    id = { MemoryMax = "2G"; TasksMax = 1024; };
     s3 = { MemoryMax = "4G"; TasksMax = 4096; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
     status = { MemoryMax = "512M"; TasksMax = 256; };
@@ -319,7 +319,7 @@ in {
           iifname "ve-ci" ip daddr 10.231.0.2 tcp dport 443 accept
           # Gitea webhooks and Radicle CI bridge call build.bresilla.com.
           iifname "ve-gitea" ip daddr 10.231.2.2 tcp dport 443 accept
-          # OIDC services reach id.bresilla.com directly.
+          # OIDC services reach gate.bresilla.com directly.
           iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.3.2 tcp dport 443 accept
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
           iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept

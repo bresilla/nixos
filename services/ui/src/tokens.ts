@@ -61,7 +61,6 @@ export const SERVICES: readonly ServiceEntry[] = [
   { id: "cast", name: "cast", host: "cast.bresilla.com", url: "https://cast.bresilla.com/", icon: "builds", scope: "overlay", description: "CI builds & builders" },
   { id: "bank", name: "bank", host: "bank.bresilla.com", url: "https://bank.bresilla.com/", icon: "database", scope: "overlay", description: "Nix binary caches" },
   { id: "silo", name: "silo", host: "silo.bresilla.com", url: "https://silo.bresilla.com/", icon: "box", scope: "overlay", description: "S3 object storage" },
-  { id: "search", name: "search", host: "search.bresilla.com", url: "https://search.bresilla.com/", icon: "search", scope: "overlay", description: "Web & local search" },
   { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
   { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
 ];

@@ -65,7 +65,6 @@ in {
             "cast.bresilla.com"
             "silo.bresilla.com"
             "warp.bresilla.com"
-            "search.bresilla.com"
             "status.bresilla.com"
           ];
           # Before signing for a service, it checks the service's own port.
@@ -76,7 +75,6 @@ in {
           hosts."cast.bresilla.com" = "10.231.2.2";
           hosts."silo.bresilla.com" = "10.231.4.2";
           hosts."warp.bresilla.com" = "10.231.5.2";
-          hosts."search.bresilla.com" = "10.231.10.2";
           hosts."status.bresilla.com" = "10.231.8.2";
           root = pki + "/bresilla-root.crt";
           intermediate = pki + "/bresilla-intermediate.crt";

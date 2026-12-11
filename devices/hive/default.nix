@@ -11,7 +11,6 @@ in
     ca.enable = true;
     veco.enable = true;
     status.enable = true;
-    search.enable = true;
     silo.enable = true;
     bank.enable = true;
     cast.enable = true;

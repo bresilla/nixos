@@ -50,18 +50,10 @@ in
       "com.moonlight_stream.Moonlight"
       "org.zotero.Zotero"
     ]);
-    # search.bresilla.com as Zen's search engine, from the address bar too.
+    # DuckDuckGo as Zen's default search engine, from the address bar too.
     bresilla.programs.flatpak.zenPolicies.SearchEngines = lib.mkIf cfg.everyday.enable {
-      Add = [{
-        Name = "search";
-        Description = "search.bresilla.com";
-        URLTemplate = "https://search.bresilla.com/search?q={searchTerms}";
-        SuggestURLTemplate = "https://search.bresilla.com/ac?q={searchTerms}";
-        IconURL = "https://search.bresilla.com/favicon.svg";
-        Method = "GET";
-        Alias = "@s";
-      }];
-      Default = "search";
+      Default = "DuckDuckGo";
+      Remove = [ "search" ];
     };
     xdg.mime.defaultApplications = lib.mkIf (cfg.defaultBrowser != null) (lib.genAttrs [
       "text/html"

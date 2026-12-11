@@ -16,7 +16,6 @@ let
     warp = { MemoryMax = "2G"; TasksMax = 1024; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
     status = { MemoryMax = "512M"; TasksMax = 256; };
-    search = { MemoryMax = "1G"; TasksMax = 512; };
   };
   names = lib.attrNames limits;
   # Containers that run their own Nix daemon, for CI: a persistent writable store
@@ -321,15 +320,12 @@ in {
           # Veco webhooks and Radicle CI bridge call cast.bresilla.com.
           iifname "ve-veco" ip daddr 10.231.2.2 tcp dport 443 accept
           # OIDC services reach gate.bresilla.com directly.
-          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-silo", "ve-warp", "ve-status", "ve-search" } ip daddr 10.231.3.2 tcp dport 443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-silo", "ve-warp", "ve-status" } ip daddr 10.231.3.2 tcp dport 443 accept
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
-          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-gate", "ve-silo", "ve-warp", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.8.2, 10.231.10.2 } tcp dport 443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-gate", "ve-silo", "ve-warp", "ve-status" } ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.8.2 } tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-ca" drop
-          # Search reads veco's public repositories and Ollama on lama.
-          iifname "ve-search" ip daddr 10.231.0.2 tcp dport 80 accept
-          iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 accept
           iifname "ve-*" ip daddr @private4 drop
           # From outside, only port forwards come in; hive's own proxies are not forwarded.
           oifname "ve-*" ct state established,related accept
@@ -338,7 +334,6 @@ in {
         }
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
-          iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 masquerade
           iifname "ve-cast" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 masquerade
         }
       '';

@@ -3,10 +3,10 @@
 let
   # The launcher's first engine is the one typed text is searched on.
   searchEngine = builtins.toJSON {
-    id = "bresilla";
+    id = "ddg";
     bang = "s";
-    name = "search.bresilla.com";
-    url = "https://search.bresilla.com/search?q=%s";
+    name = "DuckDuckGo";
+    url = "https://duckduckgo.com/?q=%s";
   };
 in
 {
@@ -21,12 +21,12 @@ in
           mkdir -p "$HOME/.local/state/eva" && cp -p "$old" "$HOME/.local/state/eva/eva.json"
         fi
       done
-      # search.bresilla.com first among the launcher's engines, the others kept.
+      # DuckDuckGo first among the launcher's engines, dropping retired bresilla search.
       settings="$HOME/.local/state/eva/eva.json"
       mkdir -p "$(dirname "$settings")"
       [ -s "$settings" ] || echo '{}' > "$settings"
       ${pkgs.jq}/bin/jq --argjson e '${searchEngine}' \
-        '.launcher.engines = [$e] + ((.launcher.engines // []) | map(select(.id != $e.id)))' \
+        '.launcher.engines = [$e] + ((.launcher.engines // []) | map(select(.id != $e.id and .id != "bresilla")))' \
         "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
     '';
     # Apps started from Morf inherit its PATH; a login's one lets them find setuid sudo.

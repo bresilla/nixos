@@ -30,12 +30,12 @@ Cloudflare tunnel; cert and status are NetBird-only.
 
 | Service | Address |
 | --- | --- |
-| gitea | git.bresilla.com |
-| bank (cache) | bank.bresilla.com |
-| cast (ci) | cast.bresilla.com |
-| id (gate) | gate.bresilla.com |
-| storage (S3) | storage.bresilla.com |
-| search | search.bresilla.com |
+| veco | veco.bresilla.com |
+| bank | bank.bresilla.com |
+| cast | cast.bresilla.com |
+| gate | gate.bresilla.com |
+| silo | silo.bresilla.com |
+| warp | warp.bresilla.com |
 | ca | cert.bresilla.com |
 | status | status.bresilla.com |
 

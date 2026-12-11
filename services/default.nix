@@ -14,7 +14,6 @@
     ./warp/host.nix
     ./ca/host.nix
     ./status/host.nix
-    ./search/host.nix
     ./overlay.nix
   ];
 }

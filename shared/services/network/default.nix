@@ -7,5 +7,6 @@
     ./privaxy.nix
     ./canup.nix
     ./wifiman.nix
+    ./hotspot.nix
   ];
 }

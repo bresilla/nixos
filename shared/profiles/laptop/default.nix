@@ -51,6 +51,8 @@
   bresilla.services.tunnels.mullvad.enable = lib.mkDefault true;
   bresilla.services.tunnels.tor.enable = lib.mkDefault true;
   bresilla.services.tunnels.teleport.enable = lib.mkDefault true;
+  bresilla.services.hotspot.enable = lib.mkDefault true;
+  bresilla.services.hotspot.country = lib.mkDefault "NL";
   bresilla.services.tunnels.uni.enable = lib.mkDefault true;
   # WUR: its gateway and login, the home drive at /wur/M and the DFS root at /wur/W.
   bresilla.services.tunnels.uni.gateway = lib.mkDefault "mol02.wur.nl:443";

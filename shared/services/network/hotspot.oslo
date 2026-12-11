@@ -1,0 +1,77 @@
+#!@oslo@
+# @describe A Wi-Fi hotspot sharing this machine's internet; its own Wi-Fi stays connected.
+#   Settings given to `hotspot up` are kept for the next time.
+
+PATH=@path@:$PATH
+root=/run/current-system/sw/bin/hotspot-root
+
+# @cmd Start the hotspot (or restart it with new settings)
+# @option -n --name <SSID>          the network's name; the hostname the first time
+# @option -p --password <PASS>      8 to 63 characters; asked for when none is kept
+# @option -s --security <SEC>       wpa2 (default), wpa1+2 or open
+# @option -b --band <GHZ>           2.4 (default) or 5
+# @option -c --channel <N>          a fixed channel; empty (-c '') follows the Wi-Fi's own
+# @flag --hidden                    do not broadcast the name
+# @flag --visible                   broadcast the name again
+# @flag --isolate                   clients cannot reach each other
+# @flag --no-isolate                clients can reach each other again
+# @flag --ask-password              type a new password
+# @flag --qr                        show a QR code to join with, once up
+up() {
+  local -a set=()
+  [ -n "${argc_name:-}" ] && set+=("name=$argc_name")
+  [ -n "${argc_security:-}" ] && set+=("security=$argc_security")
+  [ -n "${argc_band:-}" ] && set+=("band=$argc_band")
+  [ -n "${argc_channel+x}" ] && set+=("channel=$argc_channel")
+  [ -n "${argc_hidden:-}" ] && set+=("hidden=1")
+  [ -n "${argc_visible:-}" ] && set+=("hidden=0")
+  [ -n "${argc_isolate:-}" ] && set+=("isolate=1")
+  [ -n "${argc_no_isolate:-}" ] && set+=("isolate=0")
+  [ -n "${argc_password:-}" ] && set+=("password=$argc_password")
+  [ ${#set[@]} -eq 0 ] || printf '%s\n' "${set[@]}" | sudo -n "$root" set || return
+
+  local ready=0
+  sudo -n "$root" ready || ready=$?
+  if [ "$ready" = 2 ]; then
+    printf 'name=%s\nsecurity=wpa2\nband=2.4\n' "$(uname -n)" | sudo -n "$root" set || return
+    sudo -n "$root" ready || ready=$?
+  fi
+  if [ "$ready" = 3 ] || [ -n "${argc_ask_password:-}" ]; then
+    local pass
+    read -rsp "hotspot password (8 to 63 characters): " pass; echo
+    printf 'password=%s\n' "$pass" | sudo -n "$root" set || return
+  fi
+
+  sudo -n "$root" up || return
+  [ -z "${argc_qr:-}" ] || qr
+}
+
+# @cmd Stop the hotspot
+down() {
+  exec sudo -n "$root" down
+}
+
+# @cmd Whether it is up, and its settings (also `hotspot` alone)
+status() {
+  sudo -n "$root" status
+  sudo -n "$root" show | sed 's/^/  /'
+}
+
+# @cmd The devices connected to it
+clients() {
+  exec sudo -n "$root" clients
+}
+
+# @cmd A QR code a phone's camera joins with
+qr() {
+  sudo -n "$root" qr | qrencode -t ansiutf8
+}
+
+# @cmd The hotspot's recent log
+# @arg lines  how many lines (40)
+log() {
+  exec sudo -n "$root" log "${argc_lines:-40}"
+}
+
+[ $# -gt 0 ] || set -- status
+argc "$@"

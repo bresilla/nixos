@@ -46,7 +46,6 @@ in
       lazygit
       onefetch
       soft-serve
-      tea
 
       # Development environments and editor tools
       # For the Python scripts in ~/.local/sbin (ailimit, animegen, input_ssh_*).
@@ -127,7 +126,6 @@ in
     ++ lib.optional (!pkgs.stdenv.hostPlatform.isRiscV) pkgs.cpufetch
     ++ builtins.filter (p: p != null) [
       (bresilla.radicle or null)
-      (bresilla.tunnet or null)
     ];
   };
 }

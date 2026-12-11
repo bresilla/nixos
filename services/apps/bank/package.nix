@@ -10,7 +10,4 @@ mkBunWebApp {
   name = "cache";
   appDir = ./.;
   inherit libDir siteUi;
-  cliName = "cache-pin";
-  cliEntrypoint = "src/cli.ts";
-  cliEnvVar = "CACHE_PIN_BIN";
 }

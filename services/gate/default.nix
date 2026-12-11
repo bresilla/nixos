@@ -35,7 +35,6 @@ in
   options.bresilla.services.gate = {
     domain = lib.mkOption { type = lib.types.str; };
     displayName = lib.mkOption { type = lib.types.str; default = "bresilla"; };
-    proxy = lib.mkOption { type = lib.types.str; };
     admin = {
       name = lib.mkOption { type = lib.types.str; };
       displayName = lib.mkOption { type = lib.types.str; };

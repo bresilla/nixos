@@ -52,8 +52,8 @@ const MIRROR_MODE_LABEL: Record<MirrorMode, string> = {
 
 const MIRROR_MODE_DESC: Record<MirrorMode, string> = {
   "two-way": "two-way: fast-forward whichever side is behind",
-  push: "push: gitea to the remote",
-  pull: "pull: the remote to gitea",
+  push: "push: veco to the remote",
+  pull: "pull: the remote to veco",
 };
 
 const MIRROR_STATUS_TEXT: Record<MirrorHealth, string> = {
@@ -158,7 +158,7 @@ function renderMirrorTargetCard(ctx: ViewContext, base: string, m: MirrorLink): 
     .join("");
 
   const divergedNote = m.diverged.length
-    ? `<p class="mute" style="margin:0">Nothing was pushed. Bring diverged refs into gitea or reconcile the remote, then sync again.</p>`
+    ? `<p class="mute" style="margin:0">Nothing was pushed. Bring diverged refs into veco or reconcile the remote, then sync again.</p>`
     : "";
 
   const webLink = web
@@ -207,7 +207,7 @@ function renderRepoMirrorsPanel(ctx: ViewContext, snap: GitSnapshot, repo: GitRe
 
   const cardsHtml = repo.mirror_links.length
     ? `<div style="border:1px solid var(--line);border-radius:var(--git-radius-sm);overflow:hidden">${repo.mirror_links.map((m) => renderMirrorTargetCard(ctx, base, m)).join("")}</div>`
-    : `<p class="mute" style="margin:0">No mirrors yet. Gitea stays the source of truth; mirrors follow it every 30 seconds.</p>`;
+    : `<p class="mute" style="margin:0">No mirrors yet. Veco stays the source of truth; mirrors follow it every 5 minutes.</p>`;
 
   const addHelp = ns
     ? `Filled in from ${e(repo.owner)}'s namespace <code>${e(ns)}</code>; any SSH address works.`
@@ -221,7 +221,7 @@ function renderRepoMirrorsPanel(ctx: ViewContext, snap: GitSnapshot, repo: GitRe
       `<label>Sync mode</label><select name="mode">${mirrorModeOptions("two-way")}</select>` +
       `</div>` +
       `<p class="mute" style="margin:0">${addHelp}</p>` +
-      `<p class="mute" style="margin:0">Push and two-way first check that the remote has nothing gitea lacks; if it has, nothing is pushed and this page lists what would be lost.</p>` +
+      `<p class="mute" style="margin:0">Push and two-way first check that the remote has nothing veco lacks; if it has, nothing is pushed and this page lists what would be lost.</p>` +
       `<div class="actions"><button>${gitIcon("plus", 14)}<span>Add mirror target</span></button></div></form>`
     : "";
 
@@ -471,7 +471,7 @@ export function renderRepoSettingsPage(
     const hookForm =
       `<form class="stack" method="post" action="${base}/settings/hooks/add">${csrfField(ctx.csrfToken)}` +
       `<div class="fields">` +
-      `<label>Target URL</label><input name="url" required placeholder="https://cast.bresilla.com/hooks/gitea">` +
+      `<label>Target URL</label><input name="url" required placeholder="https://cast.bresilla.com/api/v1/webhooks">` +
       `<label>Events</label><input name="events" value="push,pull_request,create">` +
       `</div><div class="actions"><button>${gitIcon("plus", 14)}<span>Add webhook</span></button></div></form>`;
 
@@ -930,7 +930,7 @@ export function renderRadicleHubPage(ctx: ViewContext, snap: GitSnapshot): strin
 
   const kpis =
     `<div class="kpis">` +
-    `<div class="kpi"><span class="label">Node Alias</span><span class="val"><code>${e(snap.meta.radicle_alias)}</code></span><span class="sub">2-way Gitea ↔ Radicle COB sync</span></div>` +
+    `<div class="kpi"><span class="label">Node Alias</span><span class="val"><code>${e(snap.meta.radicle_alias)}</code></span><span class="sub">2-way Veco ↔ Radicle COB sync</span></div>` +
     `<div class="kpi"><span class="label">Published Repos</span><span class="val">${publishedRepos.length} <span class="sub">/ ${repos.length}</span></span><span class="sub">announced on P2P network</span></div>` +
     `<div class="kpi"><span class="label">Public Seeds</span><span class="val">${snap.meta.radicle_seeds.length} ${pill("ok", "connected")}</span><span class="sub">outbound gossip replication</span></div>` +
     `<div class="kpi"><span class="label">Encrypted Backup</span><span class="val">${pill("ok", relTime(snap.meta.radicle_last_backup))}</span><span class="sub">${e(fmtWhen(snap.meta.radicle_last_backup))} · age YubiKey</span></div>` +
@@ -1047,7 +1047,7 @@ export function renderAdminPage(
       `<dt>SSH Endpoint</dt><dd><code>${e(snap.meta.ssh_domain)}</code></dd>` +
       `<dt>CI Integration</dt><dd><a href="${e(snap.meta.ci_url)}" target="_blank" rel="noreferrer">${e(snap.meta.ci_url)} ↗</a></dd>` +
       `<dt>Radicle Node</dt><dd><code>${e(snap.meta.radicle_alias)}</code> · ${snap.meta.radicle_seeds.length} public seeds</dd>` +
-      `<dt>Gitea Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
+      `<dt>Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
       `<dt>Radicle Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.radicle_last_backup))} <span class="mute">age YubiKey encrypted (${e(relTime(snap.meta.radicle_last_backup))})</span></dd>` +
       `</dl>`;
 
@@ -1147,7 +1147,7 @@ export function renderAdminPage(
       `<dt>Published Repos</dt><dd>${publishedCount} / ${snap.repos.length}</dd>` +
       `<dt>Backup Schedule</dt><dd>Nightly systemd timer · age YubiKey encrypted</dd>` +
       `<dt>Last Radicle Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.radicle_last_backup))} <span class="mute">(${e(relTime(snap.meta.radicle_last_backup))})</span></dd>` +
-      `<dt>Last Gitea Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
+      `<dt>Last Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
       `</dl>`;
 
     const seedRows = snap.meta.radicle_seeds.map((s) => [`<code>${e(s)}</code>`, pill("ok", "outbound connected")]);

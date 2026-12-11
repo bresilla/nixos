@@ -21,7 +21,7 @@ import { buildViews } from "./types";
 import { firstPath, renderStatusErrorPage, renderStatusPage } from "./views";
 
 const VIEW_COOKIE = "status_view";
-const ADMINS_ONLY = "only status admins on gate.bresilla.com may change targets";
+const ADMINS_ONLY = "only info admins on gate.bresilla.com may change targets";
 
 export interface StatusAppDeps {
   config: BaseConfig;

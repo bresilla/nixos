@@ -99,25 +99,10 @@ local function main()
         role = info.profile
         write(repo .. "/machine.nix", "{ profile = " .. quoted(role) .. "; device = " .. quoted(device) .. "; }\n")
       end
-    elseif oslo.run{"sh", "-c", "test -r /proc/device-tree/compatible && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -Fxq fairphone,fp6"}.ok then
-      -- Import the account from the initial standalone FP6 installation.
-      role, device = "phone", "fair"
-      local username = nix("eval", "--raw", "--file", "/etc/nixos/user.nix", "--apply",
-        "module: module.bresilla.phone.user.name or module.bresilla.user.name")
-      write(repo .. "/user.nix", "{ bresilla.user.name = " .. quoted(username) .. "; }\n")
-      write(repo .. "/machine.nix", '{ profile = "phone"; device = "fair"; }\n')
-      info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/fair/device.json")))
     else
-      local is_t480 = oslo.run{"cmp", "-s", "/etc/nixos/disko.nix", repo .. "/devices/nova/storage.nix"}.ok
-      role = arg[2] or (is_t480 and "laptop") or choose("Installed profile", roles)
-      -- Preserve older installations' root-level Disko/hardware files.
+      role = arg[2] or choose("Installed profile", roles)
       if not oslo.fs.exists(repo .. "/disko.nix") and not oslo.fs.exists(repo .. "/hardware.nix") then
         die("This installation needs a device selection or its existing hardware/disko.nix.")
-      end
-      if role == "laptop" and is_t480 then
-        device = "nova"
-        info = oslo.json.decode(assert(oslo.fs.read(repo .. "/devices/nova/device.json")))
-        write(repo .. "/machine.nix", '{ profile = "laptop"; device = "nova"; }\n')
       end
     end
     if not valid_role(role) then die("Unknown profile") end
@@ -253,10 +238,9 @@ local function main()
     layout = directory .. "/storage.nix"
     local platform = ({x86_64 = "x86_64-linux", aarch64 = "aarch64-linux"})[run({"uname", "-m"}, true)]
     if not platform then die("Unsupported CPU architecture") end
-    info = {name = device, profile = role, system = platform, install = "disko", boot = generated and "uefi" or "custom"}
+    info = {name = device, profile = role, system = platform, install = "disko", boot = generated and "uefi" or "custom", loader = generated and "systemd-boot" or nil}
     write(directory .. "/device.json", oslo.json.encode(info) .. "\n")
-    write(directory .. "/default.nix", '{ imports = [ ./hardware.nix ./storage.nix'
-      .. (generated and ' ../shared/uefi.nix' or '') .. ' ]; }\n')
+    write(directory .. "/default.nix", "{ imports = [ ./hardware.nix ./storage.nix ]; }\n")
   end
   if info.boot == "uefi" and not oslo.fs.exists("/sys/firmware/efi") then die("Boot the live environment in UEFI mode for this device") end
   local platform = ({x86_64 = "x86_64-linux", aarch64 = "aarch64-linux"})[run({"uname", "-m"}, true)]
@@ -328,8 +312,8 @@ local function main()
   root({"bash", repo .. "/shared/installer/save-identity.sh", repo, "/mnt/etc/nixos", device})
   root({"nixos-install", "--root", "/mnt", "--flake", "path:" .. repo .. "#" .. role,
     "--option", "accept-flake-config", "true",
-    "--option", "extra-substituters", caches.termworks.url,
-    "--option", "extra-trusted-public-keys", caches.termworks.key})
+    "--option", "extra-substituters", caches.bresilla.url,
+    "--option", "extra-trusted-public-keys", caches.bresilla.key})
   root({prepare, "/mnt"})
   print("Set the password for " .. username .. ":")
   root({"nixos-enter", "--root", "/mnt", "--", "passwd", username})

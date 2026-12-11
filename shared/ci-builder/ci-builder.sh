@@ -1,4 +1,4 @@
-# Sets up, shows or removes this machine as a CI builder for build.bresilla.com.
+# Sets up, shows or removes this machine as a CI builder for cast.bresilla.com.
 # Any Linux with Nix (as a daemon) and systemd; on NixOS use the
 # bresilla.nix.ciBuilder options instead.
 usage() {
@@ -28,7 +28,6 @@ nixconf=/etc/nix/nix.conf
 [ -e /etc/nix/nix.custom.conf ] && nixconf=/etc/nix/nix.custom.conf
 self=$(readlink -f "$0")
 home=/var/lib/nix-ssh
-unit=/etc/systemd/system/nix-ci-cicd0.service
 
 drop_block() {
   [ -e "$nixconf" ] && sed -i '/^# nix-ci-builder begin$/,/^# nix-ci-builder end$/d' "$nixconf"
@@ -43,21 +42,6 @@ if [ "$action" = status ]; then
   echo "nix: $(grep -A3 '^# nix-ci-builder begin' "$nixconf" 2>/dev/null | grep extra-platforms || echo "not set up")"
   echo "login: $(grep -c ci-ci-builder "$home/.ssh/authorized_keys" 2>/dev/null || echo 0) ci key(s) for nix-ssh"
   exit 0
-fi
-
-if [ -f "$unit" ]; then
-  systemctl disable --now nix-ci-cicd0.service
-  if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
-    ufw --force delete allow in on cicd0 to any port 22 proto tcp >/dev/null
-  fi
-  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    if firewall-cmd --permanent --zone=trusted --query-interface=cicd0 >/dev/null; then
-      firewall-cmd --permanent --zone=trusted --remove-interface=cicd0 >/dev/null
-      firewall-cmd --reload >/dev/null
-    fi
-  fi
-  rm -f "$unit" /etc/wireguard/cicd0.conf
-  systemctl daemon-reload
 fi
 
 if [ "$action" = remove ]; then

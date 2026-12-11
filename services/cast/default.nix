@@ -8,14 +8,12 @@ let
   buildWeb = import ../apps/cast/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
-    cast = castPackage;
   };
   localCache = url: builtins.replaceStrings [ "https://bank.bresilla.com" "https://cache.bresilla.com" ] [ cfg.cache cfg.cache ] url;
 in {
   options.bresilla.services.cast = {
     domain = lib.mkOption { type = lib.types.str; };
     cache = lib.mkOption { type = lib.types.str; };
-    proxy = lib.mkOption { type = lib.types.str; };
     login = lib.mkOption {
       default = null;
       type = lib.types.nullOr (lib.types.submodule {
@@ -95,80 +93,28 @@ in {
       };
     };
     systemd.services.cast = {
-      after = [ "builder-key.service" "cast-migrate.service" ];
-      requires = [ "builder-key.service" "cast-migrate.service" ];
-    };
-
-    services.cast-forge.enable = false;
-
-    systemd.tmpfiles.rules = [
-      "d /var/lib/cast-ui 0700 cast cast -"
-      "d /var/lib/cast-secrets 0700 root root -"
-      "d /var/lib/cast-forge-secrets 0700 root root -"
-    ];
-    systemd.services.cast-migrate = {
-      description = "Migrate murosd state and secrets to cast";
-      wantedBy = [ "multi-user.target" ];
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
-      before = [ "cast.service" "cast-ui-permissions.service" "cast-ui.service" "cast-forge.service" ];
-      path = [ pkgs.coreutils pkgs.sqlite ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        install -d -m 0750 -o cast -g cast /var/lib/cast
-        install -d -m 0700 -o cast -g cast /var/lib/cast-ui
-        install -d -m 0700 -o root -g root /var/lib/cast-secrets /var/lib/cast-forge-secrets
-        install -d -m 0750 -o root -g cast /var/lib/ci
-        install -d -m 0700 -o cast -g cast /var/lib/ci/secrets
-        if [ ! -e /var/lib/cast/server.db ] && [ -f /var/lib/murosd/server.db ]; then
-          cp -a /var/lib/murosd/. /var/lib/cast/
-          chown -R cast:cast /var/lib/cast
-          sqlite3 /var/lib/cast/server.db <<'SQL'
-        UPDATE log SET path = replace(path, '/var/lib/murosd/', '/var/lib/cast/') WHERE path LIKE '/var/lib/murosd/%';
-        UPDATE builder SET user = 'cast-worker' WHERE user = 'muros-worker';
-        DELETE FROM worker_capability;
-        SQL
-        fi
-        if [ ! -s /var/lib/cast-secrets/token-secret ] && [ -s /var/lib/murosd-secrets/token-secret ]; then
-          install -m 0600 -o root -g root /var/lib/murosd-secrets/token-secret /var/lib/cast-secrets/token-secret
-        fi
-        for f in forge-integration forge-gitea-hook forge-gitea-token; do
-          if [ ! -s "/var/lib/cast-forge-secrets/$f" ] && [ -s "/var/lib/muros-forge-secrets/$f" ]; then
-            install -m 0600 -o root -g root "/var/lib/muros-forge-secrets/$f" "/var/lib/cast-forge-secrets/$f"
-          fi
-        done
-        if [ ! -e /var/lib/cast-ui/frontend.db ] && [ -f /var/lib/muros-ui/frontend.db ]; then
-          cp -a /var/lib/muros-ui/. /var/lib/cast-ui/
-          chown -R cast:cast /var/lib/cast-ui
-        fi
-        if [ ! -s /var/lib/ci/secrets/bank-token ] && [ -s /var/lib/ci/secrets/attic-token ]; then
-          install -m 0600 -o cast -g cast /var/lib/ci/secrets/attic-token /var/lib/ci/secrets/bank-token
-        fi
-      '';
     };
+
+    systemd.tmpfiles.rules = [
+      "d /var/lib/cast 0750 cast cast -"
+      "d /var/lib/cast-ui 0700 cast cast -"
+      "d /var/lib/cast-secrets 0700 root root -"
+      "d /var/lib/ci 0750 root cast -"
+      "d /var/lib/ci/secrets 0700 cast cast -"
+    ];
     systemd.services.cast-ui-permissions = {
-      after = [ "builder-key.service" "cast-migrate.service" ];
-      requires = [ "builder-key.service" "cast-migrate.service" ];
-      before = [ "cast-forge.service" ];
+      after = [ "builder-key.service" ];
+      requires = [ "builder-key.service" ];
       serviceConfig.Type = "oneshot";
       serviceConfig.RemainAfterExit = true;
       script = ''
         test ! -L /var/lib/ci
         test ! -L /var/lib/ci/secrets
-        install -d -m 0700 -o root -g root /var/lib/cast-forge-secrets /var/lib/cast-secrets
+        install -d -m 0700 -o root -g root /var/lib/cast-secrets
         install -d -m 0750 -o root -g cast /var/lib/ci
         install -d -m 0700 -o cast -g cast /var/lib/ci/secrets
-        for f in forge-integration forge-gitea-hook forge-gitea-token; do
-          src=/var/lib/ci/secrets/$f
-          dst=/var/lib/cast-forge-secrets/$f
-          if [ ! -s "$dst" ] && [ -f "$src" ] && [ ! -L "$src" ]; then
-            install -m 0600 -o root -g root "$src" "$dst"
-            rm -f "$src"
-          fi
-        done
         for name in bank-token pin-token saved; do
           path=/var/lib/ci/secrets/$name
           test ! -L "$path"
@@ -194,7 +140,6 @@ in {
         CI_ORIGIN = "https://${cfg.domain}";
         CI_SECRETS = "/var/lib/ci/secrets";
         CI_SYSTEMS = "x86_64-linux aarch64-linux riscv64-linux";
-        LEGACY_BUILD_DB = "/var/lib/cast-ui/frontend.db";
         NIX_SSHOPTS = "-F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oIdentitiesOnly=yes";
         HOME = "/tmp";
       };
@@ -266,10 +211,6 @@ in {
             reverse_proxy 127.0.0.1:4180
           }
         ''}
-        @hooks path /hooks/gitea /api/v1/hooks/gitea
-        handle @hooks {
-          reverse_proxy 127.0.0.1:8092
-        }
         @health {
           method GET HEAD
           path /-/health
@@ -323,7 +264,7 @@ in {
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_build_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
+      cookie = { name = "_cast_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {

@@ -47,7 +47,6 @@ in {
   options.bresilla.services.bank = {
     url = lib.mkOption { type = lib.types.str; };
     alias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
-    proxy = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
     login = lib.mkOption {
       default = null;
@@ -91,28 +90,7 @@ in {
     users.users.bank = { isSystemUser = true; inherit (cfg) uid; group = "bank"; home = dir; };
     users.groups.bank.gid = cfg.uid;
 
-    systemd.services.bank-env = {
-      description = "Migrate atticd.env to bank.env";
-      wantedBy = [ "multi-user.target" ];
-      before = [ "bank.service" "bank-gc.service" "bank-ui.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        if [ ! -s /var/lib/bank.env ] && [ -s /var/lib/atticd.env ]; then
-          ${pkgs.coreutils}/bin/install -m 0600 -o root -g root /dev/null /var/lib/bank.env.tmp
-          ${pkgs.gnused}/bin/sed 's/^ATTIC_SERVER_/BANK_SERVER_/' /var/lib/atticd.env > /var/lib/bank.env.tmp
-          ${pkgs.coreutils}/bin/chown bank:bank /var/lib/bank.env.tmp
-          ${pkgs.coreutils}/bin/chmod 0400 /var/lib/bank.env.tmp
-          ${pkgs.coreutils}/bin/mv -f /var/lib/bank.env.tmp /var/lib/bank.env
-        fi
-      '';
-    };
-
     systemd.services.bank = {
-      after = [ "bank-env.service" ];
-      requires = [ "bank-env.service" ];
       serviceConfig = {
         DynamicUser = lib.mkForce false;
         ReadWritePaths = [ dir storage ];
@@ -147,8 +125,7 @@ in {
     };
 
     systemd.services.bank-gc = {
-      after = [ "bank.service" "bank-env.service" "network-online.target" ];
-      requires = [ "bank-env.service" ];
+      after = [ "bank.service" "network-online.target" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
       startAt = "daily";
@@ -207,8 +184,7 @@ in {
     systemd.services.bank-ui = {
       description = "${cfg.url} web UI";
       wantedBy = [ "multi-user.target" ];
-      after = [ "bank.service" "bank-env.service" ];
-      requires = [ "bank-env.service" ];
+      after = [ "bank.service" ];
       unitConfig.RequiresMountsFor = [ storage ];
       environment = {
         WEB_MODE = "live";
@@ -303,8 +279,8 @@ in {
             reverse_proxy 127.0.0.1:8082
           }
         }
-        @tunnel host ${domain}${lib.optionalString (cfg.alias != null) " ${cfg.alias}"}
-        handle @tunnel {
+        @https host ${domain}${lib.optionalString (cfg.alias != null) " ${cfg.alias}"}
+        handle @https {
           reverse_proxy 127.0.0.1:8081 {
             header_up X-Forwarded-Proto https
           }

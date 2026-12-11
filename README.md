@@ -6,14 +6,14 @@ My machines, one flake. `install.sh` installs and updates them.
 shared/      profiles (laptop, workstation, handheld, phone, server, iot) and the modules they use
 devices/     one folder per hostname: device.json, disks, machine-only settings
 services/    what hive hosts, one NixOS container each
-packages/    built by CI into cache.bresilla.com
+packages/    built by CI into bank.bresilla.com
 configs/     dotfiles, linked from ~/.dot
 ```
 
 Hardware recipes (kernels, firmware) live in
 [bresilla/devices](https://github.com/bresilla/devices). The desktop is
 [eva](https://github.com/bresilla/eva). Both arrive as pinned binaries from
-cache.bresilla.com, so machines download and never compile.
+bank.bresilla.com, so machines download and never compile.
 
 ## Machines
 
@@ -25,8 +25,8 @@ cache.bresilla.com, so machines download and never compile.
 | gate | public VPS |
 | others | laptops, phones, handhelds, boards: see `devices/` |
 
-All machines join NetBird as `<host>.netbird`. Public sites go out through the
-Cloudflare tunnel; cert and status are NetBird-only.
+All machines join NetBird as `<host>.netbird`. Every service on hive is
+reached only over the NetBird overlay with TLS certificates from `cert.bresilla.com`.
 
 | Service | Address |
 | --- | --- |
@@ -40,8 +40,8 @@ Cloudflare tunnel; cert and status are NetBird-only.
 | info | info.bresilla.com |
 
 Backups: each service copies itself nightly into its share on nest, btrbk
-snapshots hourly, and dump pushes the daily snapshot to the targets on the
-status page. Secrets leave only encrypted to the two YubiKeys.
+snapshots hourly, and dump pushes the daily snapshot to the targets on
+`info.bresilla.com`. Secrets leave only encrypted to the two YubiKeys.
 
 ## Update
 

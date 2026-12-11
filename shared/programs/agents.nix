@@ -25,7 +25,6 @@ in
       agents.antigravity-cli
 
       agents.tokscale
-      agents.beads
       agents.voxtype
 
       nerv.magi

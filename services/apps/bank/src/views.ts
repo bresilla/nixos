@@ -361,7 +361,7 @@ export function renderCacheConnectPage(
     `<div class=cmd-card><div class=ch><b>NixOS module</b><span class=mute>configuration.nix</span></div><div class=cb>${copyBlock(assets, "sn-nixos", nixosSnippet)}</div></div>` +
     `<div class=cmd-card><div class=ch><b>nix.conf</b><span class=mute>/etc/nix/nix.conf</span></div><div class=cb>${copyBlock(assets, "sn-conf", nixConfSnippet)}</div></div>` +
     `<div class=cmd-card><div class=ch><b>Flake nixConfig</b><span class=mute>flake.nix</span></div><div class=cb>${copyBlock(assets, "sn-flake", flakeSnippet)}</div></div>` +
-    `<div class=cmd-card><div class=ch><b>Push builds</b><span class=mute>bank CLI</span></div><div class=cb>${copyBlock(assets, "sn-push", pushSnippet)}<p class=mute style="margin:0">Uploads via ${e(publicUrl)} cap at 100 MB (tunnel); push larger paths over NetBird.</p></div></div>` +
+    `<div class=cmd-card><div class=ch><b>Push builds</b><span class=mute>bank CLI</span></div><div class=cb>${copyBlock(assets, "sn-push", pushSnippet)}<p class=mute style="margin:0">Served over NetBird on ${e(publicUrl)} (or directly at <code>http://hive.netbird:8080</code>).</p></div></div>` +
     `</div>`;
 
   const body = cacheWorkspaceBand(assets, cache, "connect", ctx.isAdmin) + keyCapsule + grid;
@@ -503,7 +503,7 @@ export function renderGlobalTokensPage(
     bandHtml +
     banner +
     section(
-      "Attic auth tokens",
+      "Bank auth tokens",
       `<div class=toolbar>${reveal(assets, "Mint token", tokenForm("/-/token", "ci", true, data.cacheNames), { ico: "key" })}</div>` +
         tokensTable(data.tokens, true),
     ) +

@@ -18,8 +18,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import { buildTarGz, buildZip } from "./archive";
-import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend, VecoGitBackend, type GitBackend } from "./backend";
-import { handleGitHttp } from "./git-http";
+import { FixtureGitBackend, VecoGitBackend, type GitBackend } from "./backend";
 import {
   folderHref,
   joinOwnerPath,
@@ -246,13 +245,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
       const admin = isAdmin(identity, "veco_admin") || isAdmin(identity, "git_admin");
       const signedIn = Boolean(identity.user);
 
-      if (deps.backend instanceof LiveGitBackend) {
-        const gitHttpRes = await handleGitHttp(req, url, identity, admin, deps.backend, canReadRepo);
-        if (gitHttpRes) return gitHttpRes;
-        if (signedIn && identity.user) {
-          deps.backend.ensureSignedInUser(identity.user, admin);
-        }
-      } else if (deps.backend instanceof VecoGitBackend && signedIn && identity.user) {
+      if (deps.backend instanceof VecoGitBackend && signedIn && identity.user) {
         await deps.backend.ensureSignedInUser(identity.user, admin, req.signal);
       }
       const secure = (deps.origin ?? url.origin).startsWith("https:");
@@ -395,7 +388,7 @@ export function createGitApp(deps: GitAppDeps): (req: Request) => Promise<Respon
 
         const adminMatch = /^\/(?:-\/)?admin(?:\/(users|orgs|repos|mirrors|radicle))?$/.exec(path);
         if (adminMatch) {
-          if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", "Restricted to git administrators."), 403);
+          if (!admin) return htmlReply(renderMessagePage(ctx, "forbidden", "Restricted to veco administrators."), 403);
           const sub = (adminMatch[1] as "users" | "orgs" | "repos" | "mirrors" | "radicle" | undefined) ?? "overview";
           return htmlReply(renderAdminPage(ctx, snap, sub), 200, csrfState.setCookie);
         }
@@ -1314,16 +1307,9 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   const backend: GitBackend =
     config.mode === "live"
-      ? process.env.VECO_SOCKET || process.env.VECO_API
-        ? new VecoGitBackend()
-        : process.env.GITEA_DB
-          ? new GiteaServerBackend()
-          : new LiveGitBackend()
+      ? new VecoGitBackend()
       : new FixtureGitBackend(config.fixturesDir);
   const origin = process.env.GIT_ORIGIN || (process.env.GIT_DOMAIN ? `https://${process.env.GIT_DOMAIN}` : undefined);
-  if (backend instanceof LiveGitBackend) {
-    void backend.syncAuthorizedKeys().catch(() => {});
-  }
   const handler = createGitApp({ config, assets, backend, origin });
   serveWebApp(config, handler);
 }

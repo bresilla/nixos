@@ -26,7 +26,6 @@ in {
         imports = [ warp.nixosModules.warp ./. ];
         bresilla.services.warp = {
           inherit domain;
-          proxy = hostAddress;
           login = {
             issuer = "https://gate.bresilla.com/oauth2/openid/warp";
             client = "warp";

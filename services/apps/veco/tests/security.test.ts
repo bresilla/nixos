@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createCsrfManager, loadSiteUi, type BaseConfig } from "../../../lib";
-import { FixtureGitBackend, GiteaServerBackend, LiveGitBackend } from "../src/backend";
+import { FixtureGitBackend } from "../src/backend";
 import { renderMarkdown } from "../src/markdown";
 import { createGitApp } from "../src/server";
 import { renderOrgDetailPage, renderRepoCodePage, renderUserProfilePage, type ViewContext } from "../src/views";
@@ -161,38 +161,6 @@ describe("apps/git security hardening", () => {
       const res = await postAs(fetch, "alice", "git_users", path, cookie, { csrf: token, ...extra });
       expect(res.status).toBe(403);
     }
-
-    const tmpDir = mkdtempSync(join(tmpdir(), "gitea-sec-"));
-    try {
-      const gitea = new GiteaServerBackend({ mirrorConfigDir: tmpDir });
-      await expect(gitea.setOwnerMirrorNamespace("../outside", "git@github.com:a")).rejects.toThrow(/Invalid owner/i);
-      await expect(gitea.setOwnerMirrorNamespace("foo/bar", "git@github.com:a")).rejects.toThrow(/Invalid owner/i);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test("G-4: LiveGitBackend rejects non-SSH mirror URLs and flag-like refs/tags/slugs", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "live-git-sec-"));
-    try {
-      const live = new LiveGitBackend({ reposDir: tmpDir, stateDir: join(tmpDir, ".forge") });
-      await live.createRepo("bresilla", "demo", "demo repo", false, "bresilla");
-
-      await expect(live.probeMirror("bresilla", "demo", "file:///etc/passwd")).rejects.toThrow(/SSH URL/i);
-      await expect(live.probeMirror("bresilla", "demo", "https://example.com/a.git")).rejects.toThrow(/SSH URL/i);
-      await expect(live.saveMirrorLink("bresilla", "demo", "--upload-pack=id", "push", "bresilla")).rejects.toThrow(/SSH URL/i);
-
-      await expect(live.createBranch("bresilla", "demo", "-flag", "main", "bresilla")).rejects.toThrow(/Invalid branch/i);
-      await expect(live.createBranch("bresilla", "demo", "a..b", "main", "bresilla")).rejects.toThrow(/Invalid branch/i);
-      await expect(live.createBranch("bresilla", "demo", "main@{0}", "main", "bresilla")).rejects.toThrow(/Invalid branch/i);
-      await expect(live.deleteBranch("bresilla", "demo", "-D", "bresilla")).rejects.toThrow(/Invalid branch/i);
-      await expect(live.deleteRelease("bresilla", "demo", "--all", "bresilla")).rejects.toThrow(/Invalid release tag/i);
-      await expect(live.deleteWikiPage("bresilla", "demo", "../secret", "bresilla")).rejects.toThrow(/Invalid wiki slug/i);
-      await expect(live.deleteWikiPage("bresilla", "demo", "-flag", "bresilla")).rejects.toThrow(/Invalid wiki slug/i);
-      await expect(live.readFilesAtRef("bresilla", "demo", "--exec=id")).rejects.toThrow(/Invalid git ref/i);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
   });
 
   test("G-5: blocks javascript: website URLs on write and on render", async () => {
@@ -201,17 +169,6 @@ describe("apps/git security hardening", () => {
       /http:\/\/ or https:\/\//i,
     );
     await expect(backend.updateOrg("nixify", { website: "javascript:alert(1)" }, "bresilla")).rejects.toThrow(
-      /http:\/\/ or https:\/\//i,
-    );
-
-    const gitea = new GiteaServerBackend();
-    await expect(gitea.updateRepo("bresilla", "warp", { website: "javascript:alert(1)" }, "bresilla")).rejects.toThrow(
-      /http:\/\/ or https:\/\//i,
-    );
-    await expect(gitea.updateUserProfile("bresilla", { website: "javascript:alert(1)" })).rejects.toThrow(
-      /http:\/\/ or https:\/\//i,
-    );
-    await expect(gitea.updateOrg("nixify", { website: "javascript:alert(1)" }, "bresilla")).rejects.toThrow(
       /http:\/\/ or https:\/\//i,
     );
 
@@ -229,29 +186,6 @@ describe("apps/git security hardening", () => {
     expect(renderRepoCodePage(ctx, snap, repo, { ref: repo.default_branch, dirPath: "" })).not.toContain("javascript:");
     expect(renderOrgDetailPage(ctx, snap, org)).not.toContain("javascript:");
     expect(renderUserProfilePage(ctx, snap, user)).not.toContain("javascript:");
-  });
-
-  test("G-6: GiteaServerBackend validates refs, hostkeys, radicle DID, and loads CREDENTIALS_DIRECTORY token", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "gitea-g6-"));
-    const prevCred = process.env.CREDENTIALS_DIRECTORY;
-    try {
-      writeFileSync(join(tmpDir, "token"), "secret-systemd-token\n", "utf8");
-      process.env.CREDENTIALS_DIRECTORY = tmpDir;
-      const gitea = new GiteaServerBackend({ mirrorConfigDir: tmpDir, radicleSyncDir: tmpDir });
-
-      await expect(gitea.trustMirrorHostkey("github.com\nevil.com", "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAA")).rejects.toThrow();
-      await expect(gitea.trustMirrorHostkey("@cert-authority", "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAA")).rejects.toThrow();
-      await expect(gitea.trustMirrorHostkey("github.com", "ssh-dss", "AAAAC3NzaC1lZDI1NTE5AAAA")).rejects.toThrow();
-      await expect(gitea.updateUserProfile("bresilla", { radicle_did: "not-a-did" })).rejects.toThrow(/Radicle DID/i);
-
-      // Verify CREDENTIALS_DIRECTORY/token fallback is wired up.
-      const resolved = (gitea as unknown as { resolveToken(): string }).resolveToken();
-      expect(resolved).toBe("secret-systemd-token");
-    } finally {
-      if (prevCred === undefined) delete process.env.CREDENTIALS_DIRECTORY;
-      else process.env.CREDENTIALS_DIRECTORY = prevCred;
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
   });
 
   test("G-7: emits CSP nonces without inline onchange handlers, binds issued tokens to user, and rejects open redirects", async () => {

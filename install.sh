@@ -93,7 +93,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
   else
     mkdir -p "$repo_dir"
     cp -a "$source_dir/flake.nix" "$source_dir/shared" "$source_dir/devices" \
-      "$source_dir/install.sh" "$source_dir/discio.sh" "$repo_dir/"
+      "$source_dir/configs" "$source_dir/services" "$source_dir/install.sh" "$source_dir/discio.sh" "$repo_dir/"
     [[ ! -f "$source_dir/README.md" ]] || cp -a "$source_dir/README.md" "$repo_dir/"
   fi
 else
@@ -108,7 +108,6 @@ elif curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$insta
   cache_host="cache.bresilla.com"
 else
   local_attic=/var/lib/nixos-containers/bank/var/lib/atticd
-  [[ -r "$local_attic/pins.json" ]] || local_attic=/var/lib/nixos-containers/cache/var/lib/atticd
   bun_bin="$(command -v bun 2>/dev/null || echo /run/current-system/sw/bin/bun)"
   if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" && -x "$bun_bin" ]]; then
     echo "bank.bresilla.com/-/pins unreachable; reading local atticd pins on hive..." >&2

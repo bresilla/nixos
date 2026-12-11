@@ -49,7 +49,7 @@ describe("apps/status routes", () => {
       ["/hive/containers", "Containers on hive"],
       ["/hive/timers", "attic-gc"],
       ["/hive/sites", "build.bresilla.com"],
-      ["/hive/cache", "Cleanup runs (attic-gc)"],
+      ["/hive/cache", "Cleanup runs (bank-gc)"],
       ["/hive/nix", "What nix-gc freed"],
       ["/hive/disks", "Samsung 990 PRO"],
       ["/nest/overview", "nest at a glance"],

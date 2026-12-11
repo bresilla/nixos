@@ -11,7 +11,6 @@
 /cache-binaries.json
 /device-recipes
 /eva-module
-/devices/fair/development/flake.lock
 # Pinned on purpose: CI and every machine must agree on these store paths.
 !/packages/flake.lock
 /result-*

@@ -1,5 +1,5 @@
 # `ci-builder`: makes any Linux machine with Nix and systemd a builder for
-# build.bresilla.com, with emulation for the architectures it lacks.
+# cast.bresilla.com, with emulation for the architectures it lacks.
 { nixpkgs, system }:
 let
   pkgs = nixpkgs.legacyPackages.${system};

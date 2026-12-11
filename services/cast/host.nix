@@ -13,10 +13,7 @@ in {
     bresilla.server.containers = [ "cast" ];
     bresilla.server.keep.cast = [
       "/var/lib/nixos-containers/cast/var/lib/ci/secrets"
-      "/var/lib/nixos-containers/cast/var/lib/cast-forge-secrets"
       "/var/lib/nixos-containers/cast/var/lib/cast-secrets"
-      "/var/lib/nixos-containers/cast/var/lib/muros-forge-secrets"
-      "/var/lib/nixos-containers/cast/var/lib/murosd-secrets"
     ];
     bresilla.server.keepTo.cast = "${mnt}/build/config";
     bresilla.server.overlay.sites."cast.bresilla.com" = "${address}:443";
@@ -59,7 +56,7 @@ in {
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
-        imports = [ cast.nixosModules.cast cast.nixosModules.cast-forge ./. ];
+        imports = [ cast.nixosModules.cast ./. ];
         networking.hosts = {
           "10.231.0.2" = [ "veco.bresilla.com" ];
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
@@ -75,7 +72,6 @@ in {
             adminClaim = "cast_role";
           };
           cache = "http://10.231.1.2:8080";
-          proxy = "10.231.2.1";
           ca = lib.mkIf caReady {
             name = "cert.bresilla.com";
             address = "10.231.6.2";

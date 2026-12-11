@@ -26,7 +26,7 @@
   };
 
   # Termworks tools, morf and eva are not inputs: they come only as pinned binaries
-  # from cache.bresilla.com (shared/installer/cached-inputs.nix). The inputs left are
+  # from bank.bresilla.com (shared/installer/cached-inputs.nix). The inputs left are
   # source; none uses GitHub's API, which allows a home 60 calls an hour:
   # nixpkgs comes from channels.nixos.org, the rest over plain git.
   inputs = {

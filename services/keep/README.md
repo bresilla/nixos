@@ -16,11 +16,12 @@ nest nightly with each service's own backup.
 | Set | Holds |
 |---|---|
 | `ssh` | the server's SSH host keys |
-| `cache` | the CI WireGuard key, Attic's signing secret, the cache page's secret |
-| `logins` | every site's login secret on id.bresilla.com |
-| `ci` | CI's cache and pin tokens, its token secret |
-| `gitea` | gitea's own keys and config, the mirror bot's token, the Radicle identity |
-| `s3` | RustFS's admin key |
+| `bank` | Bank's signing secret (`bank.env`) and pins API token (`cache-ui.env`) |
+| `logins` | every site's OIDC secret and Gate's signing/admin secrets |
+| `cast` | Cast's bank/pin tokens and token secret |
+| `veco` | Veco's state/keys and Radicle node identity |
+| `silo` | Silo's signing key and S3 KEK |
+| `warp` | Warp's runtime secrets (`server.env`) |
 
 The CA's secrets are in gopass already (`pki/bresilla`). The git mirror's key lives in the
 machine's TPM and never leaves it: a new machine makes its own, added to GitHub once.

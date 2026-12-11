@@ -7,7 +7,7 @@ let
 in
 {
   options.bresilla.nix.ciBuilder = {
-    enable = lib.mkEnableOption "building for build.bresilla.com";
+    enable = lib.mkEnableOption "building for cast.bresilla.com";
     cores = lib.mkOption {
       type = lib.types.ints.between 1 1024;
       default = 8;

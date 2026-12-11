@@ -15,7 +15,6 @@ in {
   options.bresilla.services.warp = {
     domain = lib.mkOption { type = lib.types.str; default = "warp.bresilla.com"; };
     edgeDomain = lib.mkOption { type = lib.types.str; default = "bresilla.app"; };
-    proxy = lib.mkOption { type = lib.types.str; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
       client = lib.mkOption { type = lib.types.str; };

@@ -37,9 +37,14 @@ CACHIX_SYSTEM="$system" CACHIX_TERMWORKS_PINS="$cache_pins" \
     --file "$repo/shared/installer/cache-binaries.nix" > "$work/resolved.json"
 
 setting() {
-  CACHES_FILE="$repo/shared/caches.json" CACHE_NAME="$1" CACHE_FIELD="$2" \
+  local val
+  val="$(CACHES_FILE="$repo/shared/caches.json" CACHE_NAME="$1" CACHE_FIELD="$2" \
     nix --extra-experimental-features nix-command eval --impure --raw --expr '
-      (builtins.fromJSON (builtins.readFile (builtins.getEnv "CACHES_FILE"))).${builtins.getEnv "CACHE_NAME"}.${builtins.getEnv "CACHE_FIELD"}'
+      (builtins.fromJSON (builtins.readFile (builtins.getEnv "CACHES_FILE"))).${builtins.getEnv "CACHE_NAME"}.${builtins.getEnv "CACHE_FIELD"}')"
+  if [[ "$2" == url && -n "${CACHE_HOST:-}" ]]; then
+    val="${val/https:\/\/bank.bresilla.com/https://${CACHE_HOST}}"
+  fi
+  printf '%s' "$val"
 }
 # bresilla/devices' kernels and modules join the flake like the manifest, as pure
 # evaluation can't import from a store path. Every system takes them: tron builds

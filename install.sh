@@ -101,8 +101,12 @@ else
 fi
 # Resolve the newest signed normal Oslo output by its stable cache name.
 echo "Loading the latest normal Oslo from bank.bresilla.com..."
-if ! curl -fsSL --connect-timeout 15 https://bank.bresilla.com/-/pins > "$install_work/pins.json" \
-  && ! curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$install_work/pins.json"; then
+cache_host="bank.bresilla.com"
+if curl -fsSL --connect-timeout 15 https://bank.bresilla.com/-/pins > "$install_work/pins.json"; then
+  :
+elif curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$install_work/pins.json"; then
+  cache_host="cache.bresilla.com"
+else
   local_attic=/var/lib/nixos-containers/cache/var/lib/atticd
   bun_bin="$(command -v bun 2>/dev/null || echo /run/current-system/sw/bin/bun)"
   if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" && -x "$bun_bin" ]]; then
@@ -137,8 +141,10 @@ oslo_store="$(OSLO_PINS_FILE="$install_work/pins.json" OSLO_SYSTEM="$oslo_system
      else throw "The normal Oslo cache pin is missing or ambiguous"')"
 [[ "$oslo_store" =~ ^/nix/store/[a-z0-9]{32}-oslo- ]] || die "Invalid normal Oslo cache path"
 if [[ ! -x "$oslo_store/bin/oslo" ]]; then
+  oslo_cache_url="$(read_cache "$repo_dir/shared/caches.json" url)"
+  oslo_cache_url="${oslo_cache_url/https:\/\/bank.bresilla.com/https://${cache_host}}"
   nix_copy=(nix --extra-experimental-features "nix-command flakes" copy
-    --from "$(read_cache "$repo_dir/shared/caches.json" url)"
+    --from "$oslo_cache_url"
     --extra-trusted-public-keys "$(read_cache "$repo_dir/shared/caches.json" key)")
   if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
     command -v sudo >/dev/null || die "sudo is required to load Oslo from the signed cache"
@@ -147,5 +153,5 @@ if [[ ! -x "$oslo_store/bin/oslo" ]]; then
   "${nix_copy[@]}" "$oslo_store" <&3
 fi
 oslo_bin="$oslo_store/bin/oslo"
-bash "$repo_dir/shared/installer/cache-binaries.sh" "$repo_dir" "$oslo_system" "$install_work/pins.json"
+CACHE_HOST="$cache_host" bash "$repo_dir/shared/installer/cache-binaries.sh" "$repo_dir" "$oslo_system" "$install_work/pins.json"
 OSLO_BIN="$oslo_bin" "$oslo_bin" --norc "$repo_dir/shared/installer/install.lua" "$repo_dir" "$@" <&3

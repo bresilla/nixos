@@ -86,7 +86,7 @@ teleport() {
 }
 
 # @cmd Run a command through the university's FortiVPN; ~/M and ~/W go through it too
-# @flag --login              set the gateway, username and password (asked for)
+# @flag --login              log in: a browser window with single sign-on, or the gateway, username and password
 # @option --trust <DIGEST>   trust the gateway's certificate, the sha256 openfortivpn prints
 # @flag --logout             forget the login and stop the VPN
 # @flag --up                 (re)connect
@@ -95,7 +95,7 @@ teleport() {
 # @flag --debug              one verbose try in the foreground, secrets hidden
 # @arg cmd~                  the command and its arguments
 uni() {
-  local acted=
+  local acted= webview=@webview@
   if [ -n "${argc_log:-}" ]; then
     exec sudo -n "$root" uni log
   fi
@@ -104,6 +104,13 @@ uni() {
   fi
   if [ -n "${argc_logout:-}" ]; then
     sudo -n "$root" uni logout || return; acted=1
+  fi
+  if [ -n "$webview" ] && { [ -n "${argc_login:-}" ] || [ -n "${argc_up:-}" ]; }; then
+    local gw
+    gw=$(sudo -n "$root" uni host) || return
+    echo "log in in the browser window for $gw"
+    "$webview" "$gw" 2>/dev/null | sudo -n "$root" uni sso || return
+    acted=1; argc_login= argc_up=
   fi
   if [ -n "${argc_login:-}" ]; then
     local gw name pass

@@ -48,8 +48,14 @@ let
 
   # openfortivpn in the uni namespace, at the gateway's name (so its certificate is checked
   # against it) and the relay's port; extra arguments go to openfortivpn.
+  # A cookie from the browser login is used once, then deleted.
   uniConnect = pkgs.writeShellScript "tunnel-uni-connect" ''
     host=$(${pkgs.gnused}/bin/sed -n 's/^host *= *//p' ${uniState}/config)
+    if [ -s ${uniRun}/cookie ]; then
+      exec 0< ${uniRun}/cookie
+      ${pkgs.coreutils}/bin/rm -f ${uniRun}/cookie
+      set -- --cookie-on-stdin "$@"
+    fi
     exec ${pkgs.iproute2}/bin/ip netns exec uni ${hideResolvers} ${pkgs.openfortivpn}/bin/openfortivpn "$host:${toString uniProxy}" \
       -c ${uniState}/config --set-routes=1 --half-internet-routes=1 \
       --set-dns=1 --use-resolvconf=0 --pppd-use-peerdns=0 "$@"
@@ -233,13 +239,45 @@ let
               mv ${uniState}/config.new ${uniState}/config
               systemctl restart tunnel-uni-proxy tunnel-uni-vpn
               ;;
+            # The gateway as host:port: the logged-in one, else the configured one.
+            host)
+              h=$(sed -n 's/^host *= *//p' ${uniState}/config 2>/dev/null || true)
+              p=$(sed -n 's/^port *= *//p' ${uniState}/config 2>/dev/null || true)
+              d=${lib.escapeShellArg (if cfg.uni.gateway != null then cfg.uni.gateway else "")}
+              if [ -n "$h" ]; then echo "$h:''${p:-443}"
+              elif [ -n "$d" ]; then echo "$d"
+              else echo "no gateway: set bresilla.services.tunnels.uni.gateway" >&2; exit 1; fi
+              ;;
+            # The SVPNCOOKIE line from the browser login on stdin; connects with it once.
+            sso)
+              umask 077; mkdir -p ${uniState} ${uniRun}
+              cookie=$(grep -m1 '^SVPNCOOKIE=' || true)
+              [ -n "$cookie" ] || { echo "no cookie: the browser login was not finished" >&2; exit 1; }
+              gw=$("$0" uni host)
+              host=''${gw%%:*}; port=443
+              [ "$host" != "$gw" ] && port=''${gw##*:}
+              [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] && [[ "$port" =~ ^[0-9]+$ ]] || { echo "not a gateway: $gw" >&2; exit 1; }
+              trusted=$(sed -n 's/^trusted-cert *= *//p' ${uniState}/config 2>/dev/null || true)
+              ${lib.optionalString (cfg.uni.trustedCert != null) ''[ -n "$trusted" ] || trusted=${cfg.uni.trustedCert}''}
+              printf 'host = %s\nport = %s\n' "$host" "$port" > ${uniState}/config.new
+              [ -z "$trusted" ] || echo "trusted-cert = $trusted" >> ${uniState}/config.new
+              mv ${uniState}/config.new ${uniState}/config
+              printf '%s\n' "$cookie" > ${uniRun}/cookie
+              systemctl restart tunnel-uni-proxy tunnel-uni-vpn
+              for _ in $(seq 30); do
+                ip -n uni -4 -o addr show dev ppp0 2>/dev/null | grep -q inet && { echo "uni up"; exit 0; }
+                systemctl is-active -q tunnel-uni-vpn || break
+                sleep 1
+              done
+              echo "not connected: tunnel uni --log" >&2; exit 1
+              ;;
             trust)
               [[ "''${2:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "a sha256 digest, as openfortivpn prints it" >&2; exit 1; }
               sed -i '/^trusted-cert/d' ${uniState}/config
               echo "trusted-cert = $2" >> ${uniState}/config
               systemctl restart tunnel-uni-proxy tunnel-uni-vpn
               ;;
-            logout) systemctl stop tunnel-uni-vpn tunnel-uni-proxy; rm -f ${uniState}/config ;;
+            logout) systemctl stop tunnel-uni-vpn tunnel-uni-proxy; rm -f ${uniState}/config ${uniRun}/cookie ;;
             connect) systemctl restart tunnel-uni-vpn ;;
             disconnect) systemctl stop tunnel-uni-vpn ;;
             # Before each connection: inside, the gateway's name is the host's proxy on the link.
@@ -257,7 +295,7 @@ let
                 | sed -E 's/(password|credential|cookie|SVPNCOOKIE|token|magic|reqid)([=: "]+)[^&;," ]+/\1\2<hidden>/Ig' \
                 | grep -vE '^\s*$' | head -120 || true
               ;;
-            *) echo "tunnel-root uni login|trust|logout|connect|disconnect|gateway|log|debug" >&2; exit 1 ;;
+            *) echo "tunnel-root uni login|sso|host|trust|logout|connect|disconnect|gateway|log|debug" >&2; exit 1 ;;
           esac
           ;;
         *) echo "tunnel-root: enter, login, logout, pick, up, down, connect, disconnect, teleport, uni or status" >&2; exit 1 ;;
@@ -270,9 +308,10 @@ let
     name = "tunnel";
     executable = true;
     destination = "/bin/tunnel";
-    text = builtins.replaceStrings [ "@oslo@" "@path@" ] [
+    text = builtins.replaceStrings [ "@oslo@" "@path@" "@webview@" ] [
       "${termworks.oslo.packages.${pkgs.stdenv.hostPlatform.system}.oslo}/bin/oslo"
       (lib.makeBinPath [ pkgs.coreutils pkgs.gnused ])
+      (lib.optionalString (cfg.uni.enable && cfg.uni.sso) "${pkgs.openfortivpn-webview}/bin/openfortivpn-webview")
     ] (builtins.readFile ./tunnel.oslo);
   };
 in
@@ -314,6 +353,14 @@ in
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;
       description = "The gateway certificate's sha256 digest, for a gateway whose chain does not validate.";
+    };
+    uni.sso = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Log in through the gateway's single sign-on in a browser window (openfortivpn-webview)
+        instead of a password: --login and --up open it, and its cookie lasts one connection.
+      '';
     };
     uni.credentials = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

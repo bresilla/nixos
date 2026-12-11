@@ -1,5 +1,5 @@
 # Host module for veco.bresilla.com container, storage, and overlay.
-{ config, lib, pkgs, veco, ... }:
+{ config, lib, pkgs, veco, servworks, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.veco;
@@ -58,6 +58,8 @@ in {
       bindMounts."/srv/veco" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
       config = {
         imports = [ ./. veco.nixosModules.veco ];
+        services.veco.package = lib.mkIf (servworks.veco.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.veco.packages.${pkgs.stdenv.hostPlatform.system}.default;
         networking.hosts = {
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
           "10.231.2.2" = [ "cast.bresilla.com" ];

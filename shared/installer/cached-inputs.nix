@@ -45,4 +45,6 @@ in {
     [ "oslo" "hexe" "drop" "besa" "pixy" "lule" "geto" "trek" "desk" "goku" "midy" ])
     // { term = optionalTool "termworks" "term"; };
   paneworks = { morf = tool "paneworks" "morf"; eva = tool "paneworks" "eva"; };
+  servworks = builtins.listToAttrs (map (name: { inherit name; value = tool "servworks" name; })
+    [ "bank" "cast" "gate" "silo" "veco" "warp" ]);
 }

@@ -86,7 +86,7 @@
         imports = [ disko.nixosModules.disko home-manager.nixosModules.home-manager
           inputs.cast.nixosModules.worker eva ./shared/default.nix ];
         _module.args = {
-          inherit (cached) termworks paneworks firmwares aiNerv;
+          inherit (cached) termworks paneworks servworks firmwares aiNerv;
           # A system without cache pins (riscv64) takes nixpkgs' own build where it has one.
           bresilla = lib.mapAttrs (name: p: if p == null then pkgs.${name} or null else p) cached.bresilla;
           pkgsUnstable = import inputs.nixpkgs-unstable {

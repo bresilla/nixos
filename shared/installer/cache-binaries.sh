@@ -62,7 +62,7 @@ fi
 rm -rf -- "${repo:?}/device-recipes"
 cp -r --no-preserve=mode "$recipes" "$repo/device-recipes"
 
-for cache in termworks paneworks bresilla firmwares ai-nerv; do
+for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
   # Termworks, Paneworks and ai-nerv live in /bresilla; the repo's packages/ in
   # /packages; bresilla/devices' firmware in /firmwares.
   case "$cache" in

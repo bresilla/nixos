@@ -1,5 +1,5 @@
 # Host module for gate.bresilla.com (Servworks Gate identity provider & PQ JWS hub).
-{ config, gate, lib, pkgs, ... }:
+{ config, gate, servworks, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.gate;
@@ -108,6 +108,8 @@ in {
         bindMounts."/var/lib/oidc-out" = { hostPath = "/var/lib/oidc-secrets"; isReadOnly = false; };
         config = { lib, ... }: {
           imports = [ gate.nixosModules.gate ./. ];
+          services.gate.package = lib.mkIf (servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+            servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default;
           bresilla.services.gate = {
             inherit domain sites;
             admin = { name = "bresilla"; displayName = "Trim Bresilla"; mail = "trim.bresilla@gmail.com"; };

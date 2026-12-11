@@ -1,5 +1,5 @@
 # Host module for warp.bresilla.com (Servworks Warp control plane & web UI).
-{ config, lib, pkgs, warp, ... }:
+{ config, lib, pkgs, warp, servworks, ... }:
 let
   cfg = config.bresilla.server.warp;
   hostAddress = "10.231.5.1";
@@ -24,6 +24,8 @@ in {
       privateNetwork = true;
       config = {
         imports = [ warp.nixosModules.warp ./. ];
+        services.warp.package = lib.mkIf (servworks.warp.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.warp.packages.${pkgs.stdenv.hostPlatform.system}.default;
         bresilla.services.warp = {
           inherit domain;
           login = {

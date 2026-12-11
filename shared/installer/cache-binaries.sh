@@ -2,13 +2,13 @@
 set -euo pipefail
 repo="${1:?repository required}"
 system="${2:?architecture required}"
-# cache.bresilla.com/-/pins, already fetched by the caller: Termworks, Paneworks and ai-nerv.
+# bank.bresilla.com/-/pins, already fetched by the caller: Termworks, Paneworks and ai-nerv.
 cache_pins="${3:?cache pin response required}"
 work="$(mktemp -d -t nixos-cache.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 
 echo "Loading the latest named Termworks, Paneworks, Bresilla and ai-nerv binaries..."
-# Every pin is on cache.bresilla.com; each says which caches hold it, which sorts the
+# Every pin is on bank.bresilla.com; each says which caches hold it, which sorts the
 # kernel, firmware and package ones into the shapes below. A missing pin stops the update.
 CACHE_PINS="$cache_pins" nix --extra-experimental-features nix-command eval --impure --json --expr '
   let

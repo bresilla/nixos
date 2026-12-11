@@ -761,7 +761,7 @@ export class VecoGitBackend implements GitBackend {
         radicle_alias: this.radicleAlias,
         radicle_seeds: seeds,
         radicle_last_backup: nowIso(),
-        gitea_last_backup: nowIso(),
+        veco_last_backup: nowIso(),
         known_hosts: parseKnownHostsFile(knownHostsPath),
       },
       users,

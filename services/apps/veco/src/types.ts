@@ -394,7 +394,7 @@ export interface GitSiteMeta {
   radicle_alias: string;
   radicle_seeds: string[];
   radicle_last_backup: string;
-  gitea_last_backup: string;
+  veco_last_backup: string;
   known_hosts: KnownHostEntry[];
 }
 

@@ -277,13 +277,13 @@ export class FixtureGitBackend implements GitBackend {
       ? (JSON.parse(readFileSync(file, "utf8")) as GitSnapshot)
       : {
           meta: {
-            domain: "git.bresilla.com",
-            ssh_domain: "ssh-git.bresilla.com",
-            ci_url: "https://build.bresilla.com",
+            domain: "veco.bresilla.com",
+            ssh_domain: "veco.bresilla.com",
+            ci_url: "https://cast.bresilla.com",
             radicle_alias: "bresilla",
             radicle_seeds: [],
             radicle_last_backup: nowIso(),
-            gitea_last_backup: nowIso(),
+            veco_last_backup: nowIso(),
             known_hosts: [],
           },
           users: [],

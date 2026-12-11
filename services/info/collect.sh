@@ -69,7 +69,7 @@ nix_store() {
       | {at: (.at | tonumber), text})) }'
 }
 
-# The binary cache's own numbers, read from attic's database, and its cleanup runs.
+# The binary cache's own numbers, read from bank's database, and its cleanup runs.
 cache_stats() {
   [ -f "$CACHE_DB" ] && [ ! -L "$CACHE_DB" ] || { echo '{}'; return 0; }
   db="file:$CACHE_DB?mode=ro"

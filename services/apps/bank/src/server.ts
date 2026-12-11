@@ -61,7 +61,7 @@ function safeEqual(a: string, b: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
-/* Creates the HTTP handler for the standalone cache.bresilla.com web app. */
+/* Creates the HTTP handler for the standalone bank.bresilla.com web app. */
 export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("cache-ui");
   const publicUrl = (deps.publicUrl || "https://bank.bresilla.com").replace(/\/+$/, "");

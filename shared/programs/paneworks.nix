@@ -10,7 +10,7 @@ let
   user = config.bresilla.user.name;
 in
 {
-  # eva and the morf it runs on are pinned on cache.bresilla.com.
+  # eva and the morf it runs on are pinned on bank.bresilla.com.
   programs.eva = {
     inherit user;
     lulePackage = termworks.lule.packages.${pkgs.stdenv.hostPlatform.system}.default;

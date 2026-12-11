@@ -1,8 +1,7 @@
 # Shared site UI (`services/ui`)
 
 Zero-dependency TypeScript + Bun design system and browser runtime consumed by all web services on `hive`:
-- **SSR services**: `cache`, `ci` (`build`), `status`, `search`
-- **Third-party themed apps**: `gitea` (`git`), `id` (Kanidm), `s3` (RustFS)
+- **SSR services**: `bank`, `cast`, `gate`, `info`, `silo`, `veco`, `warp`
 
 ## Sources
 

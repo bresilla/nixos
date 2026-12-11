@@ -1,3 +1,0 @@
-(test
- (name test_{{snake_name}})
- (libraries {{snake_name}}))

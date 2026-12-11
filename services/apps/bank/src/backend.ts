@@ -103,7 +103,7 @@ interface FixtureData {
   pinToken?: string;
 }
 
-/* Stateful fixture backend for cache.bresilla.com local dev and route tests. */
+/* Stateful fixture backend for bank.bresilla.com local dev and route tests. */
 export class FixtureCacheBackend implements CacheBackend {
   private caches: FixtureCacheRecord[] = [];
   private pins: Record<string, RawPinRecord> = {};
@@ -401,7 +401,7 @@ interface RawObjectRow {
   created_at: string;
 }
 
-/* Live backend talking directly to atticd's SQLite DB, loopback API, atticadm, GC, and pins.json. */
+/* Live backend talking directly to bank's SQLite DB, loopback API, bank admin, GC, and pins.json. */
 export class AtticServerBackend implements CacheBackend {
   private readonly atticadmParts: string[];
   private readonly gcParts: string[];
@@ -589,8 +589,8 @@ export class AtticServerBackend implements CacheBackend {
     const [bin, ...prefix] = this.atticadmParts;
     const args = [...prefix, "make-token", "--sub", sub, "--validity", validity, ...perms];
     const res = await runCommand({ bin, args, signal });
-    if (res.timedOut) throw new CliError("atticadm timed out", 504, "unavailable");
-    if (res.exitCode !== 0) throw classifyCliError(res.stderr, "atticadm make-token failed");
+    if (res.timedOut) throw new CliError("bank admin timed out", 504, "unavailable");
+    if (res.exitCode !== 0) throw classifyCliError(res.stderr, "bank admin make-token failed");
     return res.stdout.trim();
   }
 
@@ -610,7 +610,7 @@ export class AtticServerBackend implements CacheBackend {
     });
     if (!res.ok) {
       const detail = (await res.text()).trim();
-      throw new CliError(detail || `atticd ${method} ${apiPath} failed (${res.status})`, res.status >= 400 && res.status < 500 ? res.status : 502, "cli_error");
+      throw new CliError(detail || `bank ${method} ${apiPath} failed (${res.status})`, res.status >= 400 && res.status < 500 ? res.status : 502, "cli_error");
     }
   }
 
@@ -1061,8 +1061,8 @@ export class AtticServerBackend implements CacheBackend {
     try {
       for (let pass = 1; pass <= 200; pass++) {
         const res = await runCommand({ bin, args, signal, timeoutMs: 120_000 });
-        if (res.timedOut) throw new CliError("attic gc timed out", 504, "unavailable");
-        if (res.exitCode !== 0) throw classifyCliError(res.stderr, "attic gc failed");
+        if (res.timedOut) throw new CliError("bank gc timed out", 504, "unavailable");
+        if (res.exitCode !== 0) throw classifyCliError(res.stderr, "bank gc failed");
         const db = this.openServerDb(true);
         let left = 0;
         try {
@@ -1087,7 +1087,7 @@ export class AtticServerBackend implements CacheBackend {
   triggerGcBackground(): void {
     if (this.gcRunning || !this.gcParts.length) return;
     void this.executeGcPasses().catch((err) => {
-      console.error("attic gc:", err instanceof Error ? err.message : String(err));
+      console.error("bank gc:", err instanceof Error ? err.message : String(err));
     });
   }
 

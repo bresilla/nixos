@@ -59,7 +59,7 @@ in {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/attic" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
+      bindMounts."/srv/bank" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
         imports = [ bank.nixosModules.bank ./. ];
         bresilla.services.bank = {

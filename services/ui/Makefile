@@ -26,7 +26,7 @@ live-check:
 
 hive-stage:
 	ssh $(HIVE) 'test -f $(HIVE_ROOT)/candidate/flake.lock'
-	set -e; for service in cache ci gitea id s3 search status ui; do rsync -a --delete --exclude artifacts --exclude result --exclude 'result-*' --exclude __pycache__ ../$$service $(HIVE):$(HIVE_ROOT)/candidate/services/; done
+	set -e; for service in bank cast cert gate info silo veco warp apps lib ui; do rsync -a --delete --exclude artifacts --exclude result --exclude 'result-*' --exclude __pycache__ ../$$service $(HIVE):$(HIVE_ROOT)/candidate/services/; done
 
 hive-build: hive-stage
 	ssh $(HIVE) 'nix build path:$(HIVE_ROOT)/candidate\#nixosConfigurations.hive.config.system.build.toplevel --no-update-lock-file --no-write-lock-file --out-link $(HIVE_ROOT)/result --print-out-paths'

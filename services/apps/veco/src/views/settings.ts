@@ -1047,7 +1047,7 @@ export function renderAdminPage(
       `<dt>SSH Endpoint</dt><dd><code>${e(snap.meta.ssh_domain)}</code></dd>` +
       `<dt>CI Integration</dt><dd><a href="${e(snap.meta.ci_url)}" target="_blank" rel="noreferrer">${e(snap.meta.ci_url)} ↗</a></dd>` +
       `<dt>Radicle Node</dt><dd><code>${e(snap.meta.radicle_alias)}</code> · ${snap.meta.radicle_seeds.length} public seeds</dd>` +
-      `<dt>Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
+      `<dt>Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.veco_last_backup))} <span class="mute">(${e(relTime(snap.meta.veco_last_backup))})</span></dd>` +
       `<dt>Radicle Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.radicle_last_backup))} <span class="mute">age YubiKey encrypted (${e(relTime(snap.meta.radicle_last_backup))})</span></dd>` +
       `</dl>`;
 
@@ -1147,7 +1147,7 @@ export function renderAdminPage(
       `<dt>Published Repos</dt><dd>${publishedCount} / ${snap.repos.length}</dd>` +
       `<dt>Backup Schedule</dt><dd>Nightly systemd timer · age YubiKey encrypted</dd>` +
       `<dt>Last Radicle Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.radicle_last_backup))} <span class="mute">(${e(relTime(snap.meta.radicle_last_backup))})</span></dd>` +
-      `<dt>Last Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.gitea_last_backup))} <span class="mute">(${e(relTime(snap.meta.gitea_last_backup))})</span></dd>` +
+      `<dt>Last Veco Backup</dt><dd>${pill("ok", fmtWhen(snap.meta.veco_last_backup))} <span class="mute">(${e(relTime(snap.meta.veco_last_backup))})</span></dd>` +
       `</dl>`;
 
     const seedRows = snap.meta.radicle_seeds.map((s) => [`<code>${e(s)}</code>`, pill("ok", "outbound connected")]);

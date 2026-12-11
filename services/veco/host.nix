@@ -62,7 +62,7 @@ in {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/gitea" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
+      bindMounts."/srv/veco" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
       bindMounts."/run/git-mirror-agent" = { hostPath = "/run/git-mirror-agent"; isReadOnly = true; };
       config = {
         imports = [ ./. veco.nixosModules.veco ];
@@ -87,7 +87,7 @@ in {
             enable = true;
             alias = "bresilla";
             backup = {
-              directory = "/srv/gitea/backups";
+              directory = "/srv/veco/backups";
               recipients = config.bresilla.server.recipients;
             };
             bridge.ci = "https://cast.bresilla.com";

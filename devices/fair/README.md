@@ -45,7 +45,7 @@ interactively with `passwd`.
 greetd and the lock screen use the account password, which is never saved in
 this repository or the Nix store.
 
-eva and morf come from their named cache.bresilla.com pins, and eva's NixOS
+eva and morf come from their named bank.bresilla.com pins, and eva's NixOS
 module from eva's output; it supplies the graphical integration and the
 packaged shell, lock and greet. `programs.eva.phone.enable` selects native
 gestures and double-tap or power-key wake. Scrolling inertia, panel/workspace

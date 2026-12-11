@@ -7,7 +7,7 @@ let
     libDir = ../lib;
   };
   dir = "/var/lib/atticd";
-  storage = "/srv/attic/storage";
+  storage = "/srv/bank/storage";
   gcOnce = let
     cmd = builtins.replaceStrings [ "--mode ${config.services.bank.mode}" ]
       [ "--mode garbage-collector-once" ] config.systemd.services.bank.serviceConfig.ExecStart;
@@ -107,16 +107,16 @@ in {
         Type = "oneshot";
         User = "bank";
         Group = "bank";
-        ReadWritePaths = [ dir "/srv/attic/backups" ];
+        ReadWritePaths = [ dir "/srv/bank/backups" ];
       };
       path = [ pkgs.sqlite pkgs.findutils pkgs.coreutils ];
       script = ''
-        out=/srv/attic/backups/$(date +%F)
+        out=/srv/bank/backups/$(date +%F)
         install -d -m 0700 "$out"
         sqlite3 ${dir}/server.db ".backup '$out/server.db'"
         sqlite3 ${dir}/ui.db ".backup '$out/ui.db'"
         cp -f ${dir}/pins.json "$out/"
-        find /srv/attic/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
+        find /srv/bank/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
     systemd.timers.bank-backup = {

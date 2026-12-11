@@ -3,7 +3,7 @@
 
 let
   cfg = config.bresilla.services.veco;
-  reposDir = "/srv/gitea/repositories";
+  reposDir = "/srv/veco/repositories";
   vecoStateDir = "/var/lib/veco";
   vecoSocket = "${vecoStateDir}/veco.sock";
   siteUi = import ../ui { inherit pkgs; };

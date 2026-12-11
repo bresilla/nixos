@@ -258,70 +258,90 @@ async function main(): Promise<void> {
     "id", "cache", "ci", "build", "gitea", "git", "s3", "storage",
     "search", "status", "vault", "work", "skill", "wing", "tunnet", "innernet", "ca",
   ]);
-
-  const allClients = await api(cfg.gateUrl, idmToken, "GET", "/v1/oauth2", undefined, [200]);
   const prunedClients: string[] = [];
-  if (Array.isArray(allClients.data)) {
-    for (const entry of allClients.data as Array<{ attrs?: Record<string, string[]> }>) {
-      const name = entry.attrs?.name?.[0];
-      if (!name || wantedSiteIds.has(name)) continue;
-      const origins = [
-        ...(entry.attrs?.oauth2_rs_origin_landing ?? []),
-        ...(entry.attrs?.oauth2_rs_origin ?? []),
-      ];
-      const isManagedDomain = origins.some((u) => u.includes(".bresilla.com"));
-      if (isManagedDomain || retiredNames.has(name)) {
-        const res = await api(
-          cfg.gateUrl,
-          idmToken,
-          "DELETE",
-          `/v1/oauth2/${encodeURIComponent(name)}`,
-          undefined,
-          [200, 204, 400, 403, 404],
-        );
-        if (res.status === 200 || res.status === 204) prunedClients.push(name);
-      }
-    }
-  }
-
-  const allGroups = await api(cfg.gateUrl, idmToken, "GET", "/v1/group", undefined, [200]);
   const prunedGroups: string[] = [];
-  if (Array.isArray(allGroups.data)) {
-    for (const entry of allGroups.data as Array<{ attrs?: Record<string, string[]> }>) {
-      const name = entry.attrs?.name?.[0];
-      if (!name || groupNames.has(name)) continue;
-      if (name.startsWith("idm_") || name.startsWith("system_")) continue;
-      if (name.endsWith("_users") || name.endsWith("_admins")) {
-        const res = await api(
-          cfg.gateUrl,
-          idmToken,
-          "DELETE",
-          `/v1/group/${encodeURIComponent(name)}`,
-          undefined,
-          [200, 204, 400, 403, 404],
-        );
-        if (res.status === 200 || res.status === 204) prunedGroups.push(name);
+
+  try {
+    const allClients = await api(cfg.gateUrl, idmToken, "GET", "/v1/oauth2", undefined, [200, 403, 404]);
+    if (allClients.status === 200 && Array.isArray(allClients.data)) {
+      for (const entry of allClients.data as Array<{ attrs?: Record<string, unknown> }>) {
+        const nameAttr = entry?.attrs?.name;
+        const name = Array.isArray(nameAttr) && typeof nameAttr[0] === "string" ? nameAttr[0] : null;
+        if (!name || wantedSiteIds.has(name)) continue;
+        const landing = Array.isArray(entry?.attrs?.oauth2_rs_origin_landing) ? entry.attrs.oauth2_rs_origin_landing : [];
+        const origin = Array.isArray(entry?.attrs?.oauth2_rs_origin) ? entry.attrs.oauth2_rs_origin : [];
+        const isManagedDomain = [...landing, ...origin].some((u) => typeof u === "string" && u.includes(".bresilla.com"));
+        if (isManagedDomain || retiredNames.has(name)) {
+          const res = await api(
+            cfg.gateUrl,
+            idmToken,
+            "DELETE",
+            `/v1/oauth2/${encodeURIComponent(name)}`,
+            undefined,
+            [200, 204, 400, 403, 404],
+          );
+          if (res.status === 200 || res.status === 204) prunedClients.push(name);
+        }
       }
     }
+  } catch (err) {
+    console.error("gate-bootstrap: oauth2 prune warning:", err instanceof Error ? err.message : String(err));
   }
 
-  const wantedOutEntries = new Set<string>(["containers"]);
-  for (const s of cfg.sites) {
-    wantedOutEntries.add(s.id);
-    if (s.container) wantedOutEntries.add(`${s.id}-cookie`);
-  }
-  for (const entry of readdirSync(cfg.oidcOutDir)) {
-    if (!wantedOutEntries.has(entry) && !entry.endsWith(".tmp")) {
-      rmSync(join(cfg.oidcOutDir, entry), { recursive: true, force: true });
-    }
-  }
-  const containersOut = join(cfg.oidcOutDir, "containers");
-  if (existsSync(containersOut)) {
-    for (const entry of readdirSync(containersOut)) {
-      if (!wantedContainers.has(entry)) {
-        rmSync(join(containersOut, entry), { recursive: true, force: true });
+  try {
+    const allGroups = await api(cfg.gateUrl, idmToken, "GET", "/v1/group", undefined, [200, 403, 404]);
+    if (allGroups.status === 200 && Array.isArray(allGroups.data)) {
+      for (const entry of allGroups.data as Array<{ attrs?: Record<string, unknown> }>) {
+        const nameAttr = entry?.attrs?.name;
+        const name = Array.isArray(nameAttr) && typeof nameAttr[0] === "string" ? nameAttr[0] : null;
+        if (!name || groupNames.has(name)) continue;
+        if (name.startsWith("idm_") || name.startsWith("system_")) continue;
+        if (name.endsWith("_users") || name.endsWith("_admins")) {
+          const res = await api(
+            cfg.gateUrl,
+            idmToken,
+            "DELETE",
+            `/v1/group/${encodeURIComponent(name)}`,
+            undefined,
+            [200, 204, 400, 403, 404],
+          );
+          if (res.status === 200 || res.status === 204) prunedGroups.push(name);
+        }
       }
     }
+  } catch (err) {
+    console.error("gate-bootstrap: group prune warning:", err instanceof Error ? err.message : String(err));
+  }
+
+  try {
+    const wantedOutEntries = new Set<string>(["containers"]);
+    for (const s of cfg.sites) {
+      wantedOutEntries.add(s.id);
+      if (s.container) wantedOutEntries.add(`${s.id}-cookie`);
+    }
+    for (const entry of readdirSync(cfg.oidcOutDir)) {
+      if (!wantedOutEntries.has(entry) && !entry.endsWith(".tmp")) {
+        try {
+          rmSync(join(cfg.oidcOutDir, entry), { recursive: true, force: true });
+        } catch {
+          // Ignore busy or read-only entries.
+        }
+      }
+    }
+    const containersOut = join(cfg.oidcOutDir, "containers");
+    if (existsSync(containersOut)) {
+      for (const entry of readdirSync(containersOut)) {
+        if (!wantedContainers.has(entry)) {
+          try {
+            rmSync(join(containersOut, entry), { recursive: true, force: true });
+          } catch {
+            // Ignore busy mountpoints.
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error("gate-bootstrap: oidc-out prune warning:", err instanceof Error ? err.message : String(err));
   }
 
   console.log(

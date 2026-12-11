@@ -145,7 +145,7 @@ async function main(): Promise<void> {
   const idmToken = await ensureLogin(cfg, "idm_admin");
 
   const existingPerson = await api(cfg.gateUrl, idmToken, "GET", `/v1/person/${encodeURIComponent(cfg.admin.name)}`, undefined, [200, 404]);
-  if (existingPerson.status === 404) {
+  if (existingPerson.status === 404 || existingPerson.data === null) {
     await api(cfg.gateUrl, idmToken, "POST", "/v1/person", {
       attrs: { name: [cfg.admin.name], displayname: [cfg.admin.displayName] },
     });
@@ -165,7 +165,7 @@ async function main(): Promise<void> {
 
   for (const g of groupNames) {
     const existing = await api(cfg.gateUrl, idmToken, "GET", `/v1/group/${encodeURIComponent(g)}`, undefined, [200, 404]);
-    if (existing.status === 404) {
+    if (existing.status === 404 || existing.data === null) {
       await api(cfg.gateUrl, idmToken, "POST", "/v1/group", { attrs: { name: [g] } });
     }
     await api(cfg.gateUrl, idmToken, "POST", `/v1/group/${encodeURIComponent(g)}/_attr/member`, [cfg.admin.name], [200, 400, 409]);
@@ -175,7 +175,7 @@ async function main(): Promise<void> {
 
   for (const site of cfg.sites) {
     const existing = await api(cfg.gateUrl, idmToken, "GET", `/v1/oauth2/${encodeURIComponent(site.id)}`, undefined, [200, 404]);
-    if (existing.status === 404) {
+    if (existing.status === 404 || existing.data === null) {
       await api(cfg.gateUrl, idmToken, "POST", "/v1/oauth2/_basic", {
         attrs: {
           name: [site.id],

@@ -303,7 +303,7 @@ in {
             reverse_proxy 127.0.0.1:8082
           }
         }
-        @tunnel header Host ${domain}${lib.optionalString (cfg.alias != null) " ${cfg.alias}"}
+        @tunnel host ${domain}${lib.optionalString (cfg.alias != null) " ${cfg.alias}"}
         handle @tunnel {
           reverse_proxy 127.0.0.1:8081 {
             header_up X-Forwarded-Proto https

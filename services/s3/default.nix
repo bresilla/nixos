@@ -85,7 +85,7 @@ in {
       path = [ pkgs.coreutils siloPkg ];
       script = ''
         install -d -m 0700 -o root -g root ${secretsDir}
-        install -d -m 0750 -o silo -g silo /var/lib/silo /srv/s3
+        install -d -m 0750 -o silo -g silo /var/lib/silo
         [ -s ${hs512File} ] || silo admin token keygen --alg hs512 --out ${hs512File}
         [ -s ${kekFile} ] || silo admin kek keygen --out ${kekFile}
       '';

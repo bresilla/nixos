@@ -52,7 +52,7 @@ setting() {
 recipes="$(FIRMWARE_PINS="$work/firmware-pins.json" nix --extra-experimental-features nix-command eval --impure --raw --expr '
   (builtins.fromJSON (builtins.readFile (builtins.getEnv "FIRMWARE_PINS"))).aarch64-linux.device-recipes')"
 [[ "$recipes" =~ ^/nix/store/[a-z0-9]{32}-device-recipes$ ]] || { echo "Invalid device recipes pin" >&2; exit 1; }
-copy=(nix-store --realise --option max-jobs 0 --option builders ''
+copy=(nix-store --realise --option max-jobs 0 --option builders '' --option narinfo-cache-negative-ttl 0
   --option extra-substituters "$(setting firmwares url)"
   --option extra-trusted-public-keys "$(setting firmwares key)")
 if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
@@ -95,7 +95,7 @@ for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
     done
   fi
   (( ${#paths[@]} )) || continue
-  copy=(nix-store --realise --option max-jobs 0 --option builders ''
+  copy=(nix-store --realise --option max-jobs 0 --option builders '' --option narinfo-cache-negative-ttl 0
     --option extra-substituters "$url"
     --option extra-trusted-public-keys "$key")
   if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then

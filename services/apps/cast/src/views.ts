@@ -1078,8 +1078,8 @@ export function renderSettingsPage(
     ) +
     tile("Accounts", [
       ["sign in", '<a href="https://gate.bresilla.com">gate.bresilla.com</a>'],
-      ["build_users", "may sign in"],
-      ["build_admins", "may run things"],
+      ["cast_users", "may sign in"],
+      ["cast_admins", "may run things"],
     ]);
 
   const where = table(

@@ -1,4 +1,4 @@
-# Nest's part of status.bresilla.com: every five minutes a report of its disks, RAID,
+# Nest's part of info.bresilla.com: every five minutes a report of its disks, RAID,
 # backups and units, served read-only to hive over the direct link and nowhere else.
 { lib, pkgs, ... }:
 let
@@ -11,7 +11,7 @@ let
   };
 in {
   systemd.services.nest-status = {
-    description = "Write nest's report for status.bresilla.com";
+    description = "Write nest's report for info.bresilla.com";
     serviceConfig = { Type = "oneshot"; Nice = 10; TimeoutStartSec = "3min"; };
     environment = {
       BTRFS_MOUNTS = "/ /nix /home /mnt/data-store";
@@ -31,7 +31,7 @@ in {
 
   # Every 30 s, the parts that change by the minute; quiet in the journal unless something goes wrong.
   systemd.services.nest-status-live = {
-    description = "Write nest's live state for status.bresilla.com";
+    description = "Write nest's live state for info.bresilla.com";
     serviceConfig = { Type = "oneshot"; Nice = 5; TimeoutStartSec = "25s"; LogLevelMax = "notice"; };
     environment.WATCH_UNITS = "mnt-data\\x2dstore.mount nfs-server.service";
     script = ''
@@ -46,7 +46,7 @@ in {
 
   # Hourly, the slow part: every share's size and what its snapshots and copies hold.
   systemd.services.nest-status-sizes = {
-    description = "Measure the shares' disk use for status.bresilla.com";
+    description = "Measure the shares' disk use for info.bresilla.com";
     serviceConfig = { Type = "oneshot"; Nice = 19; IOSchedulingClass = "idle"; TimeoutStartSec = "30min"; };
     environment.DATA_TOP = "/mnt/data-store";
     script = ''

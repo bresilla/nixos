@@ -108,7 +108,7 @@ describe("apps/storage routes", () => {
     expect(policiesHtml).toContain("consoleAdmin");
 
     const groupsHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/groups", { headers: adminHeaders }))).text();
-    expect(groupsHtml).toContain("s3_admins");
+    expect(groupsHtml).toContain("silo_admins");
 
     const keysHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/keys", { headers: adminHeaders }))).text();
     expect(keysHtml).toContain("AKIA-BACKUP-01");

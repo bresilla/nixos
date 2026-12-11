@@ -14,7 +14,6 @@ in {
     bresilla.server.containers = [ "bank" ];
     bresilla.server.keep.bank = [
       "/var/lib/nixos-containers/bank/var/lib/bank.env"
-      "/var/lib/nixos-containers/bank/var/lib/atticd.env"
       "/var/lib/nixos-containers/bank/var/lib/cache-ui.env"
     ];
     bresilla.server.keepTo.bank = "${mnt}/cache/config";
@@ -66,7 +65,6 @@ in {
         bresilla.services.bank = {
           url = "https://bank.bresilla.com";
           alias = "cache.bresilla.com";
-          proxy = hostAddress;
           inherit uid;
           login = {
             issuer = "https://gate.bresilla.com/oauth2/openid/bank";

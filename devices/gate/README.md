@@ -6,7 +6,8 @@ Public addresses 179.67.215.154 and 2a02:4780:7e:606e::1, set statically
 
 Its disk is the provider's NixOS image: one ext4 partition, no LVM.
 
-Gate hosts Warp (`warp.bresilla.com` and `*.bresilla.app`).
+Public VPS node on NetBird (`gate.netbird`). The Warp control plane (`warp.bresilla.com`)
+runs in a container on `hive`.
 
 ## Install
 

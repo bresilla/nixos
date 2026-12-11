@@ -6,7 +6,7 @@
   BresillaUI.accent();
 
   const logo = @LOGO@;
-  const header = BresillaUI.header({logo, name: "id", home: "/", className: "site"});
+  const header = BresillaUI.header({logo, name: "gate", home: "/", className: "site"});
   const old = document.querySelector("nav.navbar");
   if (old) {
     for (const link of old.querySelectorAll(".navbar-nav:not(.ms-md-auto) a.nav-link")) {
@@ -55,7 +55,7 @@
     const title = document.createElement("div");
     title.className = "id-context-title";
     const section = header.querySelector("nav .on") || menu.querySelector(".active");
-    title.textContent = ["id", section?.textContent.trim()].filter(Boolean).join(" / ");
+    title.textContent = ["gate", section?.textContent.trim()].filter(Boolean).join(" / ");
     menu.before(title);
   }
   decorate();
@@ -64,5 +64,5 @@
     url = BresillaUI.icon(logo);
     tint();
   });
-  BresillaUI.title("id", (raw) => raw.replace(/kanidm/gi, "").replace(/^[\s|·:-]+|[\s|·:-]+$/g, ""));
+  BresillaUI.title("gate", (raw) => raw.replace(/kanidm/gi, "").replace(/^[\s|·:-]+|[\s|·:-]+$/g, ""));
 })();

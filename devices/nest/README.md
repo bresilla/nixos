@@ -28,12 +28,12 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
 
 | Share | Holds | Owner |
 | --- | --- | --- |
-| `/data/git` | Gitea repositories, LFS, attachments, nightly database copies (3 days) | gitea, 527288 |
-| `/data/cache` | the cache's databases and pins, nightly copies (3 days) | atticd, 527289 |
-| `/data/cache-chunks` | the cache's chunk files, mounted inside `cache/data/storage`; not backed up, CI pushes builds again | atticd, 527289 |
-| `/data/id` | Kanidm's nightly backups in `data/kanidm` (3 days) | root |
-| `/data/s3` | storage.bresilla.com's buckets and RustFS's metadata | rustfs, 527290 |
-| `/data/build` | build.bresilla.com's nightly database copies (3 days) | root |
+| `/data/git` | Veco repositories, Radicle backups, nightly copies | git, 527288 |
+| `/data/cache` | Bank databases and pins, nightly copies (3 days) | bank, 527289 |
+| `/data/cache-chunks` | Bank chunk files, mounted inside `cache/data/storage`; not backed up, CI pushes builds again | bank, 527289 |
+| `/data/id` | Gate nightly backups in `data/gate` (3 days) | root |
+| `/data/s3` | Silo buckets and `config/silo.db` backups | silo, 527290 |
+| `/data/build` | Cast nightly database copies (3 days) | root |
 
 ## Backups
 
@@ -42,7 +42,7 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
   then the 05:30 UTC one daily for 7 days. A monthly scrub checks the data pool and
   the eMMC.
 - **dump** (`services/dump.nix`, `shared/services/dump`): nest's manager pushes the
-  newest snapshots each night to the targets listed on status.bresilla.com (a disk
+  newest snapshots each night to the targets listed on info.bresilla.com (a disk
   on tron today, kept 14 days, 8 weeks, 12 months) and to restic targets. Its key,
   restic passwords and rclone login are copied, encrypted to the YubiKeys, to
   `@id/config/dump/dump.tar.age` every hour.

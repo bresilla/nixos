@@ -28,8 +28,6 @@ fi
 for name in "${identity[@]}"; do
   if [[ -e "$repo/$name" ]]; then cp -a --no-preserve=ownership -- "$repo/$name" "$target/$name"; fi
 done
-# Retired: dotfiles now come from configs/, not a separately chosen repository.
-rm -f -- "$target/dotfiles.nix"
 # A committed device folder holds the hardware and disk layout; copies here are stale.
 if $committed; then rm -f -- "$target/hardware.nix" "$target/disko.nix"; fi
 # A device the repository does not commit is part of this machine's identity.

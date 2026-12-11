@@ -164,7 +164,7 @@ export function renderAppsPortalPage(ctx: ViewContext, snap: IdSnapshot): string
       `<div class="id-self-main">` +
       `<span class="id-avatar">${e((me.display_name || me.name).slice(0, 1).toUpperCase())}</span>` +
       `<div class="id-self-meta">` +
-      `<div class="id-self-name"><span>${e(me.display_name)}</span>${credPill(me.credential_type)}${ctx.isAdmin ? pill("none", "id_admin") : ""}</div>` +
+      `<div class="id-self-name"><span>${e(me.display_name)}</span>${credPill(me.credential_type)}${ctx.isAdmin ? pill("none", "gate_admin") : ""}</div>` +
       `<div class="id-self-sub"><span class="id-mono">${e(me.spn)}</span>` +
       (me.mail[0] ? `<span>· ${e(me.mail[0])}</span>` : "") +
       `<span>· ${me.passkey_count} ${me.passkey_count === 1 ? "passkey" : "passkeys"}</span>` +
@@ -734,12 +734,12 @@ export function renderSystemPage(ctx: ViewContext, snap: IdSnapshot): string {
 
   const domainBox =
     `<div class="id-box">` +
-    `<div class="id-box-head"><span>${ico("globe")} Kanidm Domain</span></div>` +
+    `<div class="id-box-head"><span>${ico("globe")} Identity Domain</span></div>` +
     `<div class="id-box-body">` +
     `<dl class="id-kv">` +
     `<dt>Domain</dt><dd class="id-mono">${e(snap.domain.domain)}</dd>` +
     `<dt>Public origin</dt><dd class="id-mono">${e(snap.domain.public_origin)}</dd>` +
-    `<dt>Kanidm CLI URL</dt><dd class="id-mono">${e(snap.domain.kanidm_url)}</dd>` +
+    `<dt>Directory URL</dt><dd class="id-mono">${e(snap.domain.kanidm_url)}</dd>` +
     `<dt>Domain UUID</dt><dd class="id-mono">${e(snap.domain.uuid || "—")}</dd>` +
     `<dt>Domain level</dt><dd>${snap.domain.level}</dd>` +
     `<dt>Online backup</dt><dd>${e(snap.domain.backup_schedule)}</dd>` +
@@ -751,12 +751,12 @@ export function renderSystemPage(ctx: ViewContext, snap: IdSnapshot): string {
 
   const caddyBox =
     `<div class="id-box">` +
-    `<div class="id-box-head"><span>${ico("shield")} Protocol Split (Caddy ↔ kanidmd)</span></div>` +
+    `<div class="id-box-head"><span>${ico("shield")} Protocol Split (Caddy ↔ gate)</span></div>` +
     `<div class="id-box-body">` +
     `<dl class="id-kv">` +
-    `<dt>kanidmd (:8443)</dt><dd class="id-mono">/oauth2/*, /.well-known/*, /v1/*, /scim/*, /ui/*, /pkg/*, /status</dd>` +
+    `<dt>gate (:8443)</dt><dd class="id-mono">/oauth2/*, /.well-known/*, /v1/*, /scim/*, /ui/*, /pkg/*, /status</dd>` +
     `<dt>oauth2-proxy (:4180)</dt><dd class="id-mono">/_/auth/*</dd>` +
-    `<dt>id-web (CLI)</dt><dd class="id-mono">/, /people/*, /groups/*, /clients/*, /service-accounts/*, /system/*</dd>` +
+    `<dt>gate-ui (:4181)</dt><dd class="id-mono">/, /people/*, /groups/*, /clients/*, /service-accounts/*, /system/*</dd>` +
     `<dt>Auth policy</dt><dd>Passkeys required for <code>idm_all_persons</code></dd>` +
     `</dl>` +
     `</div></div>`;

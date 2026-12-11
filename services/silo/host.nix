@@ -87,7 +87,6 @@ in {
         imports = [ silo.nixosModules.silo ./. ];
         bresilla.services.silo = {
           inherit domain uid;
-          proxy = hostAddress;
           login = {
             issuer = "https://gate.bresilla.com/oauth2/openid/silo";
             client = "silo";

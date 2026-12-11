@@ -359,7 +359,7 @@ class ReportRenderer {
       grid +
       section("Caches", table(["cache", "paths", "size", "pins", "newest push", "30 days"], rows, [1, 2, 3])) +
       section(
-        "Cleanup runs (attic-gc)",
+        "Cleanup runs (bank-gc)",
         table(["started", "unpinned paths dropped", "passes", "result"], done, [1, 2]),
         state,
         "nightly, keeps every pinned build and its closure",
@@ -622,7 +622,7 @@ class ReportRenderer {
         "copies stay where they are until forgotten or wiped",
       );
     }
-    if (!this.admin) body += "<p class=mute>Only status admins on gate.bresilla.com can add or remove targets.</p>";
+    if (!this.admin) body += "<p class=mute>Only info admins on gate.bresilla.com can add or remove targets.</p>";
     return body;
   }
 
@@ -682,7 +682,7 @@ class ReportRenderer {
     if (removed) return body;
     if (t.kind === "btrbk") {
       if (st.state === "pick-disk") {
-        body += section("Pick its disk", this.admin ? this.diskPicker(name, st) : "<p class=mute>A status admin picks the disk here.</p>", "warn");
+        body += section("Pick its disk", this.admin ? this.diskPicker(name, st) : "<p class=mute>An info admin picks the disk here.</p>", "warn");
       }
       if (st.state === "ready") {
         const rows = Object.entries(this.copies(name))

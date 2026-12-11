@@ -45,27 +45,12 @@ in {
     alias = lib.mkOption { type = lib.types.str; };
     network = lib.mkOption { type = lib.types.enum [ "main" "test" ]; default = "main"; };
     externalAddress = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
-    hideNodes = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
-    optOut = lib.mkOption { type = lib.types.str; default = "no-radicle"; };
-    user = lib.mkOption {
-      type = lib.types.strMatching "[A-Za-z0-9._-]+";
-      default = cfg.alias;
-      defaultText = lib.literalExpression "alias";
-    };
     identityFrom = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
-    recovery = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "did:key:z6Mk[1-9A-HJ-NP-Za-km-z]+");
-      default = [ ];
-    };
     users = lib.mkOption {
       default = { };
       type = lib.types.attrsOf (lib.types.submodule {
         options = {
           identityFrom = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
-          recovery = lib.mkOption {
-            type = lib.types.listOf (lib.types.strMatching "did:key:z6Mk[1-9A-HJ-NP-Za-km-z]+");
-            default = [ ];
-          };
         };
       });
     };
@@ -74,7 +59,6 @@ in {
       recipients = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
     };
     bridge = {
-      enable = lib.mkEnableOption "issues, patches and pull requests both ways";
       ci = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     };
     package = lib.mkOption {

@@ -1196,19 +1196,17 @@ export function repoRefPicker(
   );
 }
 
-/* Renders the Code clone dropdown popup with HTTPS, SSH, Tea CLI, and Radicle tabs. */
+/* Renders the Code clone dropdown popup with HTTPS, SSH, and Radicle tabs. */
 export function repoClonePopup(_ctx: ViewContext, snap: GitSnapshot, repo: GitRepo): string {
   const e = escapeHtml;
   const base = `${repoHref(repo.owner, repo.name)}/-`;
   const httpsUrl = `https://${snap.meta.domain}/${repo.owner}/${repo.name}.git`;
   const sshUrl = `git@${snap.meta.ssh_domain}:${repo.owner}/${repo.name}.git`;
-  const teaCmd = `tea clone ${repo.owner}/${repo.name}`;
   const radCmd = repo.radicle.published && repo.radicle.rid ? `rad clone ${repo.radicle.rid}` : null;
 
   const tabs: Array<{ kind: string; label: string; url: string; hint: string }> = [
     { kind: "https", label: "HTTPS", url: httpsUrl, hint: "Clone via HTTPS or personal access token" },
     { kind: "ssh", label: "SSH", url: sshUrl, hint: `Clone using your SSH key on ${snap.meta.ssh_domain}` },
-    { kind: "tea", label: "Tea CLI", url: teaCmd, hint: "Clone with the Gitea command-line client" },
   ];
   if (radCmd) {
     tabs.push({

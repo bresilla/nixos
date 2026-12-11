@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 interface SiteSpec {
@@ -194,16 +194,13 @@ async function main(): Promise<void> {
       },
     });
 
-    for (const cb of site.callbacks) {
-      await api(
-        cfg.gateUrl,
-        idmToken,
-        "POST",
-        `/v1/oauth2/${encodeURIComponent(site.id)}/_attr/oauth2_rs_origin`,
-        [cb],
-        [200, 400, 409],
-      );
-    }
+    await api(
+      cfg.gateUrl,
+      idmToken,
+      "PUT",
+      `/v1/oauth2/${encodeURIComponent(site.id)}/_attr/oauth2_rs_origin`,
+      site.callbacks,
+    );
 
     await api(
       cfg.gateUrl,
@@ -252,7 +249,69 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log(`gate-bootstrap: provisioned ${cfg.sites.length} OAuth2 clients on ${cfg.domain}`);
+  const wantedSiteIds = new Set(cfg.sites.map((s) => s.id));
+  const wantedContainers = new Set(cfg.sites.map((s) => s.container).filter((c): c is string => Boolean(c)));
+  const retiredNames = new Set([
+    "id", "cache", "ci", "build", "gitea", "git", "s3", "storage",
+    "search", "status", "vault", "work", "skill", "wing", "tunnet", "innernet", "ca",
+  ]);
+
+  const allClients = await api(cfg.gateUrl, idmToken, "GET", "/v1/oauth2", undefined, [200]);
+  const prunedClients: string[] = [];
+  if (Array.isArray(allClients.data)) {
+    for (const entry of allClients.data as Array<{ attrs?: Record<string, string[]> }>) {
+      const name = entry.attrs?.name?.[0];
+      if (!name || wantedSiteIds.has(name)) continue;
+      const origins = [
+        ...(entry.attrs?.oauth2_rs_origin_landing ?? []),
+        ...(entry.attrs?.oauth2_rs_origin ?? []),
+      ];
+      const isManagedDomain = origins.some((u) => u.includes(".bresilla.com"));
+      if (isManagedDomain || retiredNames.has(name)) {
+        await api(cfg.gateUrl, idmToken, "DELETE", `/v1/oauth2/${encodeURIComponent(name)}`, undefined, [200, 204, 404]);
+        prunedClients.push(name);
+      }
+    }
+  }
+
+  const allGroups = await api(cfg.gateUrl, idmToken, "GET", "/v1/group", undefined, [200]);
+  const prunedGroups: string[] = [];
+  if (Array.isArray(allGroups.data)) {
+    for (const entry of allGroups.data as Array<{ attrs?: Record<string, string[]> }>) {
+      const name = entry.attrs?.name?.[0];
+      if (!name || groupNames.has(name)) continue;
+      if (name.startsWith("idm_") || name.startsWith("system_")) continue;
+      if (name.endsWith("_users") || name.endsWith("_admins")) {
+        await api(cfg.gateUrl, idmToken, "DELETE", `/v1/group/${encodeURIComponent(name)}`, undefined, [200, 204, 404]);
+        prunedGroups.push(name);
+      }
+    }
+  }
+
+  const wantedOutEntries = new Set<string>(["containers"]);
+  for (const s of cfg.sites) {
+    wantedOutEntries.add(s.id);
+    if (s.container) wantedOutEntries.add(`${s.id}-cookie`);
+  }
+  for (const entry of readdirSync(cfg.oidcOutDir)) {
+    if (!wantedOutEntries.has(entry) && !entry.endsWith(".tmp")) {
+      rmSync(join(cfg.oidcOutDir, entry), { recursive: true, force: true });
+    }
+  }
+  const containersOut = join(cfg.oidcOutDir, "containers");
+  if (existsSync(containersOut)) {
+    for (const entry of readdirSync(containersOut)) {
+      if (!wantedContainers.has(entry)) {
+        rmSync(join(containersOut, entry), { recursive: true, force: true });
+      }
+    }
+  }
+
+  console.log(
+    `gate-bootstrap: provisioned ${cfg.sites.length} OAuth2 clients on ${cfg.domain}` +
+      (prunedClients.length ? ` (pruned clients: ${prunedClients.join(", ")})` : "") +
+      (prunedGroups.length ? ` (pruned groups: ${prunedGroups.join(", ")})` : ""),
+  );
 }
 
 main().catch((err) => {

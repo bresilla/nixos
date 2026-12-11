@@ -112,7 +112,7 @@ export function renderBucketsPage(
 
   const bandHtml = band(assets, "Buckets", "box", { summary });
   const endpointUrl = ctx.origin || "https://silo.bresilla.com";
-  const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code> <span>·</span> <span>NetBird (no 100 MB cap):</span> <code>http://hive.netbird:9000</code></div>`;
+  const endpointStrip = `<div class=endpoint-strip><span>S3 API:</span> <code>${e(endpointUrl)}</code> <span>·</span> <span>Direct NetBird:</span> <code>http://hive.netbird:9000</code></div>`;
   const toolbar = `<div class=tb><form method=get action="/" class=joined><input name=q value="${e(query)}" placeholder="Filter buckets…"><button class=ghost>Filter</button></form></div>`;
   const createForm = ctx.isAdmin
     ? reveal(
@@ -676,7 +676,7 @@ export function renderAccessPage(
         : `<form class=inline method=post action="/-/access/policies/remove" data-confirm="Delete policy ${e(p.name)}?"><input type=hidden name=name value="${e(p.name)}"><button class="danger small">Remove</button></form>`;
       return [
         `<a href="${e(inspectHref)}"><code>${e(p.name)}</code></a>`,
-        e(p.summary || (builtIn.has(p.name) ? "Built-in RustFS policy" : "Custom IAM policy")),
+        e(p.summary || (builtIn.has(p.name) ? "Built-in Silo policy" : "Custom IAM policy")),
         `<span class=actions><a href="${e(inspectHref)}">inspect</a>${del}</span>`,
       ];
     });

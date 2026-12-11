@@ -94,9 +94,6 @@ in {
       (pkgs.writeShellScriptBin "gate-enroll" ''
         exec ${pkgs.nixos-container}/bin/nixos-container run gate -- gate-enroll "$@"
       '')
-      (pkgs.writeShellScriptBin "id-enroll" ''
-        exec ${pkgs.nixos-container}/bin/nixos-container run gate -- gate-enroll "$@"
-      '')
     ];
 
     containers = (lib.genAttrs activeOidc (c: {
@@ -113,7 +110,6 @@ in {
           imports = [ gate.nixosModules.gate ./. ];
           bresilla.services.gate = {
             inherit domain sites;
-            proxy = "10.231.3.1";
             admin = { name = "bresilla"; displayName = "Trim Bresilla"; mail = "trim.bresilla@gmail.com"; };
             ca = lib.mkIf caReady {
               name = "cert.bresilla.com";

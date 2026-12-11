@@ -17,7 +17,6 @@ in {
     bresilla.server.containers = [ "veco" ];
     bresilla.server.keep.veco = [
       "/var/lib/nixos-containers/veco/var/lib/veco"
-      "/var/lib/nixos-containers/veco/var/lib/git-ssh"
       "/var/lib/nixos-containers/veco/var/lib/radicle-identity"
     ];
     bresilla.server.keepTo.veco = "${mnt}/git/config";
@@ -82,23 +81,15 @@ in {
         ];
         bresilla.services.veco = {
           domain = "veco.bresilla.com";
-          appName = "bresilla";
           inherit uid;
           proxy = "10.231.0.1";
           radicle = {
             enable = true;
             alias = "bresilla";
-            user = "bresilla";
-            hideNodes = [
-              "z6MkkNwbjgvcxTX38CxaXh9GwqFGYTQGVQ4n5P2Ce4xxnPEH"
-              "z6Mkrp2UV6FAYpqiyXNigr2ViLSG29xk1v7NWZ1DdcVGJgDX"
-              "z6MkmXyLV2GJcDE7GJmmGZWRtBEX9bzGsYW78dfUQEt9RkrN"
-            ];
             backup = {
               directory = "/srv/gitea/backups";
               recipients = config.bresilla.server.recipients;
             };
-            bridge.enable = true;
             bridge.ci = "https://cast.bresilla.com";
           };
           mirror = {

@@ -20,8 +20,6 @@ import {
 import { join } from "node:path";
 import type { BuildBackend } from "./backend";
 import { FixtureBuildBackend, MurosHttpBackend, SECRET_FIELDS } from "./backend";
-import type { LegacyRunMap } from "./legacy";
-import { createLegacyRunMap } from "./legacy";
 import type { RepoRulesConfig, RepoSummary, RunSummary } from "./types";
 import {
   ADDRESS_RE,
@@ -53,14 +51,13 @@ import {
   runSlug,
 } from "./views";
 
-const ADMINS_ONLY = "only build admins on gate.bresilla.com may do that";
+const ADMINS_ONLY = "only cast admins on gate.bresilla.com may do that";
 const DEFAULT_SYSTEMS = ["x86_64-linux", "aarch64-linux", "riscv64-linux"];
 
 export interface BuildAppDeps {
   config: BaseConfig;
   assets: SiteUiAssets;
   backend: BuildBackend;
-  legacyMap?: LegacyRunMap;
   csrf?: CsrfManager;
   defaultSystems?: string[];
   origin?: string;
@@ -82,14 +79,9 @@ async function parseForm(req: Request): Promise<Record<string, string>> {
   return out;
 }
 
-function withLegacyNumbers(repo: string, runs: RunSummary[], legacyMap: LegacyRunMap): RunSummary[] {
-  return runs.map((r) => (r.number !== null ? r : { ...r, number: legacyMap.resolveNumber(repo, r.id) }));
-}
-
 function groupReposWithRuns(
   repos: RepoSummary[],
   runs: RunSummary[],
-  legacyMap: LegacyRunMap,
   forge?: string,
   owner?: string,
 ): RepoWithRuns[] {
@@ -109,7 +101,7 @@ function groupReposWithRuns(
     });
 
   return filtered.map((r) => {
-    const repoRuns = r.enabled ? withLegacyNumbers(r.fullName, byRepo.get(r.fullName) ?? [], legacyMap) : [];
+    const repoRuns = r.enabled ? [...(byRepo.get(r.fullName) ?? [])] : [];
     repoRuns.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return [r, repoRuns] as const;
   });
@@ -159,17 +151,8 @@ function parseRepoRulesForm(form: Record<string, string>): RepoRulesConfig {
   };
 }
 
-function resolveRunTarget(repoFullName: string, segment: string, legacyMap: LegacyRunMap): string {
-  if (/^\d+$/.test(segment)) {
-    const mapped = legacyMap.resolveRunId(repoFullName, Number(segment));
-    if (mapped) return mapped;
-  }
-  return segment;
-}
-
-/* Creates the HTTP handler for the standalone build.bresilla.com web app. */
+/* Creates the HTTP handler for the standalone cast.bresilla.com web app. */
 export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Response> {
-  const legacyMap = deps.legacyMap ?? createLegacyRunMap(null);
   const csrf = deps.csrf ?? createCsrfManager("cast-ui");
   const defaultSystems = deps.defaultSystems ?? DEFAULT_SYSTEMS;
   const checkResults = new Map<string, readonly [string, string]>();
@@ -236,12 +219,12 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
       const renderErrorPage = (err: unknown): Response => {
         const msg = err instanceof Error ? err.message : String(err);
         const html = layout(deps.assets, {
-          title: "Muros",
-          body: `<div class="card empty">Muros is not answering: ${escapeHtml(msg)}<br>Check its secrets on <a href="/-/settings">Settings</a>.</div>`,
+          title: "Cast",
+          body: `<div class="card empty">Cast is not answering: ${escapeHtml(msg)}<br>Check its secrets on <a href="/-/settings">Settings</a>.</div>`,
           user: identity.user,
           isAdmin: admin,
           here: path,
-          bandHtml: band(deps.assets, "Muros is not answering", "x", { crumbs: [["/", "Repositories"]] }),
+          bandHtml: band(deps.assets, "Cast is not answering", "x", { crumbs: [["/", "Repositories"]] }),
         });
         return replyPage(html, 502);
       };
@@ -290,7 +273,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               deps.backend.listRuns({}, req.signal),
             ]);
             const visible = filterVisible(repos, runs);
-            const entries = groupReposWithRuns(visible.repos, visible.runs, legacyMap);
+            const entries = groupReposWithRuns(visible.repos, visible.runs);
             return replyPage(renderReposPage(deps.assets, entries, { user: identity.user, isAdmin: admin, here: path, flash }));
           }
 
@@ -311,7 +294,6 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
                 if (!repo) return null;
                 try {
                   const detail = await deps.backend.showRun(run.id, req.signal);
-                  if (detail.number === null) detail.number = legacyMap.resolveNumber(repo.fullName, detail.id);
                   return { repo, detail } as ActiveRunEntry;
                 } catch {
                   return null;
@@ -349,7 +331,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               deps.backend.listRuns({}, req.signal),
             ]);
             const visible = filterVisible(repos, runs);
-            const entries = groupReposWithRuns(visible.repos, visible.runs, legacyMap, forge, owner);
+            const entries = groupReposWithRuns(visible.repos, visible.runs, forge, owner);
             return replyPage(
               renderOwnerPage(deps.assets, forge, owner, entries, { user: identity.user, isAdmin: admin, here: path, flash }),
             );
@@ -372,7 +354,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               if (!repo) return renderNotFoundPage("repository not found");
               if (repo.private && !identity.user) return renderForbiddenPage();
               const runs = await deps.backend.listRuns({ repo: fullName }, req.signal);
-              const enriched = withLegacyNumbers(fullName, runs, legacyMap).sort(
+              const enriched = [...runs].sort(
                 (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
               );
               return replyPage(renderRepoPage(deps.assets, repo, enriched, { user: identity.user, isAdmin: admin, here: path, flash }));
@@ -398,21 +380,20 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
 
             if (rest.length === 1) {
-              const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
+              const targetId = rest[0];
               const repos = await deps.backend.listRepos(req.signal);
               const repo = repos.find((r) => r.fullName === fullName);
               if (!repo) return renderNotFoundPage("repository not found");
               if (repo.private && !identity.user) return renderForbiddenPage();
               const detail = await deps.backend.showRun(targetId, req.signal);
               if (detail.repo !== fullName) return renderNotFoundPage("build not found");
-              if (detail.number === null) detail.number = legacyMap.resolveNumber(fullName, detail.id);
               return replyPage(
                 renderBuildPage(deps.assets, forge, owner, name, detail, { user: identity.user, isAdmin: admin, here: path, flash }),
               );
             }
 
             if (rest.length === 3 && rest[1] === "log") {
-              const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
+              const targetId = rest[0];
               const attr = rest[2];
               const repos = await deps.backend.listRepos(req.signal);
               const repo = repos.find((r) => r.fullName === fullName);
@@ -420,7 +401,6 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
               if (repo.private && !identity.user) return renderForbiddenPage();
               const detail = await deps.backend.showRun(targetId, req.signal);
               if (detail.repo !== fullName) return renderNotFoundPage("build not found");
-              if (detail.number === null) detail.number = legacyMap.resolveNumber(fullName, detail.id);
               const job = detail.jobs.find((j) => j.attr === attr) ?? null;
               let text = "no log for this attribute (yet)";
               if (job) {
@@ -502,7 +482,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
             const saved = Object.keys(values).length ? backend.saveSecrets(values) : 0;
             audit({ action: "settings.save", actor: identity.user, count: saved, outcome: "ok" });
-            return redirect("/-/settings", saved ? `saved ${saved}; Muros restarts with them` : "nothing changed");
+            return redirect("/-/settings", saved ? `saved ${saved}; Cast restarts with them` : "nothing changed");
           }
 
           if (path === "/-/repos/add") {
@@ -523,7 +503,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
             await backend.addRepo(repoUrl, branch, interval, req.signal);
             audit({ action: "repo.add", resource: parsed, actor: identity.user, outcome: "ok" });
-            return redirect("/", `added ${parsed}; Muros checks it now`);
+            return redirect("/", `added ${parsed}; Cast checks it now`);
           }
 
           if (
@@ -590,7 +570,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
 
             if (rest.length === 2 && (rest[1] === "restart" || rest[1] === "cancel")) {
-              const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
+              const targetId = rest[0];
               if (rest[1] === "restart") {
                 const res = await backend.restartRun(targetId, req.signal);
                 audit({ action: "run.restart", resource: targetId, actor: identity.user, alreadyInFlight: res.alreadyInFlight, outcome: "ok" });
@@ -603,7 +583,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
             }
 
             if (rest.length === 4 && rest[1] === "attr" && rest[3] === "restart") {
-              const targetId = resolveRunTarget(fullName, rest[0], legacyMap);
+              const targetId = rest[0];
               const attr = rest[2];
               const detail = await backend.showRun(targetId, req.signal);
               if (detail.repo !== fullName) return renderNotFoundPage("build not found");
@@ -775,7 +755,6 @@ if (import.meta.main) {
           builderKeyPath: join(credDir, "builder-key"),
         })
       : new FixtureBuildBackend(config.fixturesDir);
-  const legacyMap = createLegacyRunMap(process.env.LEGACY_BUILD_DB || "/var/lib/cast-ui/frontend.db");
   const defaultSystems = (process.env.CI_SYSTEMS || "").split(/\s+/).filter(Boolean);
 
   serveWebApp(
@@ -784,7 +763,6 @@ if (import.meta.main) {
       config,
       assets,
       backend,
-      legacyMap,
       defaultSystems: defaultSystems.length ? defaultSystems : DEFAULT_SYSTEMS,
       origin,
     }),

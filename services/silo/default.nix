@@ -15,8 +15,6 @@ let
 in {
   options.bresilla.services.silo = {
     domain = lib.mkOption { type = lib.types.str; };
-    consoleAlias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
-    proxy = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
@@ -228,17 +226,6 @@ in {
         request_header -X-Forwarded-Preferred-Username
         request_header -X-Forwarded-Groups
         request_header -X-Forwarded-Email
-        ${lib.optionalString (cfg.consoleAlias != null) ''
-        @oldConsole {
-          host ${cfg.consoleAlias}
-          method GET HEAD
-          path / /-* /rustfs/console /rustfs/console/*
-          not header Authorization *
-          not query X-Amz-Signature=*
-          not query Signature=*
-        }
-        redir @oldConsole https://${cfg.domain}{uri} 302
-        ''}
         handle /oauth2/* {
           reverse_proxy 127.0.0.1:4180
         }
@@ -260,9 +247,6 @@ in {
         }
         handle /api/v1/* {
           reverse_proxy 127.0.0.1:9001
-        }
-        handle /rustfs/console* {
-          redir * / 302
         }
         @ui {
           path / /-* /favicon.svg
@@ -288,11 +272,6 @@ in {
       virtualHosts = {
         "http://:80".extraConfig = routes;
         "${cfg.domain}:443".extraConfig = ''
-          ${tlsBlock}
-          ${routes}
-        '';
-      } // lib.optionalAttrs (cfg.consoleAlias != null) {
-        "${cfg.consoleAlias}:443".extraConfig = ''
           ${tlsBlock}
           ${routes}
         '';

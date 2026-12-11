@@ -116,7 +116,7 @@ export interface IssuedClientSecret {
 }
 
 export const ID_SIGN_IN_REQUIRED = "Sign in through gate.bresilla.com to view your applications.";
-export const ID_ADMINS_ONLY = "This section requires id_admin (or admin) access.";
+export const ID_ADMINS_ONLY = "This section requires gate_admin (or admin) access.";
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 

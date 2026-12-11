@@ -19,7 +19,6 @@ in {
 
   options.bresilla.services.veco = {
     domain = lib.mkOption { type = lib.types.str; };
-    appName = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
     proxy = lib.mkOption { type = lib.types.str; };
     mirror = {
@@ -108,65 +107,12 @@ in {
       };
     };
 
-    systemd.services.veco-migrate = {
-      description = "One-time migration from legacy bare git .forge state into veco";
-      wantedBy = [ "multi-user.target" ];
-      before = [ "veco.service" ];
-      path = [ pkgs.bun pkgs.gitMinimal pkgs.coreutils config.services.veco.package ];
-      environment = let
-        vecoConfig = config.systemd.services.veco.environment.VECO_SERVER_CONFIG
-          or config.systemd.services.veco.environment.VECO_CONFIG;
-      in {
-        VECO_SERVER_CONFIG = vecoConfig;
-        VECO_CONFIG = vecoConfig;
-        VECO_REPOS_DIR = reposDir;
-        VECO_STATE_DIR = vecoStateDir;
-        GIT_SSH_DIR = "/var/lib/git-ssh";
-        MIRROR_CONFIG = "/var/lib/git-mirror-config";
-        GIT_DOMAIN = cfg.domain;
-        VECO_BIN = "${config.services.veco.package}/bin/veco";
-        GIT_BIN = "${pkgs.gitMinimal}/bin/git";
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        User = "git";
-        Group = "git";
-        SupplementaryGroups = lib.optional cfg.mirror.enable "git-mirror";
-        ReadWritePaths = [ vecoStateDir reposDir ];
-        ReadOnlyPaths = [ "-/var/lib/git-ssh" "-/var/lib/git-mirror-config" ];
-        ExecStartPre = "+${pkgs.writeShellScript "veco-migrate-hostkey" ''
-          set -euo pipefail
-          ${pkgs.coreutils}/bin/install -d -m 0750 -o git -g git ${vecoStateDir}
-          if [ ! -f ${vecoStateDir}/.migrated-from-forge ] && [ -s /var/lib/git-ssh/ssh_host_ed25519_key ]; then
-            ${pkgs.coreutils}/bin/install -m 0600 -o git -g git /var/lib/git-ssh/ssh_host_ed25519_key ${vecoStateDir}/ssh_host_ed25519_key
-          fi
-        ''}";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        UMask = "0027";
-      };
-      script = ''
-        exec ${pkgs.bun}/bin/bun ${./veco-migrate.ts}
-      '';
-    };
+    systemd.tmpfiles.rules = [ "d ${vecoStateDir} 0750 git git -" ];
 
     systemd.services.veco = {
-      after = [ "veco-migrate.service" ];
-      requires = [ "veco-migrate.service" ];
       path = [ pkgs.bash config.services.veco.package ] ++ lib.optional cfg.radicle.enable cfg.radicle.package;
       environment.VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
       serviceConfig = {
-        ExecStartPre = "${pkgs.writeShellScript "veco-clean-legacy-hooks" ''
-          set -euo pipefail
-          ${pkgs.findutils}/bin/find ${reposDir} -type d -name '*.git' | while IFS= read -r repo; do
-            rm -rf "$repo/hooks/update" "$repo/hooks/proc-receive" \
-              "$repo/hooks/pre-receive.d" "$repo/hooks/update.d" \
-              "$repo/hooks/post-receive.d" "$repo/hooks/proc-receive.d"
-          done
-        ''}";
         SupplementaryGroups =
           lib.optional cfg.mirror.enable "git-mirror-agent"
           ++ lib.optional cfg.radicle.enable "radicle";

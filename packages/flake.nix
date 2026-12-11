@@ -1,5 +1,5 @@
 {
-  description = "Packages not in nixpkgs, or built differently, served from cache.bresilla.com";
+  description = "Packages not in nixpkgs, or built differently, served from bank.bresilla.com";
 
   # compiled/: built from source, or a patched nixpkgs package.
   # extracted/: a vendor's binary, only unpacked and patched.
@@ -62,13 +62,9 @@
           hypr-rdp = hypr-rdp.packages.${system}.hypr-rdp;
           breezex-cursor = pkgs.callPackage ./extracted/breezex-cursor.nix { };
           privaxy = pkgs.callPackage ./extracted/privaxy.nix { };
-          tunnet = pkgs.callPackage ./extracted/tunnet.nix { };
         }
         # WiFiman Teleport: Ubiquiti ships the daemon for x86_64 only.
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-          tunnet-dashboard = pkgs.callPackage ./compiled/tunnet {
-            edgePackages = nixpkgs-unstable.legacyPackages.${system};
-          };
           wifiman-desktopd = pkgs.callPackage ./extracted/wifiman-desktopd.nix { };
           wifiman = pkgs.callPackage ./compiled/wifiman.nix { };
         }
@@ -84,7 +80,7 @@
         }
       );
 
-      # build.bresilla.com builds every package on each push (see ../.muros.lua).
+      # cast.bresilla.com builds every package on each push (see ../.cast.lua).
       checks = self.packages;
     };
 }

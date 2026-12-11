@@ -1,29 +1,25 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { loadBaseConfig, loadSiteUi } from "../../../lib";
 import { FixtureBuildBackend } from "../src/backend";
-import { createLegacyRunMap } from "../src/legacy";
 import { createBuildApp } from "../src/server";
 import { GIT_URL_RE } from "../src/types";
 
 const appRoot = resolve(dirname(import.meta.path), "..");
 
-function makeApp(opts: { auditLog?: Record<string, unknown>[]; legacyDb?: string; fixturesDir?: string; origin?: string } = {}) {
+function makeApp(opts: { auditLog?: Record<string, unknown>[]; fixturesDir?: string; origin?: string } = {}) {
   const config = loadBaseConfig("build", 8091, opts.fixturesDir ?? resolve(appRoot, "fixtures"), {
     WEB_MODE: "fixture",
     SITE_UI: process.env.SITE_UI,
   });
   const assets = loadSiteUi(config.siteUiDir);
   const backend = new FixtureBuildBackend(config.fixturesDir);
-  const legacyMap = createLegacyRunMap(opts.legacyDb ?? null);
   return createBuildApp({
     config,
     assets,
     backend,
-    legacyMap,
     origin: opts.origin,
     audit: (entry) => opts.auditLog?.push(entry),
   });
@@ -103,7 +99,7 @@ describe("apps/build routes", () => {
       }),
     );
     expect(viewerSettings.status).toBe(303);
-    expect(viewerSettings.headers.get("location")).toContain("only%20build%20admins");
+    expect(viewerSettings.headers.get("location")).toContain("only%20cast%20admins");
 
     const adminHeaders = { "x-forwarded-preferred-username": "bresilla", "x-forwarded-groups": "admin" };
     const buildersHtml = await (await app(new Request("http://127.0.0.1:8091/-/builders", { headers: adminHeaders }))).text();
@@ -122,26 +118,6 @@ describe("apps/build routes", () => {
     expect(rulesHtml).toContain("Publish");
     expect(rulesHtml).toContain("Save rules");
     expect(rulesHtml).toContain("Allowed caches");
-  });
-
-  test("resolves legacy per-repo build numbers via read-only frontend.db", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "build-legacy-"));
-    const dbPath = join(dir, "frontend.db");
-    try {
-      const db = new Database(dbPath);
-      db.run("CREATE TABLE numbers (repo TEXT NOT NULL, run TEXT NOT NULL UNIQUE, number INTEGER NOT NULL, UNIQUE(repo, number))");
-      db.run("INSERT INTO numbers VALUES (?, ?, ?)", ["bresilla/nixos", "01J9RUN003", 14]);
-      db.close();
-
-      const app = makeApp({ legacyDb: dbPath });
-      const res = await app(new Request("http://127.0.0.1:8091/-/repo/pull_based/bresilla/nixos/14"));
-      expect(res.status).toBe(200);
-      const html = await res.text();
-      expect(html).toContain("Build #14");
-      expect(html).toContain("packages.x86_64-linux.tunnet-dashboard");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 
   test("enforces same-origin, CSRF token, and admin role on POST mutations", async () => {

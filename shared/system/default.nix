@@ -10,7 +10,7 @@ let
       installer=$(mktemp)
       trap 'rm -f -- "$installer"' EXIT
       if ! curl -fsSL --connect-timeout 10 -o "$installer" https://raw.githubusercontent.com/bresilla/nixos/refs/heads/main/install.sh; then
-        curl -fsSL --connect-timeout 10 -o "$installer" https://git.bresilla.com/bresilla/nixos/raw/branch/main/install.sh
+        curl -fsSL --connect-timeout 10 -o "$installer" https://veco.bresilla.com/bresilla/nixos/raw/branch/main/install.sh
       fi
       bash < "$installer"
     '';

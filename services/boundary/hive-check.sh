@@ -63,22 +63,22 @@ for f in /etc/nixos-containers/*.conf; do
   done
   echo "  exposure:"
   timeout 30 nixos-container run "$c" -- systemd-analyze security --no-pager 2>/dev/null \
-    | grep -E '^(veco|git-ui|cast|cast-ui|bank|bank-gc|bank-backup|cache-ui|caddy|silo|storage-ui|gate|id-ui)\.service' | sed 's/^/    /'
+    | grep -E '^(veco|veco-ui|cast|cast-ui|bank|bank-gc|bank-backup|bank-ui|caddy|silo|silo-ui|gate|gate-ui)\.service' | sed 's/^/    /'
 done
 
 # The host's own copies to nest and the kept secrets.
 echo "== host last runs"
-for u in build-backup id-backup server-keep dump-hub; do
+for u in cast-backup gate-backup silo-backup server-keep dump-hub; do
   systemctl show "$u" -p ExecMainExitTimestamp 2>/dev/null | grep -q 'ExecMainExitTimestamp=.' || continue
   printf "    %-26s %s\n" "$u" "$(systemctl show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp | cut -d= -f2- | tr '\n' ' ')"
 done
 
-# Radicle + veco in the gitea container.
-if systemctl -M gitea is-active veco >/dev/null 2>&1 || systemctl -M gitea is-active radicle-node >/dev/null 2>&1; then
+# Radicle + veco in the veco container.
+if systemctl -M veco is-active veco >/dev/null 2>&1 || systemctl -M veco is-active radicle-node >/dev/null 2>&1; then
   echo "== veco & radicle"
-  timeout 60 nixos-container run gitea -- bash -s <<'EOF'
+  timeout 60 nixos-container run veco -- bash -s <<'EOF'
 j() { journalctl -u "$1" --since "$2" -o cat --no-pager; }
-echo "  veco: $(systemctl is-active veco), git-ui: $(systemctl is-active git-ui)"
+echo "  veco: $(systemctl is-active veco), veco-ui: $(systemctl is-active veco-ui)"
 if systemctl is-active radicle-node >/dev/null 2>&1; then
   echo "  radicle-node: active, up since $(systemctl show radicle-node -p ActiveEnterTimestamp --value)"
   echo "  peers in the last hour: $(j radicle-node -1h | grep -c '(Outbound)') outbound, $(j radicle-node -1h | grep -c '(Inbound)') inbound"

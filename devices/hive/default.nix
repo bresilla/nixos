@@ -9,13 +9,13 @@ in
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {
     ca.enable = true;
-    gitea.enable = true;
+    veco.enable = true;
     status.enable = true;
     search.enable = true;
-    s3.enable = true;
-    cache.enable = true;
-    ci.enable = true;
-    id.enable = true;
+    silo.enable = true;
+    bank.enable = true;
+    cast.enable = true;
+    gate.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";

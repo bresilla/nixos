@@ -21,7 +21,7 @@ export const SITE_TABS: Record<string, readonly string[]> = {
 };
 
 export const BANGS: Record<string, string> = {
-  git: "https://git.bresilla.com/explore/repos?q={}",
+  git: "https://veco.bresilla.com/explore/repos?q={}",
   nix: "https://search.nixos.org/packages?channel=unstable&query={}",
   nixo: "https://search.nixos.org/options?channel=unstable&query={}",
   hm: "https://home-manager-options.extranix.com/?release=master&query={}",

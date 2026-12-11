@@ -5,8 +5,8 @@ set -euo pipefail
 repo=${1:?usage: sudo ci-restart <owner>/<name>}
 [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "not a repository: $repo" >&2; exit 2; }
 
-# Inside the ci container, against cast itself; reads need no token.
-inside() { nixos-container run ci -- "$@"; }
+# Inside the cast container, against cast itself; reads need no token.
+inside() { nixos-container run cast -- "$@"; }
 get() { inside curl -fsS -H "Host: cast.bresilla.com" "http://127.0.0.1:8090/api/v1/$1"; }
 
 run=$(get "repos/$repo/runs" | jq -r '.[0].id // empty')

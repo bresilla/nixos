@@ -1,7 +1,7 @@
 local make = oslo.make
 
 local DEFAULT_PORT = "4180"
-local APP_ALIASES = { warp = "gate", besa = "vault", kanidm = "id" }
+local APP_ALIASES = { id = "gate", kanidm = "gate", git = "veco", build = "cast", cache = "bank", storage = "silo", s3 = "silo" }
 
 local function resolve_app(name)
   local app = name or "status"

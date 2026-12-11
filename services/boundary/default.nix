@@ -8,11 +8,11 @@ let
   # Memory and task ceilings per container, so neither can starve the server; only
   # for the containers its enabled services run.
   limits = lib.filterAttrs (name: _: lib.elem name config.bresilla.server.containers) {
-    gitea = { MemoryMax = "3G"; TasksMax = 2048; };
-    cache = { MemoryMax = "8G"; TasksMax = 4096; };
-    ci = { MemoryMax = "14G"; TasksMax = 8192; };
-    id = { MemoryMax = "2G"; TasksMax = 1024; };
-    s3 = { MemoryMax = "4G"; TasksMax = 4096; };
+    veco = { MemoryMax = "3G"; TasksMax = 2048; };
+    bank = { MemoryMax = "8G"; TasksMax = 4096; };
+    cast = { MemoryMax = "14G"; TasksMax = 8192; };
+    gate = { MemoryMax = "2G"; TasksMax = 1024; };
+    silo = { MemoryMax = "4G"; TasksMax = 4096; };
     ca = { MemoryMax = "512M"; TasksMax = 256; };
     status = { MemoryMax = "512M"; TasksMax = 256; };
     search = { MemoryMax = "1G"; TasksMax = 512; };
@@ -20,7 +20,7 @@ let
   names = lib.attrNames limits;
   # Containers that run their own Nix daemon, for CI: a persistent writable store
   # over their store view, kept across restarts so queued publications survive.
-  ownNix = [ "ci" ];
+  ownNix = [ "cast" ];
   ownNixFlags = name: [
     "--overlay=/var/lib/nixos-containers/${name}.store/lower:/var/lib/nixos-containers/${name}.store/upper:/nix/store"
     "--bind-ro=/var/lib/nixos-containers/${name}.store/reg:/var/lib/container-store"
@@ -314,19 +314,19 @@ in {
           ${lib.concatMapStrings (n: ''
             iifname "ve-${n}" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 accept
           '') ownNix}
-          # CI pushes its results to cache and reads git/cache over HTTPS.
-          iifname "ve-ci" ip daddr 10.231.1.2 tcp dport { 443, 8080 } accept
-          iifname "ve-ci" ip daddr 10.231.0.2 tcp dport 443 accept
-          # Gitea webhooks and Radicle CI bridge call build.bresilla.com.
-          iifname "ve-gitea" ip daddr 10.231.2.2 tcp dport 443 accept
+          # Cast pushes results to bank and reads veco/bank over HTTPS.
+          iifname "ve-cast" ip daddr 10.231.1.2 tcp dport { 443, 8080 } accept
+          iifname "ve-cast" ip daddr 10.231.0.2 tcp dport 443 accept
+          # Veco webhooks and Radicle CI bridge call cast.bresilla.com.
+          iifname "ve-veco" ip daddr 10.231.2.2 tcp dport 443 accept
           # OIDC services reach gate.bresilla.com directly.
-          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.3.2 tcp dport 443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-silo", "ve-status", "ve-search" } ip daddr 10.231.3.2 tcp dport 443 accept
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
-          iifname { "ve-gitea", "ve-cache", "ve-ci", "ve-id", "ve-s3", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-gate", "ve-silo", "ve-status", "ve-search" } ip daddr 10.231.6.2 tcp dport 8443 accept
           iifname "ve-ca" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.8.2, 10.231.10.2 } tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-ca" drop
-          # Search reads gitea's public repositories and Ollama on lama.
+          # Search reads veco's public repositories and Ollama on lama.
           iifname "ve-search" ip daddr 10.231.0.2 tcp dport 80 accept
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 accept
           iifname "ve-*" ip daddr @private4 drop
@@ -338,7 +338,7 @@ in {
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
           iifname "ve-search" oifname "netbird0" ip daddr ${lama} tcp dport 11434 masquerade
-          iifname "ve-ci" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 masquerade
+          iifname "ve-cast" oifname "netbird0" ip daddr ${ciNetbirdBuilders} tcp dport 22 masquerade
         }
       '';
     };

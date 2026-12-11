@@ -4,7 +4,7 @@ let
   domain = "search.bresilla.com";
   hostAddress = "10.231.10.1";
   address = "10.231.10.2";
-  gitea = "10.231.0.2";
+  veco = "10.231.0.2";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
@@ -31,7 +31,7 @@ in {
         bresilla.services.search = {
           inherit domain;
           searx = bresilla.searx;
-          own = { gitea = "http://${gitea}:80"; };
+          own = { gitea = "http://${veco}:80"; };
           ollama = "http://${lama}:11434";
           login = {
             issuer = "https://gate.bresilla.com/oauth2/openid/search";

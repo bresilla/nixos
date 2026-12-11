@@ -48,7 +48,7 @@ in
     searx = lib.mkOption { type = lib.types.package; };
     own = {
       gitea = lib.mkOption { type = lib.types.str; default = ""; };
-      giteaHost = lib.mkOption { type = lib.types.str; default = "git.bresilla.com"; };
+      giteaHost = lib.mkOption { type = lib.types.str; default = "veco.bresilla.com"; };
     };
     ollama = lib.mkOption { type = lib.types.str; default = ""; };
     model = lib.mkOption { type = lib.types.str; default = "qwen3:8b"; };

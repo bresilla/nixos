@@ -6,11 +6,11 @@
   imports = [
     ./boundary
     ./keep
-    ./gitea/host.nix
-    ./cache/host.nix
-    ./ci/host.nix
-    ./id/host.nix
-    ./s3/host.nix
+    ./veco/host.nix
+    ./bank/host.nix
+    ./cast/host.nix
+    ./gate/host.nix
+    ./silo/host.nix
     ./ca/host.nix
     ./status/host.nix
     ./search/host.nix

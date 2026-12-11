@@ -13,8 +13,8 @@ clone_dots() {
   elif "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github"; then
     mv -- "$dest.github" "$dest"
   else
-    echo "GitHub clone failed. Retrying from git.bresilla.com." >&2
-    "${git_cmd[@]}" clone --depth 1 -- https://git.bresilla.com/bresilla/nixos.git "$dest"
+    echo "GitHub clone failed. Retrying from veco.bresilla.com." >&2
+    "${git_cmd[@]}" clone --depth 1 -- https://veco.bresilla.com/bresilla/nixos.git "$dest"
   fi
 }
 read_cache() {
@@ -107,7 +107,8 @@ if curl -fsSL --connect-timeout 15 https://bank.bresilla.com/-/pins > "$install_
 elif curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$install_work/pins.json"; then
   cache_host="cache.bresilla.com"
 else
-  local_attic=/var/lib/nixos-containers/cache/var/lib/atticd
+  local_attic=/var/lib/nixos-containers/bank/var/lib/atticd
+  [[ -r "$local_attic/pins.json" ]] || local_attic=/var/lib/nixos-containers/cache/var/lib/atticd
   bun_bin="$(command -v bun 2>/dev/null || echo /run/current-system/sw/bin/bun)"
   if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" && -x "$bun_bin" ]]; then
     echo "bank.bresilla.com/-/pins unreachable; reading local atticd pins on hive..." >&2

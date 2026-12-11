@@ -84,7 +84,7 @@ cache_stats() {
         SUM(holders_count = 0) AS unheld FROM nar")" \
     --argjson week "$(q "SELECT COUNT(*) AS objects, COALESCE(SUM(n.nar_size), 0) AS size FROM object o
         JOIN nar n ON n.id = o.nar_id WHERE o.created_at > datetime('now', '-7 days')")" \
-    --arg gc "$(journalctl -M "$CACHE_MACHINE" -u attic-gc.service --since -30d -o short-unix --no-pager |
+    --arg gc "$(journalctl -M "$CACHE_MACHINE" -u bank-gc.service --since -30d -o short-unix --no-pager |
         grep -E 'Starting|Finished|Failed|deleting:|deleted chunks left' | tail -400)" \
     '{caches: $caches, chunks: $chunks, nars: $nars[0], week: $week[0],
       gc: ($gc | split("\n") | map(select(. != "") | capture("^(?<at>[0-9]+)[^ ]* [^:]*: (?<text>.*)$")

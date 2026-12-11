@@ -258,7 +258,7 @@ async function main(): Promise<number> {
   const stateDir = strFlag(flags, "state-dir") || process.env.SEARCH_STATE_DIR || "/var/lib/search";
   const engineHost = strFlag(flags, "engine") || process.env.SEARCH_ENGINE || "127.0.0.1:8095";
   const giteaUrl = process.env.SEARCH_GITEA || "";
-  const giteaHost = process.env.SEARCH_GITEA_HOST || "git.bresilla.com";
+  const giteaHost = process.env.SEARCH_GITEA_HOST || "veco.bresilla.com";
   const defaultOllama = process.env.SEARCH_OLLAMA || "";
   const defaultModel = process.env.SEARCH_MODEL || "qwen3:8b";
   const cmd = positional[0] || "";

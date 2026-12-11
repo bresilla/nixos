@@ -28,7 +28,7 @@ if [[ -e "$checkout" ]]; then
   bash "$update" "$checkout" main || echo "Left $checkout as it is; ~/.config links to its current files." >&2
 else
   if ! GIT_TERMINAL_PROMPT=0 git clone -- "$fetch" "$checkout"; then
-    GIT_TERMINAL_PROMPT=0 git clone -- https://git.bresilla.com/bresilla/nixos.git "$checkout"
+    GIT_TERMINAL_PROMPT=0 git clone -- https://veco.bresilla.com/bresilla/nixos.git "$checkout"
     git -C "$checkout" remote set-url origin "$fetch"
   fi
   git -C "$checkout" remote set-url --push origin "$push"

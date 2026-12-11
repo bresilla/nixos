@@ -17,11 +17,10 @@ let
     "cert.bresilla.com=10.231.6.2:8443"
     "${domain}=${address}:443"
     "gate.bresilla.com=10.231.3.2:443"
-    "git.bresilla.com=10.231.0.2:443"
+    "veco.bresilla.com=10.231.0.2:443"
     "bank.bresilla.com=10.231.1.2:443"
     "cast.bresilla.com=10.231.2.2:443"
-    "storage.bresilla.com=10.231.4.2:443"
-    "s3.bresilla.com=10.231.4.2:443"
+    "silo.bresilla.com=10.231.4.2:443"
     "search.bresilla.com=10.231.10.2:443"
   ];
   roots = [ "bresilla-root=${pki}/bresilla-root.crt" "bresilla-intermediate=${pki}/bresilla-intermediate.crt" ];
@@ -60,8 +59,8 @@ in {
       environment = {
         CERTS = toString certs;
         ROOTS = lib.optionalString caReady (toString roots);
-        CACHE_DB = "/var/lib/nixos-containers/cache/var/lib/atticd/server.db";
-        CACHE_MACHINE = "cache";
+        CACHE_DB = "/var/lib/nixos-containers/bank/var/lib/atticd/server.db";
+        CACHE_MACHINE = "bank";
         PINS_URL = "https://bank.bresilla.com/-/pins";
         BTRFS_MOUNTS = "/ /var/lib/nixos-containers";
       };

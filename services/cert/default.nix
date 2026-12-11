@@ -4,11 +4,11 @@
 # signs short-lived certificates over ACME, and only for names under the domain.
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.services.ca;
+  cfg = config.bresilla.services.cert;
   secrets = "/var/lib/step-ca-secrets";
 in
 {
-  options.bresilla.services.ca = {
+  options.bresilla.services.cert = {
     domain = lib.mkOption { type = lib.types.str; description = "The CA's own name."; };
     port = lib.mkOption { type = lib.types.port; default = 8443; };
     allow = lib.mkOption { type = lib.types.listOf lib.types.str; description = "Names it may sign for."; };

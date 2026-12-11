@@ -64,7 +64,7 @@ export function createStatusApp(deps: StatusAppDeps): (req: Request) => Promise<
   return createWebHandler(
     deps.config,
     async ({ req, url, identity, audit }) => {
-      const admin = isAdmin(identity, "status_admin");
+      const admin = isAdmin(identity, "info_admin") || isAdmin(identity, "status_admin");
       const expectedOrigin = deps.origin ?? url.origin;
       const secure = expectedOrigin.startsWith("https:");
       const path = url.pathname;

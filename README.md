@@ -36,8 +36,8 @@ Cloudflare tunnel; cert and status are NetBird-only.
 | gate | gate.bresilla.com |
 | silo | silo.bresilla.com |
 | warp | warp.bresilla.com |
-| ca | cert.bresilla.com |
-| status | status.bresilla.com |
+| cert | cert.bresilla.com |
+| info | info.bresilla.com |
 
 Backups: each service copies itself nightly into its share on nest, btrbk
 snapshots hourly, and dump pushes the daily snapshot to the targets on the

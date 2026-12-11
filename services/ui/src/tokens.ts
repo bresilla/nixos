@@ -62,7 +62,7 @@ export const SERVICES: readonly ServiceEntry[] = [
   { id: "bank", name: "bank", host: "bank.bresilla.com", url: "https://bank.bresilla.com/", icon: "database", scope: "overlay", description: "Nix binary caches" },
   { id: "silo", name: "silo", host: "silo.bresilla.com", url: "https://silo.bresilla.com/", icon: "box", scope: "overlay", description: "S3 object storage" },
   { id: "gate", name: "gate", host: "gate.bresilla.com", url: "https://gate.bresilla.com/ui/apps", icon: "user", scope: "overlay", description: "Identity & passkeys" },
-  { id: "status", name: "status", host: "status.bresilla.com", url: "https://status.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
+  { id: "info", name: "info", host: "info.bresilla.com", url: "https://info.bresilla.com/", icon: "server", scope: "overlay", description: "Hive, nest & backups" },
 ];
 
 export const ICONS: Record<string, string> = {

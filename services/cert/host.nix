@@ -5,7 +5,7 @@
 # which make-root.sh creates with the YubiKeys; its secrets come with them.
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.server.ca;
+  cfg = config.bresilla.server.cert;
   domain = "cert.bresilla.com";
   hostAddress = "10.231.6.1";
   address = "10.231.6.2";
@@ -15,18 +15,18 @@ let
   ready = builtins.pathExists (pki + "/bresilla-root.crt")
     && builtins.pathExists (pki + "/bresilla-intermediate.crt");
 in {
-  options.bresilla.server.ca.enable = lib.mkEnableOption "the certificate authority, cert.bresilla.com";
+  options.bresilla.server.cert.enable = lib.mkEnableOption "the certificate authority, cert.bresilla.com";
   config = lib.mkIf (ready && cfg.enable) {
-    bresilla.server.containers = [ "ca" ];
+    bresilla.server.containers = [ "cert" ];
     networking.firewall.interfaces.${overlay.interface}.allowedTCPPorts = [ port ];
-    systemd.sockets.ca-overlay = {
+    systemd.sockets.cert-overlay = {
       wantedBy = [ "sockets.target" ];
       listenStreams = [ "${overlay.address}:${toString port}" ];
       socketConfig.FreeBind = true;
     };
-    systemd.services.ca-overlay = {
-      requires = [ "container@ca.service" ];
-      after = [ "container@ca.service" ];
+    systemd.services.cert-overlay = {
+      requires = [ "container@cert.service" ];
+      after = [ "container@cert.service" ];
       serviceConfig = {
         ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd ${address}:${toString port}";
         DynamicUser = true;
@@ -46,16 +46,16 @@ in {
       };
     };
 
-    networking.nat = { enable = true; internalInterfaces = [ "ve-ca" ]; };
-    bresilla.server.containerNet.ca = { host = hostAddress; local = address; };
+    networking.nat = { enable = true; internalInterfaces = [ "ve-cert" ]; };
+    bresilla.server.containerNet.cert = { host = hostAddress; local = address; };
 
-    containers.ca = {
+    containers.cert = {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
         imports = [ ./. ];
-        bresilla.services.ca = {
+        bresilla.services.cert = {
           inherit domain port;
           allow = [
             "gate.bresilla.com"
@@ -65,7 +65,7 @@ in {
             "cast.bresilla.com"
             "silo.bresilla.com"
             "warp.bresilla.com"
-            "status.bresilla.com"
+            "info.bresilla.com"
           ];
           # Before signing for a service, it checks the service's own port.
           hosts."gate.bresilla.com" = "10.231.3.2";
@@ -75,7 +75,7 @@ in {
           hosts."cast.bresilla.com" = "10.231.2.2";
           hosts."silo.bresilla.com" = "10.231.4.2";
           hosts."warp.bresilla.com" = "10.231.5.2";
-          hosts."status.bresilla.com" = "10.231.8.2";
+          hosts."info.bresilla.com" = "10.231.8.2";
           root = pki + "/bresilla-root.crt";
           intermediate = pki + "/bresilla-intermediate.crt";
         };

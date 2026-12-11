@@ -1,14 +1,14 @@
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.services.status;
+  cfg = config.bresilla.services.info;
   siteUi = import ../ui { inherit pkgs; };
-  statusWeb = import ../apps/status/package.nix {
+  statusWeb = import ../apps/info/package.nix {
     inherit pkgs siteUi;
     libDir = ../lib;
   };
 in
 {
-  options.bresilla.services.status = {
+  options.bresilla.services.info = {
     domain = lib.mkOption { type = lib.types.str; };
     login = {
       issuer = lib.mkOption { type = lib.types.str; };
@@ -131,7 +131,7 @@ in
       reverseProxy = true;
       trustedProxyIP = [ "127.0.0.1" ];
       scope = "openid email profile";
-      cookie = { name = "_status_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
+      cookie = { name = "_info_login"; secure = true; expire = "24h0m0s"; refresh = "15m0s"; };
       approvalPrompt = "auto";
       passBasicAuth = false;
       extraConfig = {
@@ -139,7 +139,7 @@ in
         whitelist-domain = builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2;
         code-challenge-method = "S256";
         cookie-samesite = "lax";
-        oidc-groups-claim = "status_role";
+        oidc-groups-claim = "info_role";
         set-xauthrequest = true;
         insecure-oidc-allow-unverified-email = true;
       };

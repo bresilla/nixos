@@ -797,7 +797,7 @@ export function renderStatusPage(
   return {
     title: rendered.title,
     html: renderPage(assets, {
-      site: "status",
+      site: "info",
       title: rendered.title,
       body: rendered.body,
       links,
@@ -819,7 +819,7 @@ export function renderStatusErrorPage(
   const links: NavLink[] = views[opts.view].sections.map((s) => [s.key, `/${s.key}`, s.title]);
   const body = (opts.user ? viewSwitch(assets, opts.view) : "") + `<div class="card empty">${escapeHtml(opts.message)}</div>`;
   return renderPage(assets, {
-    site: "status",
+    site: "info",
     title: opts.title,
     body,
     links,

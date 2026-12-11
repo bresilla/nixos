@@ -21,7 +21,7 @@ describe("tokens and service catalog", () => {
     }
     expect(SERVICES.filter((s) => s.scope === "public").map((s) => s.id)).toEqual([]);
     expect(SERVICES.filter((s) => s.scope === "overlay").map((s) => s.id)).toEqual([
-      "warp", "veco", "cast", "bank", "silo", "gate", "status",
+      "warp", "veco", "cast", "bank", "silo", "gate", "info",
     ]);
   });
 

@@ -9,7 +9,7 @@ repo=$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)
 pki=$repo/shared/system/pki
 hive=${HIVE:-hive.netbird}
 slot=9c
-secrets=/var/lib/nixos-containers/ca/var/lib/step-ca-secrets
+secrets=/var/lib/nixos-containers/cert/var/lib/step-ca-secrets
 
 [ -e "$pki/bresilla-root.crt" ] && { echo "A root already exists: $pki/bresilla-root.crt" >&2; exit 1; }
 for p in step-cli yubikey-manager; do

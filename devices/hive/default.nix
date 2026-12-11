@@ -8,9 +8,9 @@ in
 
   # The services hive hosts (services/), and the modules its own hardware uses.
   bresilla.server = {
-    ca.enable = true;
+    cert.enable = true;
     veco.enable = true;
-    status.enable = true;
+    info.enable = true;
     silo.enable = true;
     bank.enable = true;
     cast.enable = true;

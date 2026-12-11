@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 let
-  cfg = config.bresilla.server.status;
-  domain = "status.bresilla.com";
+  cfg = config.bresilla.server.info;
+  domain = "info.bresilla.com";
   hostAddress = "10.231.8.1";
   address = "10.231.8.2";
   reports = "/var/lib/status";
@@ -43,14 +43,14 @@ let
      containers: ($hs.container_disk // [] | by(.name; .size))}
   '';
 in {
-  options.bresilla.server.status.enable = lib.mkEnableOption "status.bresilla.com";
+  options.bresilla.server.info.enable = lib.mkEnableOption "info.bresilla.com";
 
   config = lib.mkIf cfg.enable {
 
-    bresilla.server.containers = [ "status" ];
+    bresilla.server.containers = [ "info" ];
     bresilla.server.overlay.sites.${domain} = "${address}:443";
-    networking.nat = { enable = true; internalInterfaces = [ "ve-status" ]; };
-    bresilla.server.containerNet.status = { host = hostAddress; local = address; };
+    networking.nat = { enable = true; internalInterfaces = [ "ve-info" ]; };
+    bresilla.server.containerNet.info = { host = hostAddress; local = address; };
     systemd.tmpfiles.rules = [ "d ${reports} 0755 root root -" "d /var/lib/dump 0755 ${toString dumpOwner} ${toString dumpOwner} -" ];
 
     systemd.services.status-collect = {
@@ -113,7 +113,7 @@ in {
       timerConfig = { OnBootSec = "15min"; OnCalendar = "*:20"; };
     };
 
-    containers.status = {
+    containers.info = {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
@@ -121,11 +121,11 @@ in {
       bindMounts."/var/lib/dump" = { hostPath = "/var/lib/dump"; isReadOnly = false; };
       config = {
         imports = [ ./. ];
-        bresilla.services.status = {
+        bresilla.services.info = {
           inherit domain;
           login = {
-            issuer = "https://gate.bresilla.com/oauth2/openid/status";
-            client = "status";
+            issuer = "https://gate.bresilla.com/oauth2/openid/info";
+            client = "info";
             envFile = "/var/lib/oidc/proxy.env";
           };
           ca = lib.mkIf caReady {

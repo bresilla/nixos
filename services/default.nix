@@ -12,8 +12,8 @@
     ./gate/host.nix
     ./silo/host.nix
     ./warp/host.nix
-    ./ca/host.nix
-    ./status/host.nix
+    ./cert/host.nix
+    ./info/host.nix
     ./overlay.nix
   ];
 }

@@ -40,6 +40,6 @@ in {
     ${hive}    silo.bresilla.com
     ${hive}    warp.bresilla.com
     ${hive}    cert.bresilla.com
-    ${hive}    status.bresilla.com
+    ${hive}    info.bresilla.com
   '';
 }

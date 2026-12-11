@@ -8,7 +8,7 @@ let
   domain = "gate.bresilla.com";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
-  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "status" ];
+  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "info" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
   sites = [
     { id = "gate"; name = "gate"; landing = "https://${domain}"; callbacks = [ "https://${domain}/_/auth/callback" ]; group = "gate"; container = "gate"; }
@@ -25,7 +25,7 @@ let
       container = "silo";
       claimMaps.silo_policy = { silo_users = [ "readwrite" ]; silo_admins = [ "consoleAdmin" ]; };
     }
-    { id = "status"; name = "status"; landing = "https://status.bresilla.com"; callbacks = [ "https://status.bresilla.com/oauth2/callback" ]; group = "status"; container = "status"; }
+    { id = "info"; name = "info"; landing = "https://info.bresilla.com"; callbacks = [ "https://info.bresilla.com/oauth2/callback" ]; group = "info"; container = "info"; }
   ];
   root = c: "/var/lib/oidc-secrets/containers/${c}";
 in {

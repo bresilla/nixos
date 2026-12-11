@@ -1,10 +1,10 @@
 local make = oslo.make
 
 local DEFAULT_PORT = "4180"
-local APP_ALIASES = { id = "gate", kanidm = "gate", git = "veco", build = "cast", cache = "bank", storage = "silo", s3 = "silo" }
+local APP_ALIASES = { id = "gate", kanidm = "gate", git = "veco", build = "cast", cache = "bank", storage = "silo", s3 = "silo", status = "info" }
 
 local function resolve_app(name)
-  local app = name or "status"
+  local app = name or "info"
   return APP_ALIASES[app] or app
 end
 
@@ -19,7 +19,7 @@ make.recipe{
   name = "dev",
   desc = "run a service web app locally",
   params = {
-    { "--app", desc = "service app name under apps/", default = "status" },
+    { "--app", desc = "service app name under apps/", default = "info" },
     { "--port", desc = "listen port" },
     { "--role", desc = "dev roles (comma-separated)", default = "admin" },
     { "--mode", desc = "fixture or live", default = "fixture" },

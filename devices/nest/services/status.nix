@@ -7,7 +7,7 @@ let
   collect = pkgs.writeShellApplication {
     name = "status-collect";
     runtimeInputs = with pkgs; [ systemd jq coreutils util-linux openssl findutils gawk gnused gnugrep btrfs-progs smartmontools sqlite curl ];
-    text = builtins.readFile ../../../services/status/collect.sh;
+    text = builtins.readFile ../../../services/info/collect.sh;
   };
 in {
   systemd.services.nest-status = {

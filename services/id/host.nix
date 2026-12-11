@@ -14,8 +14,8 @@ let
     { id = "id"; name = "gate"; landing = "https://${domain}"; callbacks = [ "https://${domain}/_/auth/callback" ]; group = "id"; container = "id"; }
     { id = "warp"; name = "warp"; landing = "https://warp.bresilla.com"; callbacks = [ "https://warp.bresilla.com/oauth2/callback" ]; group = "warp"; container = null; }
     { id = "git"; name = "git"; landing = "https://git.bresilla.com"; callbacks = [ "https://git.bresilla.com/oauth2/callback" ]; group = "git"; container = "gitea"; }
-    { id = "cache"; name = "cache"; landing = "https://cache.bresilla.com"; callbacks = [ "https://cache.bresilla.com/oauth2/callback" ]; group = "cache"; container = "cache"; }
-    { id = "build"; name = "build"; landing = "https://build.bresilla.com"; callbacks = [ "https://build.bresilla.com/oauth2/callback" ]; group = "build"; container = "ci"; }
+    { id = "cache"; name = "bank"; landing = "https://bank.bresilla.com"; callbacks = [ "https://bank.bresilla.com/oauth2/callback" ]; group = "cache"; container = "cache"; }
+    { id = "build"; name = "cast"; landing = "https://cast.bresilla.com"; callbacks = [ "https://cast.bresilla.com/oauth2/callback" ]; group = "build"; container = "ci"; }
     {
       id = "s3";
       name = "storage";

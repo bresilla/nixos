@@ -103,8 +103,8 @@ in {
         allowPrivatePush = false;
       };
       ci = {
-        castUrl = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://build.bresilla.com";
-        bankUrl = "https://cache.bresilla.com";
+        castUrl = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://cast.bresilla.com";
+        bankUrl = "https://bank.bresilla.com";
       };
     };
 
@@ -187,7 +187,7 @@ in {
         GIT_DOMAIN = cfg.domain;
         GIT_ORIGIN = "https://${cfg.domain}";
         GIT_SSH_DOMAIN = cfg.domain;
-        GIT_CI_URL = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://build.bresilla.com";
+        GIT_CI_URL = if cfg.radicle.enable && cfg.radicle.bridge.ci != null then cfg.radicle.bridge.ci else "https://cast.bresilla.com";
         RADICLE_ALIAS = if cfg.radicle.enable then cfg.radicle.alias else "bresilla";
       };
       serviceConfig = {

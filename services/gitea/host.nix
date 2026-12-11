@@ -68,8 +68,8 @@ in {
       config = {
         imports = [ ./. veco.nixosModules.veco ];
         networking.hosts = {
-          "10.231.1.2" = [ "cache.bresilla.com" ];
-          "10.231.2.2" = [ "build.bresilla.com" ];
+          "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
+          "10.231.2.2" = [ "cast.bresilla.com" ];
         };
         services.radicle.settings.node.connect = [
           "z6MkrLMMsiPWUcNPHcRajuMi9mDfYckSoJyPwwnknocNYPm7@iris.radicle.network:8776"
@@ -99,7 +99,7 @@ in {
               recipients = config.bresilla.server.recipients;
             };
             bridge.enable = true;
-            bridge.ci = "https://build.bresilla.com";
+            bridge.ci = "https://cast.bresilla.com";
           };
           mirror = {
             enable = true;

@@ -10,7 +10,7 @@ let
     libDir = ../lib;
     cast = castPackage;
   };
-  localCache = url: builtins.replaceStrings [ "https://cache.bresilla.com" ] [ cfg.cache ] url;
+  localCache = url: builtins.replaceStrings [ "https://bank.bresilla.com" "https://cache.bresilla.com" ] [ cfg.cache cfg.cache ] url;
 in {
   options.bresilla.services.ci = {
     domain = lib.mkOption { type = lib.types.str; };

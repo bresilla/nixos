@@ -46,6 +46,7 @@ let
 in {
   options.bresilla.services.cache = {
     url = lib.mkOption { type = lib.types.str; };
+    alias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     proxy = lib.mkOption { type = lib.types.str; };
     uid = lib.mkOption { type = lib.types.int; };
     login = lib.mkOption {
@@ -302,7 +303,7 @@ in {
             reverse_proxy 127.0.0.1:8082
           }
         }
-        @tunnel header Host ${domain}
+        @tunnel header Host ${domain}${lib.optionalString (cfg.alias != null) " ${cfg.alias}"}
         handle @tunnel {
           reverse_proxy 127.0.0.1:8081 {
             header_up X-Forwarded-Proto https
@@ -312,32 +313,41 @@ in {
           reverse_proxy 127.0.0.1:8081
         }
       '';
-    in {
-      enable = true;
-      globalConfig = "auto_https disable_redirects";
-      virtualHosts."${domain}:443".extraConfig = ''
-        ${if cfg.ca == null then "tls internal" else ''
+      tlsBlock = if cfg.ca == null then "tls internal" else ''
         tls {
           issuer acme {
             dir ${cfg.ca.directory}
             trusted_roots ${cfg.ca.root}
             disable_http_challenge
           }
-        }''}
-        ${routes}
-      '';
-      virtualHosts."http://:8080".extraConfig = routes;
-      virtualHosts."http://:8083".extraConfig = ''
-        handle /-/* {
-          respond 404
-        }
-        handle /oauth2/* {
-          respond 404
-        }
-        handle {
-          reverse_proxy 127.0.0.1:8081
         }
       '';
+    in {
+      enable = true;
+      globalConfig = "auto_https disable_redirects";
+      virtualHosts = {
+        "${domain}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+        "http://:8080".extraConfig = routes;
+        "http://:8083".extraConfig = ''
+          handle /-/* {
+            respond 404
+          }
+          handle /oauth2/* {
+            respond 404
+          }
+          handle {
+            reverse_proxy 127.0.0.1:8081
+          }
+        '';
+      } // lib.optionalAttrs (cfg.alias != null) {
+        "${cfg.alias}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+      };
     };
 
     systemd.services.oauth2-proxy = lib.mkIf (cfg.login != null) {

@@ -299,7 +299,7 @@ export class GiteaServerBackend implements GitBackend {
     this.backupsDir = opts.backupsDir ?? process.env.GITEA_BACKUPS_DIR ?? "/srv/gitea/backups";
     this.domain = opts.domain ?? process.env.GIT_DOMAIN ?? "git.bresilla.com";
     this.sshDomain = opts.sshDomain ?? process.env.GIT_SSH_DOMAIN ?? this.domain;
-    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://build.bresilla.com";
+    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://cast.bresilla.com";
   }
 
   private openDb(): Database {

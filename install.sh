@@ -100,12 +100,13 @@ else
   clone_dots "$repo_dir"
 fi
 # Resolve the newest signed normal Oslo output by its stable cache name.
-echo "Loading the latest normal Oslo from cache.bresilla.com..."
-if ! curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$install_work/pins.json"; then
+echo "Loading the latest normal Oslo from bank.bresilla.com..."
+if ! curl -fsSL --connect-timeout 15 https://bank.bresilla.com/-/pins > "$install_work/pins.json" \
+  && ! curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$install_work/pins.json"; then
   local_attic=/var/lib/nixos-containers/cache/var/lib/atticd
   bun_bin="$(command -v bun 2>/dev/null || echo /run/current-system/sw/bin/bun)"
   if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" && -x "$bun_bin" ]]; then
-    echo "cache.bresilla.com/-/pins unreachable; reading local atticd pins on hive..." >&2
+    echo "bank.bresilla.com/-/pins unreachable; reading local atticd pins on hive..." >&2
     LOCAL_ATTIC="$local_attic" "$bun_bin" -e '
       import { Database } from "bun:sqlite";
       import { readFileSync } from "node:fs";
@@ -126,7 +127,7 @@ if ! curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$insta
       console.log(JSON.stringify(out));
     ' > "$install_work/pins.json"
   else
-    die "Failed to fetch cache pins from https://cache.bresilla.com/-/pins"
+    die "Failed to fetch cache pins from https://bank.bresilla.com/-/pins"
   fi
 fi
 oslo_store="$(OSLO_PINS_FILE="$install_work/pins.json" OSLO_SYSTEM="$oslo_system" nix --extra-experimental-features nix-command eval --impure --raw --expr '

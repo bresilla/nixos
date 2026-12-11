@@ -496,7 +496,7 @@ export class VecoGitBackend implements GitBackend {
     this.adminGroup = opts.adminGroup ?? process.env.VECO_ADMIN_GROUP ?? "git_admin";
     this.domain = opts.domain ?? process.env.GIT_DOMAIN ?? "git.bresilla.com";
     this.sshDomain = opts.sshDomain ?? process.env.GIT_SSH_DOMAIN ?? this.domain;
-    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://build.bresilla.com";
+    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://cast.bresilla.com";
     this.radicleAlias = opts.radicleAlias ?? process.env.RADICLE_ALIAS ?? "bresilla";
     this.adminUsers.add(this.adminUser.toLowerCase());
   }

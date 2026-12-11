@@ -28,8 +28,8 @@ else
   command -v curl >/dev/null || die "curl is required to resolve the current Oslo cache pin"
   oslo_work="$(mktemp -d -t nixos-oslo.XXXXXXXX)"
   trap 'rm -rf -- "$oslo_work"' EXIT
-  echo "Loading the latest normal Oslo from cache.bresilla.com..."
-  curl -fsSL https://cache.bresilla.com/-/pins > "$oslo_work/pins.json"
+  echo "Loading the latest normal Oslo from bank.bresilla.com..."
+  curl -fsSL https://bank.bresilla.com/-/pins > "$oslo_work/pins.json" || curl -fsSL https://cache.bresilla.com/-/pins > "$oslo_work/pins.json"
   oslo_store="$(OSLO_PINS_FILE="$oslo_work/pins.json" OSLO_SYSTEM="$oslo_system" nix --extra-experimental-features nix-command eval --impure --raw --expr '
     let pins = builtins.fromJSON (builtins.readFile (builtins.getEnv "OSLO_PINS_FILE"));
         matches = builtins.filter (pin: pin.name == "oslo-" + builtins.getEnv "OSLO_SYSTEM") pins;

@@ -23,7 +23,7 @@ describe("tokens and service catalog", () => {
       "warp",
     ]);
     expect(SERVICES.filter((s) => s.scope === "overlay").map((s) => s.id)).toEqual([
-      "git", "build", "cache", "storage", "search", "gate", "status",
+      "git", "cast", "bank", "storage", "search", "gate", "status",
     ]);
   });
 

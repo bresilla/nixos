@@ -8,7 +8,7 @@ let
   tronNetbird = (lib.importJSON ../../devices/tron/device.json).netbird;
   lamaNetbird = (lib.importJSON ../../devices/lama/device.json).netbird;
 in {
-  options.bresilla.server.ci.enable = lib.mkEnableOption "build.bresilla.com";
+  options.bresilla.server.ci.enable = lib.mkEnableOption "cast.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "ci" ];
     bresilla.server.keep.ci = [
@@ -19,14 +19,14 @@ in {
       "/var/lib/nixos-containers/ci/var/lib/murosd-secrets"
     ];
     bresilla.server.keepTo.ci = "${mnt}/build/config";
-    bresilla.server.overlay.sites."build.bresilla.com" = "${address}:443";
+    bresilla.server.overlay.sites."cast.bresilla.com" = "${address}:443";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-ci" ]; };
     bresilla.server.containerNet.ci = { host = "10.231.2.1"; local = address; };
 
     bresilla.server.shares."build" = "build";
     systemd.services.build-backup = {
-      description = "Copy build.bresilla.com's databases to nest";
+      description = "Copy cast.bresilla.com's databases to nest";
       unitConfig.RequiresMountsFor = [ "${mnt}/build" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils pkgs.util-linux ];
@@ -62,12 +62,12 @@ in {
         imports = [ cast.nixosModules.cast cast.nixosModules.cast-forge ./. ];
         networking.hosts = {
           "10.231.0.2" = [ "git.bresilla.com" ];
-          "10.231.1.2" = [ "cache.bresilla.com" ];
+          "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
           ${tronNetbird} = [ "tron.netbird" ];
           ${lamaNetbird} = [ "lama.netbird" ];
         };
         bresilla.services.ci = {
-          domain = "build.bresilla.com";
+          domain = "cast.bresilla.com";
           login = {
             issuer = "https://gate.bresilla.com/oauth2/openid/build";
             client = "build";

@@ -1,12 +1,12 @@
 name: attic-push
 description: >
-  Push store paths to a cache on cache.bresilla.com and set their pins. Only paths
+  Push store paths to a cache on bank.bresilla.com and set their pins. Only paths
   cache.nixos.org lacks are uploaded, one by one; anything over Cloudflare's
   100 MB upload cap goes straight to Hive from a runner enrolled in NetBird.
 
 inputs:
   cache:
-    description: Attic cache to push to on cache.bresilla.com.
+    description: Bank cache to push to on bank.bresilla.com.
     default: bresilla
   paths:
     description: Store paths to push, one per line (their closures are filtered).
@@ -35,7 +35,7 @@ runs:
         set -euo pipefail
         hive=http://100.68.233.203:8080
         nix profile install nixpkgs#attic-client
-        attic login home https://cache.bresilla.com "$ATTIC_TOKEN"
+        attic login home https://bank.bresilla.com "$ATTIC_TOKEN"
 
         while read -r out; do
           [ -n "$out" ] || continue
@@ -61,5 +61,5 @@ runs:
           [ -n "$name" ] || continue
           [ -n "$PIN_TOKEN" ] || { echo "pins given but no pin token" >&2; exit 1; }
           curl -fsS -X PUT -H "Authorization: Bearer $PIN_TOKEN" --data "$path" \
-            "https://cache.bresilla.com/-/pins/$name"
+            "https://bank.bresilla.com/-/pins/$name"
         done <<< "$PINS"

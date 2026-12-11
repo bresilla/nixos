@@ -18,8 +18,8 @@ let
     "${domain}=${address}:443"
     "gate.bresilla.com=10.231.3.2:443"
     "git.bresilla.com=10.231.0.2:443"
-    "cache.bresilla.com=10.231.1.2:443"
-    "build.bresilla.com=10.231.2.2:443"
+    "bank.bresilla.com=10.231.1.2:443"
+    "cast.bresilla.com=10.231.2.2:443"
     "storage.bresilla.com=10.231.4.2:443"
     "s3.bresilla.com=10.231.4.2:443"
     "search.bresilla.com=10.231.10.2:443"
@@ -62,7 +62,7 @@ in {
         ROOTS = lib.optionalString caReady (toString roots);
         CACHE_DB = "/var/lib/nixos-containers/cache/var/lib/atticd/server.db";
         CACHE_MACHINE = "cache";
-        PINS_URL = "https://cache.bresilla.com/-/pins";
+        PINS_URL = "https://bank.bresilla.com/-/pins";
         BTRFS_MOUNTS = "/ /var/lib/nixos-containers";
       };
       path = [ pkgs.curl pkgs.jq pkgs.coreutils ];

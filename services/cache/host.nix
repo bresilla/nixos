@@ -9,7 +9,7 @@ let
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
 in {
-  options.bresilla.server.cache.enable = lib.mkEnableOption "cache.bresilla.com";
+  options.bresilla.server.cache.enable = lib.mkEnableOption "bank.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "cache" ];
     bresilla.server.keep.cache = [
@@ -22,6 +22,7 @@ in {
     bresilla.server.shares."cache/data/storage" = "cache-chunks";
     systemd.services."container@cache".unitConfig.RequiresMountsFor = [ "${mnt}/cache" "${mnt}/cache/data/storage" ];
 
+    bresilla.server.overlay.sites."bank.bresilla.com" = "${address}:443";
     bresilla.server.overlay.sites."cache.bresilla.com" = "${address}:443";
 
     networking.firewall.interfaces.netbird0.allowedTCPPorts = [ 8080 ];
@@ -63,7 +64,8 @@ in {
       config = {
         imports = [ bank.nixosModules.bank ./. ];
         bresilla.services.cache = {
-          url = "https://cache.bresilla.com";
+          url = "https://bank.bresilla.com";
+          alias = "cache.bresilla.com";
           proxy = hostAddress;
           inherit uid;
           login = {

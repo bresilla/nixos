@@ -420,7 +420,7 @@ export class LiveGitBackend implements GitBackend {
       opts.sshKeyscanBin ?? process.env.SSH_KEYSCAN_BIN ?? Bun.which("ssh-keyscan") ?? "/run/current-system/sw/bin/ssh-keyscan";
     this.domain = opts.domain ?? process.env.GIT_DOMAIN ?? "git.bresilla.com";
     this.sshDomain = opts.sshDomain ?? process.env.GIT_SSH_DOMAIN ?? this.domain;
-    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://build.bresilla.com";
+    this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://cast.bresilla.com";
   }
 
   getReposDir(): string {

@@ -1,18 +1,18 @@
 {
   "bresilla": {
-    "url": "https://cache.bresilla.com/bresilla",
+    "url": "https://bank.bresilla.com/bresilla",
     "key": "bresilla:zsecaZYIrjCJQS4AuGPmEVU5PRkiMmB/Mds3KaCzTvE="
   },
   "packages": {
-    "url": "https://cache.bresilla.com/packages",
+    "url": "https://bank.bresilla.com/packages",
     "key": "packages:xPzXK5L3tv3hfJvrfzbtQcgB//M29aqQl4uUWfn+MCw="
   },
   "kernels": {
-    "url": "https://cache.bresilla.com/kernels",
+    "url": "https://bank.bresilla.com/kernels",
     "key": "kernels:0xZuay5PzDV/ME/UMs3bIdIfF0ycwyC6i+M2YUuKbxA="
   },
   "firmwares": {
-    "url": "https://cache.bresilla.com/firmwares",
+    "url": "https://bank.bresilla.com/firmwares",
     "key": "firmwares:qw8oRExHp2piySwHqyArmcZ8OoWWb4QAgutbrtfM0wQ="
   },
   "numtide": {

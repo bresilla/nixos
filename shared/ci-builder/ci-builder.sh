@@ -103,7 +103,7 @@ systemctl is-active -q sshd.service || systemctl is-active -q ssh.service \
 host=$(hostname -s)
 cat <<EOF2
 
-On https://build.bresilla.com/-/builders add $host with its LAN or NetBird
+On https://cast.bresilla.com/-/builders add $host with its LAN or NetBird
 address, then select "Fetch host key" and assign its build systems.
 Check the local configuration with sudo ci-builder status.
 EOF2

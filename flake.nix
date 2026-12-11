@@ -4,10 +4,10 @@
   # nixConfig must be a literal; keep it in sync with shared/caches.json.
   nixConfig = {
     extra-substituters = [
-      "https://cache.bresilla.com/bresilla"
-      "https://cache.bresilla.com/packages"
-      "https://cache.bresilla.com/kernels"
-      "https://cache.bresilla.com/firmwares"
+      "https://bank.bresilla.com/bresilla"
+      "https://bank.bresilla.com/packages"
+      "https://bank.bresilla.com/kernels"
+      "https://bank.bresilla.com/firmwares"
       "https://cache.numtide.com"
       "https://nix-community.cachix.org"
       "https://ros.cachix.org"

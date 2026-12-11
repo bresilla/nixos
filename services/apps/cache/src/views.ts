@@ -507,7 +507,7 @@ export function renderGlobalTokensPage(
       `<div class=toolbar>${reveal(assets, "Mint token", tokenForm("/-/token", "ci", true, data.cacheNames), { ico: "key" })}</div>` +
         tokensTable(data.tokens, true),
     ) +
-    section("CI pin API token", `<p class=mute>Sent by build.bresilla.com as <code>Authorization: Bearer …</code> on <code>PUT /-/pins/&lt;name&gt;</code>.</p>${pinBox}`);
+    section("CI pin API token", `<p class=mute>Sent by cast.bresilla.com as <code>Authorization: Bearer …</code> on <code>PUT /-/pins/&lt;name&gt;</code>.</p>${pinBox}`);
   return renderCacheShell(assets, { ...ctx, title: "tokens", active: "tokens", body });
 }
 

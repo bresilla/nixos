@@ -1,4 +1,4 @@
-# Restarts every failed job of a repository's latest run on build.bresilla.com.
+# Restarts every failed job of a repository's latest run on cast.bresilla.com.
 # Usage: sudo ci-restart <owner>/<name>
 set -euo pipefail
 
@@ -7,7 +7,7 @@ repo=${1:?usage: sudo ci-restart <owner>/<name>}
 
 # Inside the ci container, against cast itself; reads need no token.
 inside() { nixos-container run ci -- "$@"; }
-get() { inside curl -fsS -H "Host: build.bresilla.com" "http://127.0.0.1:8090/api/v1/$1"; }
+get() { inside curl -fsS -H "Host: cast.bresilla.com" "http://127.0.0.1:8090/api/v1/$1"; }
 
 run=$(get "repos/$repo/runs" | jq -r '.[0].id // empty')
 [[ -n $run ]] || { echo "$repo has no runs" >&2; exit 1; }
@@ -27,7 +27,7 @@ token=$(inside "$cast" admin -f "$config" make-token --sub ci-restart --validity
 # Cast refuses a restart while the run re-evaluates after the previous one; wait it out.
 for job in "${jobs[@]}"; do
   for _ in $(seq 1 60); do
-    code=$(inside curl -s -o /dev/null -w '%{http_code}' -X POST -H "Host: build.bresilla.com" \
+    code=$(inside curl -s -o /dev/null -w '%{http_code}' -X POST -H "Host: cast.bresilla.com" \
       -H "Authorization: Bearer $token" "http://127.0.0.1:8090/api/v1/jobs/$job/restart")
     [[ $code == 409 ]] || break
     sleep 5
@@ -35,4 +35,4 @@ for job in "${jobs[@]}"; do
   attr=$(get "runs/$run/jobs" | jq -r --arg j "$job" '.[] | select(.id == $j) | .attr')
   if [[ $code == 200 ]]; then echo "  restarted $attr"; else echo "  $attr: cast answered $code" >&2; fi
 done
-echo "follow it at https://build.bresilla.com"
+echo "follow it at https://cast.bresilla.com"

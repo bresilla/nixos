@@ -64,7 +64,7 @@ function safeEqual(a: string, b: string): boolean {
 /* Creates the HTTP handler for the standalone cache.bresilla.com web app. */
 export function createCacheApp(deps: CacheAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("cache-ui");
-  const publicUrl = (deps.publicUrl || "https://cache.bresilla.com").replace(/\/+$/, "");
+  const publicUrl = (deps.publicUrl || "https://bank.bresilla.com").replace(/\/+$/, "");
 
   return createWebHandler(
     deps.config,
@@ -382,7 +382,7 @@ if (import.meta.main) {
   } else {
     backend = new FixtureCacheBackend(config.fixturesDir);
   }
-  const publicUrl = process.env.CACHE_URL || "https://cache.bresilla.com";
+  const publicUrl = process.env.CACHE_URL || "https://bank.bresilla.com";
   serveWebApp(
     config,
     createCacheApp({

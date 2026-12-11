@@ -11,7 +11,7 @@ let
   # store dependencies without attaching a source-build derivation.
   package = cache: name: if unpinned then null else
     let path = pins.${cache}.${name} or (throw
-      "No cached ${name} for ${system} on cache.bresilla.com; a missing binary stops the update instead of compiling");
+      "No cached ${name} for ${system} on bank.bresilla.com; a missing binary stops the update instead of compiling");
     in assert builtins.match "/nix/store/[a-z0-9]{32}-[^/]+" path != null; {
       type = "derivation";
       name = builtins.substring 33 (-1) (baseNameOf path);

@@ -451,7 +451,7 @@ export function renderRepoSettingsPage(
       `</div>` +
       `<div class="options">` +
       `<label class="choice"><input type="checkbox" name="block_force_push" value="1" checked> <b>Block force pushes</b><span>reject non-fast-forward history rewrites</span></label>` +
-      `<label class="choice"><input type="checkbox" name="require_ci" value="1" checked> <b>Require CI status checks</b><span>require passing checks from build.bresilla.com before merge</span></label>` +
+      `<label class="choice"><input type="checkbox" name="require_ci" value="1" checked> <b>Require CI status checks</b><span>require passing checks from cast.bresilla.com before merge</span></label>` +
       `</div><div class="actions"><button>${gitIcon("plus", 14)}<span>Add protection rule</span></button></div></form>`;
 
     const rows = repo.branch_protections.map((b) => [
@@ -471,7 +471,7 @@ export function renderRepoSettingsPage(
     const hookForm =
       `<form class="stack" method="post" action="${base}/settings/hooks/add">${csrfField(ctx.csrfToken)}` +
       `<div class="fields">` +
-      `<label>Target URL</label><input name="url" required placeholder="https://build.bresilla.com/hooks/gitea">` +
+      `<label>Target URL</label><input name="url" required placeholder="https://cast.bresilla.com/hooks/gitea">` +
       `<label>Events</label><input name="events" value="push,pull_request,create">` +
       `</div><div class="actions"><button>${gitIcon("plus", 14)}<span>Add webhook</span></button></div></form>`;
 

@@ -27,6 +27,7 @@ in {
     systemd.services."container@veco".unitConfig.RequiresMountsFor = [ "${mnt}/git" ];
 
     bresilla.server.overlay.sites."veco.bresilla.com" = "${address}:443";
+    bresilla.server.overlay.sites."git.bresilla.com" = "${address}:443";
     networking.firewall.interfaces.${overlay.interface}.allowedTCPPorts = [ 2222 ];
     systemd.sockets.veco-ssh-overlay = {
       wantedBy = [ "sockets.target" ];
@@ -81,6 +82,7 @@ in {
         ];
         bresilla.services.veco = {
           domain = "veco.bresilla.com";
+          alias = "git.bresilla.com";
           inherit uid;
           proxy = "10.231.0.1";
           radicle = {

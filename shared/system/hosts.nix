@@ -34,6 +34,7 @@ in {
     # Services reached only over the overlay, by name from here and from no DNS.
     ${hive}    gate.bresilla.com
     ${hive}    veco.bresilla.com
+    ${hive}    git.bresilla.com
     ${hive}    bank.bresilla.com
     ${hive}    cache.bresilla.com
     ${hive}    cast.bresilla.com

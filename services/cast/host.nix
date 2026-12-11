@@ -58,7 +58,7 @@ in {
       config = {
         imports = [ cast.nixosModules.cast ./. ];
         networking.hosts = {
-          "10.231.0.2" = [ "veco.bresilla.com" ];
+          "10.231.0.2" = [ "veco.bresilla.com" "git.bresilla.com" ];
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
           ${tronNetbird} = [ "tron.netbird" ];
           ${lamaNetbird} = [ "lama.netbird" ];

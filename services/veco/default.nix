@@ -19,6 +19,7 @@ in {
 
   options.bresilla.services.veco = {
     domain = lib.mkOption { type = lib.types.str; };
+    alias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     uid = lib.mkOption { type = lib.types.int; };
     proxy = lib.mkOption { type = lib.types.str; };
     mirror = {
@@ -218,6 +219,15 @@ in {
           }
         }
       '';
+      tlsBlock = if cfg.ca == null then "tls internal" else ''
+        tls {
+          issuer acme {
+            dir ${cfg.ca.directory}
+            trusted_roots ${cfg.ca.root}
+            disable_http_challenge
+          }
+        }
+      '';
     in {
       enable = true;
       globalConfig = ''
@@ -226,18 +236,18 @@ in {
           trusted_proxies static ${cfg.proxy}/32
         }
       '';
-      virtualHosts."http://:80".extraConfig = routes;
-      virtualHosts."${cfg.domain}:443".extraConfig = ''
-        ${if cfg.ca == null then "tls internal" else ''
-        tls {
-          issuer acme {
-            dir ${cfg.ca.directory}
-            trusted_roots ${cfg.ca.root}
-            disable_http_challenge
-          }
-        }''}
-        ${routes}
-      '';
+      virtualHosts = {
+        "http://:80".extraConfig = routes;
+        "${cfg.domain}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+      } // lib.optionalAttrs (cfg.alias != null) {
+        "${cfg.alias}:443".extraConfig = ''
+          ${tlsBlock}
+          ${routes}
+        '';
+      };
     };
   };
 }

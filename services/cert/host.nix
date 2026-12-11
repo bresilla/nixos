@@ -60,6 +60,7 @@ in {
           allow = [
             "gate.bresilla.com"
             "veco.bresilla.com"
+            "git.bresilla.com"
             "bank.bresilla.com"
             "cache.bresilla.com"
             "cast.bresilla.com"
@@ -70,6 +71,7 @@ in {
           # Before signing for a service, it checks the service's own port.
           hosts."gate.bresilla.com" = "10.231.3.2";
           hosts."veco.bresilla.com" = "10.231.0.2";
+          hosts."git.bresilla.com" = "10.231.0.2";
           hosts."bank.bresilla.com" = "10.231.1.2";
           hosts."cache.bresilla.com" = "10.231.1.2";
           hosts."cast.bresilla.com" = "10.231.2.2";

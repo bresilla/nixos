@@ -132,7 +132,7 @@ in
   # Pure git SSH on hive, reached over the NetBird overlay.
   {
     programs.ssh.extraConfig = ''
-      Host veco.bresilla.com
+      Host veco.bresilla.com git.bresilla.com
         User git
         Port 2222
     '';

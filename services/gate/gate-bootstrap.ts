@@ -194,13 +194,16 @@ async function main(): Promise<void> {
       },
     });
 
-    await api(
-      cfg.gateUrl,
-      idmToken,
-      "PUT",
-      `/v1/oauth2/${encodeURIComponent(site.id)}/_attr/oauth2_rs_origin`,
-      site.callbacks,
-    );
+    for (const cb of site.callbacks) {
+      await api(
+        cfg.gateUrl,
+        idmToken,
+        "POST",
+        `/v1/oauth2/${encodeURIComponent(site.id)}/_attr/oauth2_rs_origin`,
+        [cb],
+        [200, 400, 409],
+      );
+    }
 
     await api(
       cfg.gateUrl,
@@ -268,8 +271,15 @@ async function main(): Promise<void> {
       ];
       const isManagedDomain = origins.some((u) => u.includes(".bresilla.com"));
       if (isManagedDomain || retiredNames.has(name)) {
-        await api(cfg.gateUrl, idmToken, "DELETE", `/v1/oauth2/${encodeURIComponent(name)}`, undefined, [200, 204, 404]);
-        prunedClients.push(name);
+        const res = await api(
+          cfg.gateUrl,
+          idmToken,
+          "DELETE",
+          `/v1/oauth2/${encodeURIComponent(name)}`,
+          undefined,
+          [200, 204, 400, 403, 404],
+        );
+        if (res.status === 200 || res.status === 204) prunedClients.push(name);
       }
     }
   }
@@ -282,8 +292,15 @@ async function main(): Promise<void> {
       if (!name || groupNames.has(name)) continue;
       if (name.startsWith("idm_") || name.startsWith("system_")) continue;
       if (name.endsWith("_users") || name.endsWith("_admins")) {
-        await api(cfg.gateUrl, idmToken, "DELETE", `/v1/group/${encodeURIComponent(name)}`, undefined, [200, 204, 404]);
-        prunedGroups.push(name);
+        const res = await api(
+          cfg.gateUrl,
+          idmToken,
+          "DELETE",
+          `/v1/group/${encodeURIComponent(name)}`,
+          undefined,
+          [200, 204, 400, 403, 404],
+        );
+        if (res.status === 200 || res.status === 204) prunedGroups.push(name);
       }
     }
   }

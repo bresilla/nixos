@@ -8,11 +8,11 @@ let
   domain = "gate.bresilla.com";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
-  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "status" "search" ];
+  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "status" "search" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
   sites = [
     { id = "gate"; name = "gate"; landing = "https://${domain}"; callbacks = [ "https://${domain}/_/auth/callback" ]; group = "gate"; container = "gate"; }
-    { id = "warp"; name = "warp"; landing = "https://warp.bresilla.com"; callbacks = [ "https://warp.bresilla.com/oauth2/callback" ]; group = "warp"; container = null; }
+    { id = "warp"; name = "warp"; landing = "https://warp.bresilla.com"; callbacks = [ "https://warp.bresilla.com/oauth2/callback" ]; group = "warp"; container = "warp"; }
     { id = "veco"; name = "veco"; landing = "https://veco.bresilla.com"; callbacks = [ "https://veco.bresilla.com/oauth2/callback" ]; group = "veco"; container = "veco"; }
     { id = "bank"; name = "bank"; landing = "https://bank.bresilla.com"; callbacks = [ "https://bank.bresilla.com/oauth2/callback" ]; group = "bank"; container = "bank"; }
     { id = "cast"; name = "cast"; landing = "https://cast.bresilla.com"; callbacks = [ "https://cast.bresilla.com/oauth2/callback" ]; group = "cast"; container = "cast"; }

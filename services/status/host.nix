@@ -21,6 +21,7 @@ let
     "bank.bresilla.com=10.231.1.2:443"
     "cast.bresilla.com=10.231.2.2:443"
     "silo.bresilla.com=10.231.4.2:443"
+    "warp.bresilla.com=10.231.5.2:443"
     "search.bresilla.com=10.231.10.2:443"
   ];
   roots = [ "bresilla-root=${pki}/bresilla-root.crt" "bresilla-intermediate=${pki}/bresilla-intermediate.crt" ];

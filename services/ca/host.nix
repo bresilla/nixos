@@ -64,6 +64,7 @@ in {
             "cache.bresilla.com"
             "cast.bresilla.com"
             "silo.bresilla.com"
+            "warp.bresilla.com"
             "search.bresilla.com"
             "status.bresilla.com"
           ];
@@ -74,6 +75,7 @@ in {
           hosts."cache.bresilla.com" = "10.231.1.2";
           hosts."cast.bresilla.com" = "10.231.2.2";
           hosts."silo.bresilla.com" = "10.231.4.2";
+          hosts."warp.bresilla.com" = "10.231.5.2";
           hosts."search.bresilla.com" = "10.231.10.2";
           hosts."status.bresilla.com" = "10.231.8.2";
           root = pki + "/bresilla-root.crt";

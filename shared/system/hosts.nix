@@ -38,6 +38,7 @@ in {
     ${hive}    cache.bresilla.com
     ${hive}    cast.bresilla.com
     ${hive}    silo.bresilla.com
+    ${hive}    warp.bresilla.com
     ${hive}    search.bresilla.com
     ${hive}    cert.bresilla.com
     ${hive}    status.bresilla.com

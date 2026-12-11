@@ -11,6 +11,7 @@
     ./cast/host.nix
     ./gate/host.nix
     ./silo/host.nix
+    ./warp/host.nix
     ./ca/host.nix
     ./status/host.nix
     ./search/host.nix

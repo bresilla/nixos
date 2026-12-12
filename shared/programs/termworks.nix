@@ -5,6 +5,7 @@
   environment.systemPackages = builtins.filter (p: p != null) (map
     (input: input.packages.${pkgs.stdenv.hostPlatform.system}.default)
     (builtins.attrValues termworks));
+  environment.pathsToLink = [ "/share/pixy" ];
 
   fonts.packages = builtins.filter (p: p != null) [ termworks.goku.packages.${pkgs.stdenv.hostPlatform.system}.goku ];
   fonts.fontconfig.defaultFonts.monospace = [ "Goku" ];

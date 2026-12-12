@@ -306,6 +306,9 @@ local function pokemon_sprite(ctx)
     fallback_name = fallback,
     frames = frames,
     format = value(ctx, "sprite_format") or "ansi",
+    graphics = value(ctx, "graphics") or "kitty",
+    cols = value(ctx, "sprite_cols"),
+    rows = value(ctx, "sprite_rows"),
     position = value(ctx, "sprite_position") or "topright",
     transparent = true,
   })

@@ -44,14 +44,14 @@ in {
 
     systemd.services.oidc-secrets = {
       description = "Prepare OIDC secret directories for gate.bresilla.com and its sites";
-      before = map (c: "container@${c}.service") oidcContainers;
-      requiredBy = map (c: "container@${c}.service") oidcContainers;
+      before = map (c: "container@${c}.service") activeOidc;
+      requiredBy = map (c: "container@${c}.service") activeOidc;
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       path = [ pkgs.coreutils ];
       script = ''
         d=/var/lib/oidc-secrets
         install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "$d" "$d/containers"
-        for c in ${lib.concatStringsSep " " oidcContainers}; do
+        for c in ${lib.concatStringsSep " " activeOidc}; do
           install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "${root "$c"}"
         done
       '';

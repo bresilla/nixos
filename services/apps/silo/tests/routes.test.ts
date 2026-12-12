@@ -102,23 +102,16 @@ describe("apps/storage routes", () => {
     expect(disksHtml).toContain("/srv/s3");
 
     const accessHtml = await (await app(new Request("http://127.0.0.1:8092/-/access", { headers: adminHeaders }))).text();
-    expect(accessHtml).toContain("backup-reader");
-
-    const policiesHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/policies", { headers: adminHeaders }))).text();
-    expect(policiesHtml).toContain("consoleAdmin");
-
-    const groupsHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/groups", { headers: adminHeaders }))).text();
-    expect(groupsHtml).toContain("silo_admins");
-
-    const keysHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/keys", { headers: adminHeaders }))).text();
-    expect(keysHtml).toContain("AKIA-BACKUP-01");
-
-    const policyDetailHtml = await (await app(new Request("http://127.0.0.1:8092/-/access/policies/consoleAdmin", { headers: adminHeaders }))).text();
-    expect(policyDetailHtml).toContain("Statement");
+    expect(accessHtml).toContain("AKIA-BACKUP-01");
+    expect(accessHtml).toContain("Access Keys");
+    expect(accessHtml).not.toContain("IAM Users");
+    expect(accessHtml).not.toContain("IAM Groups");
+    expect(accessHtml).not.toContain("IAM Policies");
 
     const opsHtml = await (await app(new Request("http://127.0.0.1:8092/-/cluster/ops", { headers: adminHeaders }))).text();
     expect(opsHtml).toContain("Scanner");
-    expect(opsHtml).toContain("Cluster Healing");
+    expect(opsHtml).toContain("Identity Providers");
+    expect(opsHtml).not.toContain("Cluster Healing");
   });
 
   test("creates bucket, uploads and downloads identical bytes, generates share URL, and enforces admin/CSRF", async () => {
@@ -285,7 +278,7 @@ describe("apps/storage routes", () => {
     expect(listHtml).toContain("data-confirm=");
     expect(listHtml).not.toContain("onsubmit=");
 
-    for (const accessPath of ["/-/access", "/-/access/groups", "/-/access/keys", "/-/access/policies"]) {
+    for (const accessPath of ["/-/access", "/-/access/keys"]) {
       const html = await (await app(new Request(`http://127.0.0.1:8092${accessPath}`, { headers: adminHeaders }))).text();
       expect(html).not.toContain("onsubmit=");
     }

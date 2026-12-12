@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LiveGateBackend } from "../src/backend";
+import { LiveWarpBackend } from "../src/backend";
 
-describe("apps/gate LiveGateBackend", () => {
+describe("apps/warp LiveWarpBackend", () => {
   test("invokes warp admin and p2p subcommands across every operation with exact argv and parses JSON", async () => {
     const dir = mkdtempSync(join(tmpdir(), "warp-cli-test-"));
     const logFile = join(dir, "argv.log");
@@ -87,7 +87,7 @@ esac
     chmodSync(fakeBin, 0o755);
 
     try {
-      const backend = new LiveGateBackend({
+      const backend = new LiveWarpBackend({
         warpBin: fakeBin,
         databaseUrl: "postgresql:///warp?host=/run/postgresql",
         controlUrl: "https://warp.bresilla.com",

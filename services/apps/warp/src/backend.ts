@@ -52,7 +52,7 @@ import {
   type WarpUser,
 } from "./types";
 
-export interface GateBackend {
+export interface WarpBackend {
   snapshot(signal?: AbortSignal): Promise<WarpSnapshot>;
 
   // Central Control Plane (Managed Mesh)
@@ -280,7 +280,7 @@ function computeStats(state: {
   };
 }
 
-export class FixtureGateBackend implements GateBackend {
+export class FixtureWarpBackend implements WarpBackend {
   private organizations: WarpOrg[];
   private networks: WarpNetwork[];
   private edges: WarpEdge[];
@@ -1401,7 +1401,7 @@ export class FixtureGateBackend implements GateBackend {
   }
 }
 
-export interface LiveGateOptions {
+export interface LiveWarpOptions {
   warpBin?: string;
   databaseUrl?: string;
   controlUrl?: string;
@@ -1564,14 +1564,14 @@ function assertInt(raw: number, min: number, max: number, label: string): number
 }
 
 /* Live backend delegating every control-plane and P2P operation to `bin/warp`. */
-export class LiveGateBackend implements GateBackend {
+export class LiveWarpBackend implements WarpBackend {
   private readonly bin: string;
   private readonly databaseUrl: string;
   private readonly controlUrl: string;
   private readonly edgeDomain: string;
   private readonly stateDir?: string;
 
-  constructor(opts: LiveGateOptions = {}) {
+  constructor(opts: LiveWarpOptions = {}) {
     this.bin = opts.warpBin ?? process.env.WARP_BIN ?? Bun.which("warp") ?? "/run/current-system/sw/bin/warp";
     this.databaseUrl = opts.databaseUrl ?? process.env.DATABASE_URL ?? "sqlite:///var/lib/warp/warp.db?mode=rwc";
     this.controlUrl = opts.controlUrl ?? process.env.CONTROL_PLANE_URL ?? "https://warp.bresilla.com";

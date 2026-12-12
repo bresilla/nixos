@@ -45,9 +45,6 @@ export interface CacheBackend {
 }
 
 const DEFAULT_PAGE_SIZE = 100;
-const LEGACY_PIN_SOURCES: ReadonlyArray<{ url: string; groups: string[]; suffix: boolean }> = [
-  { url: "https://raw.githubusercontent.com/bresilla/devices/main/pins.json", groups: ["aarch64-linux", "kernels"], suffix: false },
-];
 
 export function extractPublicKey(keypair: string): string {
   const idx = keypair.indexOf(":");
@@ -379,7 +376,7 @@ export class FixtureCacheBackend implements CacheBackend {
   }
 }
 
-export interface AtticServerOptions {
+export interface BankServerOptions {
   dbPath: string;
   uiDbPath: string;
   pinsFile: string;
@@ -388,7 +385,6 @@ export interface AtticServerOptions {
   gcCmd: string;
   pinToken?: string;
   checkUpstream?: boolean;
-  legacyPinSources?: ReadonlyArray<{ url: string; groups: string[]; suffix: boolean }>;
 }
 
 interface RawObjectRow {
@@ -402,7 +398,7 @@ interface RawObjectRow {
 }
 
 /* Live backend talking directly to bank's SQLite DB, loopback API, bank admin, GC, and pins.json. */
-export class AtticServerBackend implements CacheBackend {
+export class BankServerBackend implements CacheBackend {
   private readonly atticadmParts: string[];
   private readonly gcParts: string[];
   private readonly apiUrl: string;
@@ -410,9 +406,8 @@ export class AtticServerBackend implements CacheBackend {
   private gcRunning = false;
   private gcLast = "not run since startup";
   private pinWriteChain: Promise<void> = Promise.resolve();
-  private mirrorTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly opts: AtticServerOptions) {
+  constructor(private readonly opts: BankServerOptions) {
     this.atticadmParts = splitCmd(opts.atticadmCmd);
     this.gcParts = splitCmd(opts.gcCmd);
     this.apiUrl = opts.apiUrl.replace(/\/+$/, "");
@@ -468,55 +463,6 @@ export class AtticServerBackend implements CacheBackend {
     });
     this.pinWriteChain = run.catch(() => {});
     await run;
-  }
-
-  startPinMirror(intervalMs = 300_000): void {
-    if (this.mirrorTimer) return;
-    const tick = () => {
-      void this.mirrorLegacyPins().catch((err) => {
-        console.error("pins mirror:", err instanceof Error ? err.message : String(err));
-      });
-    };
-    tick();
-    this.mirrorTimer = setInterval(tick, intervalMs);
-  }
-
-  stopPinMirror(): void {
-    if (this.mirrorTimer) {
-      clearInterval(this.mirrorTimer);
-      this.mirrorTimer = null;
-    }
-  }
-
-  async mirrorLegacyPins(): Promise<void> {
-    const found: Record<string, string> = Object.create(null);
-    const sources = this.opts.legacyPinSources ?? LEGACY_PIN_SOURCES;
-    for (const src of sources) {
-      const res = await fetch(src.url, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) continue;
-      const doc = (await res.json()) as Record<string, Record<string, string>>;
-      if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
-      for (const [group, entries] of Object.entries(doc)) {
-        if (!src.groups.includes(group) || !entries || typeof entries !== "object" || Array.isArray(entries)) continue;
-        for (const [rawName, storePath] of Object.entries(entries)) {
-          if (typeof storePath !== "string") continue;
-          const name = src.suffix ? `${rawName}-${group}` : rawName;
-          if (!PIN_NAME_RE.test(name) || !STORE_PATH_RE.test(storePath)) continue;
-          if (!(await this.hasStorePath(storePath))) continue;
-          found[name] = storePath;
-        }
-      }
-    }
-    if (!Object.keys(found).length) return;
-    await this.mutatePins((pins) => {
-      const now = new Date().toISOString();
-      for (const [name, storePath] of Object.entries(found)) {
-        const old = pins[name];
-        if (!old || (old.source === "github" && old.storePath !== storePath)) {
-          pins[name] = { storePath, source: "github", updated: now };
-        }
-      }
-    });
   }
 
   private inferSystems(db: Database, pins: Record<string, RawPinRecord>): Map<string, string> {

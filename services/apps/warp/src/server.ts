@@ -17,7 +17,7 @@ import {
   secureHtmlResponse,
   serveWebApp,
 } from "../../../lib";
-import { FixtureGateBackend, LiveGateBackend, type GateBackend } from "./backend";
+import { FixtureWarpBackend, LiveWarpBackend, type WarpBackend } from "./backend";
 import { ADMINS_ONLY, type ConsentMode, type DeviceFilter, type IssuedSecretResult, type PostureEnforcement } from "./types";
 import {
   buildHostsExport,
@@ -37,10 +37,10 @@ import {
   type ViewContext,
 } from "./views";
 
-export interface GateAppDeps {
+export interface WarpAppDeps {
   config: BaseConfig;
   assets: SiteUiAssets;
-  backend: GateBackend;
+  backend: WarpBackend;
   csrf?: CsrfManager;
   origin?: string;
   audit?: AuditFn;
@@ -114,7 +114,7 @@ function parseEnforcement(raw: string | undefined): PostureEnforcement {
   return "warn";
 }
 
-export function createGateApp(deps: GateAppDeps): (req: Request) => Promise<Response> {
+export function createWarpApp(deps: WarpAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("warp-ui");
   const issuedStore = new Map<string, { value: IssuedSecretResult; user: string; expiresAt: number }>();
 
@@ -878,9 +878,9 @@ if (import.meta.main) {
   const fixturesDir = resolve(dirname(import.meta.path), "../fixtures");
   const config = loadBaseConfig("warp", DEFAULT_PORT, fixturesDir);
   const assets = loadSiteUi(config.siteUiDir);
-  const backend: GateBackend =
-    config.mode === "live" ? new LiveGateBackend() : new FixtureGateBackend(config.fixturesDir);
-  const handler = createGateApp({
+  const backend: WarpBackend =
+    config.mode === "live" ? new LiveWarpBackend() : new FixtureWarpBackend(config.fixturesDir);
+  const handler = createWarpApp({
     config,
     assets,
     backend,

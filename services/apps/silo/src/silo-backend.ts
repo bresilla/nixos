@@ -3,10 +3,7 @@ import { readFileSync } from "node:fs";
 import { CliError } from "../../../lib";
 import type { StorageBackend } from "./backend";
 import type {
-  AccessGroup,
   AccessKeyEntry,
-  AccessPolicy,
-  AccessUser,
   AnonymousPolicy,
   BucketConfig,
   BucketSummary,
@@ -16,7 +13,6 @@ import type {
   LifecycleRule,
   ObjectEntry,
   ObjectStat,
-  PolicyDocument,
   ShareLink,
   VersioningState,
 } from "./types";
@@ -189,7 +185,7 @@ export class SiloBackend implements StorageBackend {
     this.controlUrl = opts.controlUrl.replace(/\/+$/, "");
     this.publicUrl = opts.publicUrl.replace(/\/+$/, "");
     this.region = opts.region || "us-east-1";
-    this.idpEndpoint = opts.idpEndpoint || "https://gate.bresilla.com/oauth2/openid/s3";
+    this.idpEndpoint = opts.idpEndpoint || "https://gate.bresilla.com/oauth2/openid/silo";
     this.tokenFile = opts.tokenFile;
     this.cachedToken = (opts.token || "").trim();
   }
@@ -731,66 +727,8 @@ export class SiloBackend implements StorageBackend {
       ],
       pools: [],
       scanner: null,
-      heal: null,
       idpProviders: [{ name: "gate", type: "openid", enabled: true, endpoint: this.idpEndpoint }],
     };
-  }
-
-  async startHeal(): Promise<void> {
-    throw new CliError("Heal is managed via `silo admin heal` (ecstore mode only)", 501, "unavailable");
-  }
-
-  async stopHeal(): Promise<void> {
-    throw new CliError("Heal is managed via `silo admin heal` (ecstore mode only)", 501, "unavailable");
-  }
-
-  async listAccessUsers(): Promise<AccessUser[]> {
-    return [];
-  }
-  async addAccessUser(): Promise<void> {
-    throw new CliError("Users are managed on gate.bresilla.com; mint S3 access keys below", 501, "unavailable");
-  }
-  async setAccessUserStatus(): Promise<void> {
-    throw new CliError("Users are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async removeAccessUser(): Promise<void> {
-    throw new CliError("Users are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async attachPolicy(): Promise<void> {
-    throw new CliError("Policies are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async detachPolicy(): Promise<void> {
-    throw new CliError("Policies are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async listPolicies(): Promise<AccessPolicy[]> {
-    return [];
-  }
-  async getPolicy(): Promise<PolicyDocument> {
-    throw new CliError("Policies are managed on gate.bresilla.com", 404, "not_found");
-  }
-  async createPolicy(): Promise<void> {
-    throw new CliError("Policies are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async removePolicy(): Promise<void> {
-    throw new CliError("Policies are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async listGroups(): Promise<AccessGroup[]> {
-    return [];
-  }
-  async addGroup(): Promise<void> {
-    throw new CliError("Groups are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async setGroupStatus(): Promise<void> {
-    throw new CliError("Groups are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async removeGroup(): Promise<void> {
-    throw new CliError("Groups are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async addGroupMembers(): Promise<void> {
-    throw new CliError("Groups are managed on gate.bresilla.com", 501, "unavailable");
-  }
-  async removeGroupMembers(): Promise<void> {
-    throw new CliError("Groups are managed on gate.bresilla.com", 501, "unavailable");
   }
 
   async listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]> {

@@ -1,10 +1,7 @@
 import type { Crumb, NavLink, SiteUiAssets, State, TabItem } from "../../../lib";
 import { band, bar, box, dot, escapeHtml, pill, renderPage, reveal, section, segmented, table, tile } from "../../../lib";
 import type {
-  AccessGroup,
   AccessKeyEntry,
-  AccessPolicy,
-  AccessUser,
   AnonymousPolicy,
   BucketConfig,
   BucketSummary,
@@ -12,7 +9,6 @@ import type {
   CreatedAccessKey,
   ObjectEntry,
   ObjectStat,
-  PolicyDocument,
   ShareLink,
 } from "./types";
 
@@ -90,7 +86,7 @@ export function layout(
     flash,
     extraCss: EXTRA_CSS,
     accountMenuItems: opts.isAdmin
-      ? [["/-/access", "Access & IAM", "key"]]
+      ? [["/-/access", "Access Keys", "key"]]
       : undefined,
   });
 }
@@ -574,19 +570,6 @@ export function renderClusterPage(
         </dl>`
       : '<div class=empty>scanner status unavailable</div>';
 
-    const healHtml = info.heal
-      ? `<dl class=kv>
-          <dt>State</dt><dd>${pill(info.heal.healing ? "warn" : "ok", info.heal.state)}</dd>
-          <dt>Items scanned</dt><dd>${info.heal.itemsScanned}</dd>
-          <dt>Items healed / failed</dt><dd>${info.heal.itemsHealed} healed · ${info.heal.itemsFailed} failed</dd>
-        </dl>
-        <div class=actions style="margin-top:var(--s3)">
-          <form class=inline method=post action="/-/cluster/heal/start"><input type=hidden name=scan_mode value=normal><button class=small>Start normal heal</button></form>
-          <form class=inline method=post action="/-/cluster/heal/start"><input type=hidden name=scan_mode value=deep><button class="ghost small">Start deep heal</button></form>
-          ${info.heal.healing ? '<form class=inline method=post action="/-/cluster/heal/stop"><button class="danger small">Stop heal</button></form>' : ""}
-        </div>`
-      : '<div class=empty>heal status unavailable</div>';
-
     const idpRows = info.idpProviders.map((p) => [
       `<code>${e(p.name)}</code>`,
       e(p.type),
@@ -599,7 +582,6 @@ export function renderClusterPage(
 
     body =
       section("Scanner", scannerHtml) +
-      section("Cluster Healing", healHtml) +
       section("Identity Providers", idpHtml) +
       section(
         "Deployment Info",
@@ -615,21 +597,16 @@ export function renderClusterPage(
       ${tile("Drives", [["online", e(String(info.drivesOnline))], ["offline", e(String(info.drivesOffline))], ["pools", e(String(info.pools.length || 1))]], info.drivesOffline > 0 ? "fail" : "ok")}
       ${tile("Capacity", [["used", e(formatBytes(info.usedBytes))], ["total", e(formatBytes(info.totalBytes))], ["usage", usageBar]], usageState)}
       ${info.scanner ? tile("Scanner", [["health", pill(info.scanner.health === "healthy" ? "ok" : "warn", info.scanner.health)], ["freshness", e(info.scanner.freshness)], ["cycle", e(String(info.scanner.currentCycle))]], info.scanner.health === "healthy" ? "ok" : "warn", { href: "/-/cluster/ops" }) : ""}
-      ${info.heal ? tile("Heal", [["state", pill(info.heal.healing ? "warn" : "ok", info.heal.state)], ["scanned", e(String(info.heal.itemsScanned))], ["failed", e(String(info.heal.itemsFailed))]], info.heal.itemsFailed > 0 ? "fail" : "ok", { href: "/-/cluster/ops" }) : ""}
     </div>`;
   }
 
   return layout(assets, { ...ctx, title: "cluster", body, nav: "cluster", bandHtml });
 }
 
-/* Renders /-/access (users / keys / groups / policies sub-tabs). */
+/* Renders /-/access — S3 access keys (users, groups, and policies live on gate.bresilla.com). */
 export function renderAccessPage(
   assets: SiteUiAssets,
-  tab: "users" | "policies" | "groups" | "keys",
   data: {
-    users: AccessUser[];
-    policies: AccessPolicy[];
-    groups: AccessGroup[];
     keys: AccessKeyEntry[];
     createdKey?: CreatedAccessKey | null;
     warning?: string | null;
@@ -637,173 +614,48 @@ export function renderAccessPage(
   ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
 ): string {
   const e = escapeHtml;
-  const bandHtml = band(assets, "Access & IAM", "key", {
-    items: [
-      ["/-/access", "Users", "user", data.users.length, "", tab === "users"],
-      ["/-/access/keys", "Access Keys", "key", data.keys.length, "", tab === "keys"],
-      ["/-/access/groups", "Groups", "org", data.groups.length, "", tab === "groups"],
-      ["/-/access/policies", "Policies", "check", data.policies.length, "", tab === "policies"],
-    ],
+  const bandHtml = band(assets, "Access Keys", "key", {
+    summary: pill("none", `${data.keys.length} keys`),
   });
 
   const warnBanner = data.warning ? `<div class=warn-note>${e(data.warning)}</div>` : "";
-  const policyOptions = data.policies.map((p) => `<option value="${e(p.name)}">${e(p.name)}</option>`).join("");
-
-  let body: string;
-  if (tab === "policies") {
-    const defaultPolicy = JSON.stringify(
-      {
-        Version: "2012-10-17",
-        Statement: [{ Effect: "Allow", Action: ["s3:GetObject", "s3:ListBucket"], Resource: ["arn:aws:s3:::my-bucket", "arn:aws:s3:::my-bucket/*"] }],
-      },
-      null,
-      2,
+  const createdBanner = data.createdKey
+    ? `<div class=cred-banner>
+        <h4>Access key created — save the secret key now (shown once)</h4>
+        <div class=cred-row><span>Access key:</span> <code id="new-ak">${e(data.createdKey.accessKey)}</code> <button type=button class="ghost small" data-copy="new-ak">Copy</button></div>
+        <div class=cred-row><span>Secret key:</span> <code id="new-sk">${e(data.createdKey.secretKey)}</code> <button type=button class="ghost small" data-copy="new-sk">Copy</button></div>
+      </div>`
+    : "";
+  const addKey = reveal(
+    assets,
+    "Create access key",
+    `<form method=post action="/-/access/keys/create" class=fields>
+      <label>name (optional)</label><input name=name placeholder="e.g. restic-backup">
+      <label>description</label><input name=description placeholder="optional description">
+      <label>access key (optional)</label><input name=access_key placeholder="leave blank to auto-generate">
+      <label>secret key (optional)</label><input type=password name=secret_key placeholder="leave blank to auto-generate" autocomplete=new-password>
+      <label>expiry (ISO 8601)</label><input name=expiry placeholder="optional, e.g. 2027-01-01T00:00:00Z">
+      <span></span><button class=small>Create access key</button>
+    </form>`,
+  );
+  const rows = data.keys.map((k) => {
+    const del = `<form class=inline method=post action="/-/access/keys/remove" data-confirm="Delete access key ${e(k.accessKey)}?"><input type=hidden name=access_key value="${e(k.accessKey)}"><button class="danger small">Remove</button></form>`;
+    return [
+      `<code>${e(k.accessKey)}</code>`,
+      e(k.parentUser || "—"),
+      e(k.name || k.description || "—"),
+      pill(k.status === "enabled" ? "ok" : "none", k.status),
+      e(k.expiration || "never"),
+      `<span class=actions>${del}</span>`,
+    ];
+  });
+  const body =
+    createdBanner +
+    addKey +
+    section(
+      "Service & Access Keys",
+      rows.length ? table(["access key", "owner", "name", "status", "expires", ""], rows, [5]) : '<div class=empty>no access keys yet</div>',
     );
-    const addPolicy = reveal(
-      assets,
-      "Create policy",
-      `<form method=post action="/-/access/policies/create" class=fields>
-        <label>policy name</label><input name=name required placeholder="e.g. backups-ro">
-        <label>JSON document</label><textarea name=document rows=8 required>${e(defaultPolicy)}</textarea>
-        <span></span><button class=small>Create policy</button>
-      </form>`,
-    );
-    const builtIn = new Set(["consoleAdmin", "readwrite", "readonly", "writeonly", "diagnostics", "KMSAuditor", "KMSKeyAdministrator", "KMSKeyUser"]);
-    const rows = data.policies.map((p) => {
-      const inspectHref = `/-/access/policies/${encodeURIComponent(p.name)}`;
-      const del = builtIn.has(p.name)
-        ? '<span class=mute>built-in</span>'
-        : `<form class=inline method=post action="/-/access/policies/remove" data-confirm="Delete policy ${e(p.name)}?"><input type=hidden name=name value="${e(p.name)}"><button class="danger small">Remove</button></form>`;
-      return [
-        `<a href="${e(inspectHref)}"><code>${e(p.name)}</code></a>`,
-        e(p.summary || (builtIn.has(p.name) ? "Built-in Silo policy" : "Custom IAM policy")),
-        `<span class=actions><a href="${e(inspectHref)}">inspect</a>${del}</span>`,
-      ];
-    });
-    body = addPolicy + section("IAM Policies", table(["policy", "summary", ""], rows, [2]));
-  } else if (tab === "groups") {
-    const addGroup = reveal(
-      assets,
-      "Create group",
-      `<form method=post action="/-/access/groups/add" class=fields>
-        <label>group name</label><input name=name required placeholder="e.g. developers">
-        <label>initial members</label><input name=members placeholder="comma-separated usernames (optional)">
-        <span></span><button class=small>Create group</button>
-      </form>`,
-    );
-    const rows = data.groups.map((g) => {
-      const polChips = g.policies.length
-        ? `<div class=inline-chips>${g.policies
-            .map(
-              (pol) =>
-                `<form class=chip-form method=post action="/-/access/policies/detach"><input type=hidden name=group value="${e(g.name)}"><input type=hidden name=policy value="${e(pol)}"><span class=chip>${e(pol)}</span><button class="ghost small" title="Detach">×</button></form>`,
-            )
-            .join("")}</div>`
-        : '<span class=mute>none</span>';
-      const attachPol = policyOptions
-        ? `<form class=mini-form method=post action="/-/access/policies/attach"><input type=hidden name=group value="${e(g.name)}"><select name=policy>${policyOptions}</select><button class="ghost small">+Policy</button></form>`
-        : "";
-      const addMem = `<form class=mini-form method=post action="/-/access/groups/members/add"><input type=hidden name=name value="${e(g.name)}"><input name=members placeholder="add user…" required><button class="ghost small">+Member</button></form>`;
-      const toggle = `<form class=inline method=post action="/-/access/groups/toggle"><input type=hidden name=name value="${e(g.name)}"><input type=hidden name=enabled value="${g.status === "enabled" ? "off" : "on"}"><button class="ghost small">${g.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
-      const del = `<form class=inline method=post action="/-/access/groups/remove" data-confirm="Remove group ${e(g.name)}?"><input type=hidden name=name value="${e(g.name)}"><button class="danger small">Remove</button></form>`;
-      return [
-        `<code>${e(g.name)}</code>`,
-        pill(g.status === "enabled" ? "ok" : "none", g.status),
-        `${polChips}${attachPol}`,
-        `${e(g.members.join(", ") || "—")} ${addMem}`,
-        `<span class=actions>${toggle}${del}</span>`,
-      ];
-    });
-    body = addGroup + section("IAM Groups", table(["group", "status", "policies", "members", ""], rows, [4]));
-  } else if (tab === "keys") {
-    const createdBanner = data.createdKey
-      ? `<div class=cred-banner>
-          <h4>Access key created — save the secret key now (shown once)</h4>
-          <div class=cred-row><span>Access key:</span> <code id="new-ak">${e(data.createdKey.accessKey)}</code> <button type=button class="ghost small" data-copy="new-ak">Copy</button></div>
-          <div class=cred-row><span>Secret key:</span> <code id="new-sk">${e(data.createdKey.secretKey)}</code> <button type=button class="ghost small" data-copy="new-sk">Copy</button></div>
-        </div>`
-      : "";
-    const addKey = reveal(
-      assets,
-      "Create access key",
-      `<form method=post action="/-/access/keys/create" class=fields>
-        <label>name (optional)</label><input name=name placeholder="e.g. restic-backup">
-        <label>description</label><input name=description placeholder="optional description">
-        <label>access key (optional)</label><input name=access_key placeholder="leave blank to auto-generate">
-        <label>secret key (optional)</label><input type=password name=secret_key placeholder="leave blank to auto-generate" autocomplete=new-password>
-        <label>expiry (ISO 8601)</label><input name=expiry placeholder="optional, e.g. 2027-01-01T00:00:00Z">
-        <span></span><button class=small>Create access key</button>
-      </form>`,
-    );
-    const rows = data.keys.map((k) => {
-      const del = `<form class=inline method=post action="/-/access/keys/remove" data-confirm="Delete access key ${e(k.accessKey)}?"><input type=hidden name=access_key value="${e(k.accessKey)}"><button class="danger small">Remove</button></form>`;
-      return [
-        `<code>${e(k.accessKey)}</code>`,
-        e(k.parentUser || "—"),
-        e(k.name || k.description || "—"),
-        pill(k.status === "enabled" ? "ok" : "none", k.status),
-        e(k.expiration || "never"),
-        `<span class=actions>${del}</span>`,
-      ];
-    });
-    body = createdBanner + addKey + section("Service & Access Keys", table(["access key", "owner", "name", "status", "expires", ""], rows, [5]));
-  } else {
-    const addUser = reveal(
-      assets,
-      "Add user",
-      `<form method=post action="/-/access/users/add" class=fields>
-        <label>access key (username)</label><input name=access_key required placeholder="username">
-        <label>secret key (password)</label><input type=password name=secret_key required minlength=8 autocomplete=new-password>
-        <span></span><button class=small>Create user</button>
-      </form>`,
-    );
-    const rows = data.users.map((u) => {
-      const polChips = u.policies.length
-        ? `<div class=inline-chips>${u.policies
-            .map(
-              (pol) =>
-                `<form class=chip-form method=post action="/-/access/policies/detach"><input type=hidden name=user value="${e(u.accessKey)}"><input type=hidden name=policy value="${e(pol)}"><span class=chip>${e(pol)}</span><button class="ghost small" title="Detach">×</button></form>`,
-            )
-            .join("")}</div>`
-        : '<span class=mute>none</span>';
-      const attachPol = policyOptions
-        ? `<form class=mini-form method=post action="/-/access/policies/attach"><input type=hidden name=user value="${e(u.accessKey)}"><select name=policy>${policyOptions}</select><button class="ghost small">+Policy</button></form>`
-        : "";
-      const toggle = `<form class=inline method=post action="/-/access/users/toggle"><input type=hidden name=access_key value="${e(u.accessKey)}"><input type=hidden name=enabled value="${u.status === "enabled" ? "off" : "on"}"><button class="ghost small">${u.status === "enabled" ? "Disable" : "Enable"}</button></form>`;
-      const del = `<form class=inline method=post action="/-/access/users/remove" data-confirm="Remove user ${e(u.accessKey)}?"><input type=hidden name=access_key value="${e(u.accessKey)}"><button class="danger small">Remove</button></form>`;
-      return [
-        `${dot(u.status === "enabled" ? "ok" : "none")}<code>${e(u.accessKey)}</code>`,
-        pill(u.status === "enabled" ? "ok" : "none", u.status),
-        `${polChips}${attachPol}`,
-        e(u.groups.join(", ") || "—"),
-        `<span class=actions>${toggle}${del}</span>`,
-      ];
-    });
-    body = addUser + section("IAM Users", table(["access key", "status", "policies", "groups", ""], rows, [4]));
-  }
 
   return layout(assets, { ...ctx, title: "access", body: warnBanner + body, nav: "access", bandHtml });
-}
-
-/* Renders /-/access/policies/<name> — policy JSON document viewer. */
-export function renderPolicyDetailPage(
-  assets: SiteUiAssets,
-  policy: PolicyDocument,
-  ctx: { user: string | null; isAdmin: boolean; here: string; flash?: string },
-): string {
-  const e = escapeHtml;
-  const bandHtml = band(assets, policy.name, "check", {
-    crumbs: [
-      ["/-/access", "Access"],
-      ["/-/access/policies", "Policies"],
-    ],
-  });
-  const docBox = box(
-    assets,
-    "Policy JSON",
-    `<pre id="policy-doc" class=policy-json>${e(policy.document)}</pre>`,
-    "code",
-    `<button type=button class="ghost small" data-copy="policy-doc">Copy JSON</button>`,
-  );
-  return layout(assets, { ...ctx, title: `policy ${policy.name}`, body: docBox, nav: "access", bandHtml });
 }

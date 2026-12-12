@@ -55,7 +55,7 @@ for f in /etc/nixos-containers/*.conf; do
     journalctl -M "$c" -u "$u" -b -n 25 --no-pager -o cat | sed 's/^/    /'
   done
   echo "  last runs:"
-  for u in radicle-backup bank-gc bank-backup; do
+  for u in bank-gc bank-backup; do
     systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp 2>/dev/null \
       | grep -q 'ExecMainExitTimestamp=.' || continue
     printf "    %-14s %s\n" "$u" "$(systemctl -M "$c" show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp \

@@ -67,6 +67,22 @@ in {
         ${lib.concatStrings (lib.mapAttrsToList (name: dir: ''
           share ${lib.escapeShellArg name} ${lib.escapeShellArg dir}
         '') (lib.filterAttrs (name: _: cfg.keep ? ${name}) cfg.keepTo))}
+        # Prune archives and state hashes for sets no longer in bresilla.server.keep.
+        keepNames=(${lib.escapeShellArgs (builtins.attrNames cfg.keep)})
+        is_kept() {
+          for k in "''${keepNames[@]}"; do [ "$k" = "$1" ] && return 0; done
+          return 1
+        }
+        for f in ${out}/*.age; do
+          [ -e "$f" ] || continue
+          n=$(basename "$f" .age)
+          is_kept "$n" || { rm -f "$f" "${state}/$n"; echo "$n: pruned removed archive"; }
+        done
+        for f in ${state}/*; do
+          [ -e "$f" ] || continue
+          n=$(basename "$f")
+          is_kept "$n" || rm -f "$f"
+        done
       '';
     };
     systemd.timers.server-keep = {

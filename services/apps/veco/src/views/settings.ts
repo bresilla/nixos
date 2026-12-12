@@ -62,7 +62,7 @@ const MIRROR_STATUS_TEXT: Record<MirrorHealth, string> = {
   ahead: "One side is ahead",
   hostkey: "Host key untrusted",
   unreachable: "Unreachable",
-  pending: "Waiting for the first sync (every 30 seconds)",
+  pending: "Waiting for the first sync (every 5 minutes)",
 };
 
 function gbox(
@@ -308,7 +308,7 @@ function renderRepoRadiclePanel(ctx: ViewContext, snap: GitSnapshot, repo: GitRe
       ? pill("none", "Not published: turned off here")
       : r.published
         ? pill("ok", "Published")
-        : pill("warn", "Waiting for the next sync (every 30 seconds)");
+        : pill("warn", "Waiting for the next sync (every 5 minutes)");
 
   const seedStates = effectiveSeedStates(repo, snap.meta.radicle_seeds);
   const syncedCount = seedStates.filter((s) => s.status === "synced").length;
@@ -857,7 +857,7 @@ export function renderMirrorsHubPage(ctx: ViewContext, snap: GitSnapshot): strin
 
   const kpis =
     `<div class="kpis">` +
-    `<div class="kpi"><span class="label">Mirror Targets</span><span class="val">${totalLinks}</span><span class="sub">fast-forward sync every 30s</span></div>` +
+    `<div class="kpi"><span class="label">Mirror Targets</span><span class="val">${totalLinks}</span><span class="sub">fast-forward sync every 5m</span></div>` +
     `<div class="kpi"><span class="label">In Sync</span><span class="val">${okCount} ${pill("ok", "ok")}</span><span class="sub">clean two-way / push / pull</span></div>` +
     `<div class="kpi"><span class="label">Attention</span><span class="val">${warnCount} ${warnCount ? pill("warn", "check") : pill("ok", "clear")}</span><span class="sub">diverged, ahead, or hostkey</span></div>` +
     `<div class="kpi"><span class="label">Trusted Hosts</span><span class="val">${snap.meta.known_hosts.length}</span><span class="sub">pinned NixOS + admin known_hosts</span></div>` +

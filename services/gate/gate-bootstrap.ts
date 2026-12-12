@@ -233,8 +233,6 @@ async function main(): Promise<void> {
     const clientSecret = typeof secretRes.data === "string" ? secretRes.data.trim() : "";
     if (!clientSecret) throw new Error(`missing basic secret for oauth2 client ${site.id}`);
 
-    writeAtomic(join(cfg.oidcOutDir, site.id), `${clientSecret}\n`, 0o640);
-
     if (site.container) {
       const cookiePath = join(cfg.oidcOutDir, `${site.id}-cookie`);
       let cookieSecret = readTrimmed(cookiePath);
@@ -316,7 +314,6 @@ async function main(): Promise<void> {
   try {
     const wantedOutEntries = new Set<string>(["containers"]);
     for (const s of cfg.sites) {
-      wantedOutEntries.add(s.id);
       if (s.container) wantedOutEntries.add(`${s.id}-cookie`);
     }
     for (const entry of readdirSync(cfg.oidcOutDir)) {

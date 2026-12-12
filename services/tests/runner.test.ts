@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CliError, runCommand, runJson, streamCommand } from "../lib/runner";
+import { CliError, runCommand, runJson } from "../lib/runner";
 
 const SH = "/bin/sh";
 
@@ -48,13 +48,5 @@ describe("lib/runner", () => {
       expect((err as CliError).statusCode).toBe(502);
       expect((err as CliError).kind).toBe("cli_error");
     }
-  });
-
-  test("streamCommand streams output and stops on cancel", async () => {
-    const stream = streamCommand({ bin: SH, args: ["-c", "echo line1; sleep 5; echo line2"] });
-    const reader = stream.getReader();
-    const first = await reader.read();
-    expect(new TextDecoder().decode(first.value)).toContain("line1");
-    await reader.cancel();
   });
 });

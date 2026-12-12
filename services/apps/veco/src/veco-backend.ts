@@ -493,7 +493,7 @@ export class VecoGitBackend implements GitBackend {
     this.baseUrl = (opts.baseUrl ?? process.env.VECO_API ?? "http://veco").replace(/\/+$/, "");
     this.stateDir = opts.stateDir ?? process.env.VECO_STATE_DIR ?? "";
     this.adminUser = opts.adminUser ?? process.env.VECO_ADMIN_USER ?? this.detectInitialAdmin();
-    this.adminGroup = opts.adminGroup ?? process.env.VECO_ADMIN_GROUP ?? "git_admin";
+    this.adminGroup = opts.adminGroup ?? process.env.VECO_ADMIN_GROUP ?? "veco_admin";
     this.domain = opts.domain ?? process.env.GIT_DOMAIN ?? "veco.bresilla.com";
     this.sshDomain = opts.sshDomain ?? process.env.GIT_SSH_DOMAIN ?? this.domain;
     this.ciUrl = opts.ciUrl ?? process.env.GIT_CI_URL ?? "https://cast.bresilla.com";
@@ -1585,7 +1585,7 @@ export class VecoGitBackend implements GitBackend {
 
   // User Settings & Orgs
   async updateUserProfile(): Promise<void> {
-    throw new CliError("User profiles are synced from Kanidm OIDC", 400, "invalid_input");
+    throw new CliError("User profiles are synced from gate.bresilla.com OIDC", 400, "invalid_input");
   }
 
   async addSshKey(username: string, title: string, key: string, signal?: AbortSignal): Promise<SshKey> {

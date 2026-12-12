@@ -117,14 +117,6 @@ export interface ScannerSummary {
   queuedScans: number;
 }
 
-export interface HealSummary {
-  state: string;
-  healing: boolean;
-  itemsScanned: number;
-  itemsHealed: number;
-  itemsFailed: number;
-}
-
 export interface IdpProvider {
   name: string;
   type: string;
@@ -151,34 +143,7 @@ export interface ClusterInfo {
   disks: DiskInfo[];
   pools: PoolInfo[];
   scanner: ScannerSummary | null;
-  heal: HealSummary | null;
   idpProviders: IdpProvider[];
-}
-
-export interface AccessUser {
-  accessKey: string;
-  status: "enabled" | "disabled";
-  policy: string;
-  policies: string[];
-  groups: string[];
-}
-
-export interface AccessPolicy {
-  name: string;
-  summary: string;
-}
-
-export interface PolicyDocument {
-  name: string;
-  document: string;
-}
-
-export interface AccessGroup {
-  name: string;
-  status: string;
-  members: string[];
-  policy: string;
-  policies: string[];
 }
 
 export interface AccessKeyEntry {

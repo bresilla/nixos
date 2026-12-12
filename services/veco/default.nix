@@ -16,7 +16,6 @@ in {
     domain = lib.mkOption { type = lib.types.str; };
     alias = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
     uid = lib.mkOption { type = lib.types.int; };
-    proxy = lib.mkOption { type = lib.types.str; };
     radicle = {
       enable = lib.mkEnableOption "embedded Radicle P2P node inside veco";
       alias = lib.mkOption { type = lib.types.str; default = "bresilla"; };
@@ -33,7 +32,6 @@ in {
       default = null;
       type = lib.types.nullOr (lib.types.submodule {
         options = {
-          name = lib.mkOption { type = lib.types.str; };
           issuer = lib.mkOption { type = lib.types.str; };
           client = lib.mkOption { type = lib.types.str; };
           proxyEnvFile = lib.mkOption { type = lib.types.str; default = "/var/lib/oidc/proxy.env"; };
@@ -127,6 +125,7 @@ in {
         WEB_LISTEN = "127.0.0.1:8096";
         VECO_SOCKET = vecoSocket;
         VECO_STATE_DIR = vecoStateDir;
+        VECO_ADMIN_GROUP = "veco_admin";
         GIT_DOMAIN = cfg.domain;
         GIT_ORIGIN = "https://${cfg.domain}";
         GIT_SSH_DOMAIN = cfg.domain;
@@ -220,12 +219,8 @@ in {
       enable = true;
       globalConfig = ''
         auto_https disable_redirects
-        servers {
-          trusted_proxies static ${cfg.proxy}/32
-        }
       '';
       virtualHosts = {
-        "http://:80".extraConfig = routes;
         "${cfg.domain}:443".extraConfig = ''
           ${tlsBlock}
           ${routes}

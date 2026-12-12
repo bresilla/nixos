@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CliError, pipeCommand, runCommand, runJson, streamCommand } from "../../../lib";
+import { CliError, runCommand } from "../../../lib";
 import type {
   BuilderInput,
   BuilderSummary,
@@ -211,7 +211,7 @@ export function normalizeJob(raw: Record<string, unknown>): JobDetail {
 
 export function parseRunShow(raw: unknown, repoNames?: Map<string, string>): RunDetail {
   if (!raw || typeof raw !== "object") {
-    throw new CliError("Unexpected empty response from muros run show", 502, "cli_error");
+    throw new CliError("Unexpected empty response from cast run show", 502, "cli_error");
   }
   const obj = raw as Record<string, unknown>;
   const runObj = obj.run && typeof obj.run === "object" ? (obj.run as Record<string, unknown>) : obj;
@@ -629,7 +629,7 @@ export class FixtureBuildBackend implements BuildBackend {
   }
 }
 
-export interface MurosHttpOptions {
+export interface CastHttpOptions {
   apiUrl: string;
   origin: string;
   secretsDir?: string | null;
@@ -641,8 +641,8 @@ export interface MurosHttpOptions {
   streamMaxBytes?: number;
 }
 
-/* Talks directly to murosd's loopback REST API using trusted-proxy admin sessions. */
-export class MurosHttpBackend implements BuildBackend {
+/* Talks directly to cast's loopback REST API using trusted-proxy admin sessions. */
+export class CastHttpBackend implements BuildBackend {
   private readonly apiUrl: string;
   private readonly origin: string;
   private readonly originHost: string;
@@ -650,7 +650,7 @@ export class MurosHttpBackend implements BuildBackend {
   private readonly streamTimeoutMs: number;
   private readonly streamMaxBytes: number;
 
-  constructor(private readonly opts: MurosHttpOptions) {
+  constructor(private readonly opts: CastHttpOptions) {
     this.apiUrl = opts.apiUrl.replace(/\/+$/, "");
     this.origin = opts.origin.replace(/\/+$/, "");
     this.originHost = new URL(this.origin).host;
@@ -660,7 +660,7 @@ export class MurosHttpBackend implements BuildBackend {
   }
 
   withActor(user: string): BuildBackend {
-    return new MurosHttpBackend({ ...this.opts, actor: user });
+    return new CastHttpBackend({ ...this.opts, actor: user });
   }
 
   private repoPath(fullName: string): string {
@@ -698,7 +698,7 @@ export class MurosHttpBackend implements BuildBackend {
     });
     if (!res.ok) {
       const text = await res.text();
-      let message = `Muros answered ${res.status} for ${path}`;
+      let message = `Cast answered ${res.status} for ${path}`;
       try {
         const parsed = JSON.parse(text) as { error?: unknown };
         if (typeof parsed?.error === "string" && parsed.error.trim()) {
@@ -738,7 +738,7 @@ export class MurosHttpBackend implements BuildBackend {
     const cookie = setCookie.split(";")[0]?.trim() || "";
     const identity = (await meRes.json()) as { admin?: boolean; csrf?: string };
     if (!identity?.admin || !cookie || !identity.csrf) {
-      throw new CliError("Muros did not authorize the signed-in administrator", 403, "unauthorized");
+      throw new CliError("Cast did not authorize the signed-in administrator", 403, "unauthorized");
     }
     const sessionHeaders: Record<string, string> = {
       ...baseHeaders,

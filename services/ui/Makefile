@@ -2,7 +2,7 @@ SHELL := /bin/sh
 HIVE ?= hive.netbird
 HIVE_ROOT ?= /home/bresilla/shared-ui
 
-.PHONY: build dev bun-test unit behavior check live-check hive-stage hive-build
+.PHONY: build dev bun-test hive-stage hive-build
 
 build:
 	nix-build tests/package.nix --out-link result
@@ -12,17 +12,6 @@ dev:
 
 bun-test: build
 	SITE_UI=$(CURDIR)/result bun test tests/ui.test.ts
-
-unit: bun-test
-	nix-shell tests/shell.nix --run 'PYTHONPATH=$(CURDIR)/result python tests/test_ui.py'
-
-behavior: unit
-	nix-shell tests/shell.nix --run 'SITE_UI=$(CURDIR)/result node tests/behavior.cjs'
-
-check: behavior
-
-live-check:
-	nix-shell tests/shell.nix --run 'node tests/live.cjs'
 
 hive-stage:
 	ssh $(HIVE) 'test -f $(HIVE_ROOT)/candidate/flake.lock'

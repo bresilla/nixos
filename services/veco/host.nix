@@ -12,7 +12,20 @@ in {
   options.bresilla.server.veco.enable = lib.mkEnableOption "veco, veco.bresilla.com";
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "veco" ];
-    bresilla.server.keep.veco = [ "/var/lib/nixos-containers/veco/var/lib/veco" ];
+    bresilla.server.keep.veco = map (p: "/var/lib/nixos-containers/veco/var/lib/veco/${p}") [
+      "ssh_host_ed25519_key"
+      "mirror_ed25519"
+      "mirror_ed25519.pub"
+      "mirror/known_hosts"
+      "radicle/keys"
+      "users.json"
+      "orgs.json"
+      "ssh_keys.json"
+      "tokens.json"
+      "webhook_secrets.json"
+      "jwt_tokens.json"
+      "repos"
+    ];
     bresilla.server.keepTo.veco = "${mnt}/git/config";
 
     bresilla.server.shares."git" = "git";
@@ -68,7 +81,6 @@ in {
           domain = "veco.bresilla.com";
           alias = "git.bresilla.com";
           inherit uid;
-          proxy = "10.231.0.1";
           radicle = {
             enable = true;
             alias = "bresilla";
@@ -84,7 +96,6 @@ in {
           };
           mirror.enable = true;
           login = {
-            name = "gate";
             issuer = "https://gate.bresilla.com/oauth2/openid/veco";
             client = "veco";
             proxyEnvFile = "/var/lib/oidc/proxy.env";

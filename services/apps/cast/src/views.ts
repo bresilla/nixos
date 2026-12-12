@@ -1040,7 +1040,7 @@ export function renderBuildersPage(
   return layout(assets, { ...ctx, title: "builders", body, nav: "builders", bandHtml });
 }
 
-/* Renders /-/settings — Muros health, Accounts info, and Secrets form. */
+/* Renders /-/settings — Cast health, Accounts info, and Secrets form. */
 export function renderSettingsPage(
   assets: SiteUiAssets,
   health: DaemonHealth,

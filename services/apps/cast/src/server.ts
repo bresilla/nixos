@@ -19,7 +19,7 @@ import {
 } from "../../../lib";
 import { join } from "node:path";
 import type { BuildBackend } from "./backend";
-import { FixtureBuildBackend, MurosHttpBackend, SECRET_FIELDS } from "./backend";
+import { CastHttpBackend, FixtureBuildBackend, SECRET_FIELDS } from "./backend";
 import type { RepoRulesConfig, RepoSummary, RunSummary } from "./types";
 import {
   ADDRESS_RE,
@@ -229,7 +229,7 @@ export function createBuildApp(deps: BuildAppDeps): (req: Request) => Promise<Re
         return replyPage(html, 502);
       };
 
-      /* Streaming log endpoints (reap muros log --follow on client disconnect) */
+      /* Streaming log endpoints (reap cast log stream on client disconnect) */
       if (req.method === "GET" && parts[0] === "-" && parts[1] === "stream" && parts.length === 4) {
         if (parts[2] === "job" || parts[2] === "eval") {
           const targetId = parts[3];
@@ -748,7 +748,7 @@ if (import.meta.main) {
   const credDir = process.env.CREDENTIALS_DIRECTORY || "/run/credentials/cast-ui.service";
   const backend: BuildBackend =
     config.mode === "live"
-      ? new MurosHttpBackend({
+      ? new CastHttpBackend({
           apiUrl: process.env.CI_API || "http://127.0.0.1:8090",
           origin,
           secretsDir: process.env.CI_SECRETS || "/var/lib/ci/secrets",

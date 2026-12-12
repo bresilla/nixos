@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import gateCss from "./gate.css" with { type: "text" };
+import warpCss from "./warp.css" with { type: "text" };
 import {
   band,
   box,
@@ -92,7 +92,7 @@ function layout(
     active: opts.active,
     user: ctx.identity.user,
     here: ctx.here,
-    extraCss: gateCss,
+    extraCss: warpCss,
     accountMenuItems: ctx.identity.user ? [["/ops", "Admin", "settings"]] : undefined,
     signIn: !ctx.identity.user,
   });

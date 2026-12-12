@@ -3,10 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliError } from "../../../lib";
 import type {
-  AccessGroup,
   AccessKeyEntry,
-  AccessPolicy,
-  AccessUser,
   AnonymousPolicy,
   BucketConfig,
   BucketSummary,
@@ -15,7 +12,6 @@ import type {
   LifecycleRule,
   ObjectEntry,
   ObjectStat,
-  PolicyDocument,
   ShareLink,
   VersioningState,
 } from "./types";
@@ -52,24 +48,6 @@ export interface StorageBackend {
   setObjectTags(bucket: string, key: string, tags: Record<string, string>, signal?: AbortSignal): Promise<void>;
   shareObject(bucket: string, key: string, expire: string, opts?: { upload?: boolean; contentType?: string }, signal?: AbortSignal): Promise<ShareLink>;
   clusterInfo(signal?: AbortSignal): Promise<ClusterInfo>;
-  startHeal(opts?: { bucket?: string; scanMode?: "normal" | "deep" }, signal?: AbortSignal): Promise<void>;
-  stopHeal(signal?: AbortSignal): Promise<void>;
-  listAccessUsers(signal?: AbortSignal): Promise<AccessUser[]>;
-  addAccessUser(accessKey: string, secretKey: string, signal?: AbortSignal): Promise<void>;
-  setAccessUserStatus(accessKey: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
-  removeAccessUser(accessKey: string, signal?: AbortSignal): Promise<void>;
-  attachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void>;
-  detachPolicy(policy: string, target: { user?: string; group?: string }, signal?: AbortSignal): Promise<void>;
-  listPolicies(signal?: AbortSignal): Promise<AccessPolicy[]>;
-  getPolicy(name: string, signal?: AbortSignal): Promise<PolicyDocument>;
-  createPolicy(name: string, document: string, signal?: AbortSignal): Promise<void>;
-  removePolicy(name: string, signal?: AbortSignal): Promise<void>;
-  listGroups(signal?: AbortSignal): Promise<AccessGroup[]>;
-  addGroup(name: string, members: string[], signal?: AbortSignal): Promise<void>;
-  setGroupStatus(name: string, enabled: boolean, signal?: AbortSignal): Promise<void>;
-  removeGroup(name: string, signal?: AbortSignal): Promise<void>;
-  addGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void>;
-  removeGroupMembers(name: string, members: string[], signal?: AbortSignal): Promise<void>;
   listAccessKeys(signal?: AbortSignal): Promise<AccessKeyEntry[]>;
   createAccessKey(opts: { accessKey?: string; secretKey?: string; name?: string; description?: string; expiry?: string }, signal?: AbortSignal): Promise<CreatedAccessKey>;
   removeAccessKey(accessKey: string, signal?: AbortSignal): Promise<void>;
@@ -165,22 +143,12 @@ export function normalizeStat(bucket: string, key: string, raw: Record<string, u
   };
 }
 
-const DEFAULT_POLICY_DOCS: Record<string, Record<string, unknown>> = {
-  consoleAdmin: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["admin:*", "s3:*"], Resource: ["arn:aws:s3:::*"] }] },
-  readwrite: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["s3:*"], Resource: ["arn:aws:s3:::*"] }] },
-  readonly: { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["s3:GetObject", "s3:ListBucket"], Resource: ["arn:aws:s3:::*"] }] },
-};
-
 /* Fixture-backed S3 backend for local development and tests. */
 export class FixtureStorageBackend implements StorageBackend {
   private buckets: BucketSummary[] = [];
   private objects = new Map<string, Map<string, { meta: ObjectEntry; content: Uint8Array; contentType: string; tags: Record<string, string> }>>();
   private lifecycle = new Map<string, LifecycleRule[]>();
   private cluster: ClusterInfo;
-  private users: AccessUser[];
-  private policies: AccessPolicy[];
-  private policyDocs = new Map<string, string>();
-  private groups: AccessGroup[];
   private keys: AccessKeyEntry[];
 
   constructor(private readonly dir: string) {
@@ -236,30 +204,8 @@ export class FixtureStorageBackend implements StorageBackend {
         { id: 0, cmdline: "/srv/s3", status: "active", availability: "online", usedBytes: 51539607552, totalBytes: 214748364800, decommissionStatus: "none", rebalanceStatus: "none" },
       ],
       scanner: { health: "healthy", enabled: true, freshness: "fresh", currentCycle: 12, activeScans: 0, queuedScans: 0 },
-      heal: { state: "idle", healing: false, itemsScanned: 0, itemsHealed: 0, itemsFailed: 0 },
       idpProviders: [{ name: "gate", type: "openid", enabled: true, endpoint: "https://gate.bresilla.com/oauth2/openid/silo" }],
     };
-    this.users = ((readJson("access.json") as Array<Partial<AccessUser>> | null) ?? []).map((u) => {
-      const policy = String(u.policy ?? "");
-      const policies = Array.isArray(u.policies) ? [...u.policies] : policy ? policy.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      return {
-        accessKey: String(u.accessKey ?? ""),
-        status: u.status === "disabled" ? "disabled" : "enabled",
-        policy: policies.join(", "),
-        policies,
-        groups: Array.isArray(u.groups) ? [...u.groups] : [],
-      };
-    });
-    this.policies = [
-      { name: "consoleAdmin", summary: "Full S3 and admin access" },
-      { name: "readwrite", summary: "Read and write objects across allowed buckets" },
-      { name: "readonly", summary: "Read-only object access" },
-    ];
-    for (const [k, v] of Object.entries(DEFAULT_POLICY_DOCS)) this.policyDocs.set(k, JSON.stringify(v, null, 2));
-    this.groups = [
-      { name: "silo_admins", status: "enabled", members: ["bresilla"], policy: "consoleAdmin", policies: ["consoleAdmin"] },
-      { name: "silo_users", status: "enabled", members: ["backup-reader"], policy: "readonly", policies: ["readonly"] },
-    ];
     this.keys = [
       { accessKey: "AKIA-BACKUP-01", parentUser: "backup-reader", kind: "service_account", name: "nightly-backup", description: "Backup runner", status: "enabled", expiration: null },
     ];
@@ -503,134 +449,6 @@ export class FixtureStorageBackend implements StorageBackend {
       buckets: buckets.length,
       objects: buckets.reduce((acc, b) => acc + (b.objects ?? 0), 0),
     };
-  }
-
-  async startHeal(): Promise<void> {
-    if (this.cluster.heal) {
-      this.cluster.heal = { ...this.cluster.heal, state: "running", healing: true };
-    }
-  }
-
-  async stopHeal(): Promise<void> {
-    if (this.cluster.heal) {
-      this.cluster.heal = { ...this.cluster.heal, state: "idle", healing: false };
-    }
-  }
-
-  async listAccessUsers(): Promise<AccessUser[]> {
-    return this.users.map((u) => ({ ...u, policies: [...u.policies], groups: [...u.groups] }));
-  }
-
-  async addAccessUser(accessKey: string, secretKey: string): Promise<void> {
-    if (!isValidIamName(accessKey.trim()) || !isValidSecretKey(secretKey)) {
-      throw new CliError("Access key and valid >=8 char secret required", 400, "invalid_input");
-    }
-    this.users.push({ accessKey: accessKey.trim(), status: "enabled", policy: "", policies: [], groups: [] });
-  }
-
-  async setAccessUserStatus(accessKey: string, enabled: boolean): Promise<void> {
-    const u = this.users.find((x) => x.accessKey === accessKey);
-    if (!u) throw new CliError(`User not found: ${accessKey}`, 404, "not_found");
-    u.status = enabled ? "enabled" : "disabled";
-  }
-
-  async removeAccessUser(accessKey: string): Promise<void> {
-    this.users = this.users.filter((x) => x.accessKey !== accessKey);
-  }
-
-  async attachPolicy(policy: string, target: { user?: string; group?: string }): Promise<void> {
-    if (!isValidIamName(policy)) throw new CliError("Invalid policy name", 400, "invalid_input");
-    if (target.user) {
-      const u = this.users.find((x) => x.accessKey === target.user);
-      if (!u) throw new CliError(`User not found: ${target.user}`, 404, "not_found");
-      if (!u.policies.includes(policy)) u.policies.push(policy);
-      u.policy = u.policies.join(", ");
-    } else if (target.group) {
-      const g = this.groups.find((x) => x.name === target.group);
-      if (!g) throw new CliError(`Group not found: ${target.group}`, 404, "not_found");
-      if (!g.policies.includes(policy)) g.policies.push(policy);
-      g.policy = g.policies.join(", ");
-    }
-  }
-
-  async detachPolicy(policy: string, target: { user?: string; group?: string }): Promise<void> {
-    if (target.user) {
-      const u = this.users.find((x) => x.accessKey === target.user);
-      if (u) {
-        u.policies = u.policies.filter((p) => p !== policy);
-        u.policy = u.policies.join(", ");
-      }
-    } else if (target.group) {
-      const g = this.groups.find((x) => x.name === target.group);
-      if (g) {
-        g.policies = g.policies.filter((p) => p !== policy);
-        g.policy = g.policies.join(", ");
-      }
-    }
-  }
-
-  async listPolicies(): Promise<AccessPolicy[]> {
-    return this.policies.map((p) => ({ ...p }));
-  }
-
-  async getPolicy(name: string): Promise<PolicyDocument> {
-    const doc = this.policyDocs.get(name);
-    if (!doc) throw new CliError(`Policy not found: ${name}`, 404, "not_found");
-    return { name, document: doc };
-  }
-
-  async createPolicy(name: string, document: string): Promise<void> {
-    if (!isValidIamName(name)) throw new CliError("Invalid policy name", 400, "invalid_input");
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(document);
-    } catch {
-      throw new CliError("Policy document must be valid JSON", 400, "invalid_input");
-    }
-    this.policyDocs.set(name, JSON.stringify(parsed, null, 2));
-    if (!this.policies.some((p) => p.name === name)) {
-      this.policies.push({ name, summary: "Custom IAM policy" });
-    }
-  }
-
-  async removePolicy(name: string): Promise<void> {
-    this.policies = this.policies.filter((p) => p.name !== name);
-    this.policyDocs.delete(name);
-  }
-
-  async listGroups(): Promise<AccessGroup[]> {
-    return this.groups.map((g) => ({ ...g, members: [...g.members], policies: [...g.policies] }));
-  }
-
-  async addGroup(name: string, members: string[]): Promise<void> {
-    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
-    if (this.groups.some((g) => g.name === name)) throw new CliError(`Group already exists: ${name}`, 409, "invalid_input");
-    this.groups.push({ name, status: "enabled", members: [...members], policy: "", policies: [] });
-  }
-
-  async setGroupStatus(name: string, enabled: boolean): Promise<void> {
-    const g = this.groups.find((x) => x.name === name);
-    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
-    g.status = enabled ? "enabled" : "disabled";
-  }
-
-  async removeGroup(name: string): Promise<void> {
-    this.groups = this.groups.filter((g) => g.name !== name);
-  }
-
-  async addGroupMembers(name: string, members: string[]): Promise<void> {
-    const g = this.groups.find((x) => x.name === name);
-    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
-    for (const m of members) if (m && !g.members.includes(m)) g.members.push(m);
-  }
-
-  async removeGroupMembers(name: string, members: string[]): Promise<void> {
-    if (!isValidIamName(name)) throw new CliError("Invalid group name", 400, "invalid_input");
-    const clean = members.map((m) => m.trim()).filter(Boolean);
-    for (const m of clean) if (!isValidIamName(m)) throw new CliError(`Invalid member name: ${m}`, 400, "invalid_input");
-    const g = this.groups.find((x) => x.name === name);
-    if (!g) throw new CliError(`Group not found: ${name}`, 404, "not_found");
-    g.members = g.members.filter((m) => !clean.includes(m));
   }
 
   async listAccessKeys(): Promise<AccessKeyEntry[]> {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { createCsrfManager, loadSiteUi, type BaseConfig } from "../../../lib";
-import { FixtureGateBackend } from "../src/backend";
-import { createGateApp } from "../src/server";
+import { FixtureWarpBackend } from "../src/backend";
+import { createWarpApp } from "../src/server";
 import { buildHostsExport, buildSshExport } from "../src/views";
 
 const fixturesDir = resolve(dirname(import.meta.path), "../fixtures");
@@ -25,9 +25,9 @@ function makeConfig(mode: "fixture" | "live" = "fixture"): BaseConfig {
 function makeApp(mode: "fixture" | "live" = "fixture") {
   const config = makeConfig(mode);
   const assets = loadSiteUi(config.siteUiDir);
-  const backend = new FixtureGateBackend(fixturesDir);
+  const backend = new FixtureWarpBackend(fixturesDir);
   const csrf = createCsrfManager("warp-ui", Buffer.alloc(32, 9));
-  return { config, backend, csrf, fetch: createGateApp({ config, assets, backend, csrf }) };
+  return { config, backend, csrf, fetch: createWarpApp({ config, assets, backend, csrf }) };
 }
 
 async function getSession(fetch: (req: Request) => Promise<Response>, path = "/") {

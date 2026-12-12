@@ -17,7 +17,7 @@ import {
   serveWebApp,
 } from "../../../lib";
 import type { CacheBackend } from "./backend";
-import { AtticServerBackend, FixtureCacheBackend } from "./backend";
+import { BankServerBackend, FixtureCacheBackend } from "./backend";
 import type { PathRetentionState } from "./types";
 import { CACHE_NAME_RE, PIN_NAME_RE, STORE_PATH_RE } from "./types";
 import {
@@ -368,7 +368,7 @@ if (import.meta.main) {
   const assets = loadSiteUi(config.siteUiDir);
   let backend: CacheBackend;
   if (config.mode === "live") {
-    const live = new AtticServerBackend({
+    backend = new BankServerBackend({
       dbPath: process.env.CACHE_DB || "/var/lib/atticd/server.db",
       uiDbPath: process.env.CACHE_UI_DB || "/var/lib/atticd/ui.db",
       pinsFile: process.env.CACHE_PINS_FILE || "/var/lib/atticd/pins.json",
@@ -377,8 +377,6 @@ if (import.meta.main) {
       gcCmd: process.env.CACHE_GC || "",
       pinToken: process.env.CACHE_PIN_TOKEN || "",
     });
-    live.startPinMirror();
-    backend = live;
   } else {
     backend = new FixtureCacheBackend(config.fixturesDir);
   }

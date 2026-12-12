@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "../../../lib";
 import { loadSiteUi } from "../../../lib";
-import { MurosHttpBackend, normalizeStatus, parseRunShow } from "../src/backend";
+import { CastHttpBackend, normalizeStatus, parseRunShow } from "../src/backend";
 import { renderBuildPage, stateOf } from "../src/views";
 
-describe("apps/build MurosHttpBackend", () => {
-  test("uses murosd loopback REST API with trusted-proxy admin sessions, CSRF, and log streaming", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "muros-http-test-"));
+describe("apps/cast CastHttpBackend", () => {
+  test("uses cast loopback REST API with trusted-proxy admin sessions, CSRF, and log streaming", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cast-http-test-"));
     const calls: { method: string; path: string; csrf: string | null; user: string | null; body: string }[] = [];
     let loggedOut = 0;
 
@@ -115,7 +115,7 @@ describe("apps/build MurosHttpBackend", () => {
 
     const secretsDir = join(dir, "secrets");
     try {
-      const backend = new MurosHttpBackend({
+      const backend = new CastHttpBackend({
         apiUrl: `http://127.0.0.1:${server.port}`,
         origin: "https://build.bresilla.com",
         secretsDir,
@@ -157,7 +157,7 @@ describe("apps/build MurosHttpBackend", () => {
 
       expect(() => backend.saveSecrets({ "../evil": "nope" })).toThrow(CliError);
 
-      const noActorBackend = new MurosHttpBackend({
+      const noActorBackend = new CastHttpBackend({
         apiUrl: `http://127.0.0.1:${server.port}`,
         origin: "https://build.bresilla.com",
       });
@@ -203,7 +203,7 @@ describe("apps/build MurosHttpBackend", () => {
     });
 
     try {
-      const backend = new MurosHttpBackend({
+      const backend = new CastHttpBackend({
         apiUrl: `http://127.0.0.1:${server.port}`,
         origin: "https://build.bresilla.com",
         streamMaxBytes: 128,

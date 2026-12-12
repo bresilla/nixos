@@ -46,14 +46,14 @@ function galleryBody(): string {
     items: [
       ["/", "Components", "overview", "", "", true],
       ["/icons", "Icons", "code", Object.keys(ICONS).length, "", false],
-      ["/service/git", "Service Shells", "globe", SERVICES.length, "", false],
+      ["/service/veco", "Service Shells", "globe", SERVICES.length, "", false],
     ],
   });
 
   const tiles = `<div class="grid">
-    ${tile("hive", [["disk", diskBar], ["containers", "10 running"], ["accent", pill("ok", "synced")]], diskState, { href: "/service/status" })}
-    ${tile("nest", [["pool", warnBar], ["snapshots", "hourly"], ["dump", pill("warn", "active")]], warnState, { href: "/service/cache" })}
-    ${tile("ci-builder", [["load", failBar], ["queue", "3 pending"], ["status", pill("fail", "busy")]], failState, { href: "/service/build" })}
+    ${tile("hive", [["disk", diskBar], ["containers", "8 running"], ["accent", pill("ok", "synced")]], diskState, { href: "/service/info" })}
+    ${tile("nest", [["pool", warnBar], ["snapshots", "hourly"], ["dump", pill("warn", "active")]], warnState, { href: "/service/bank" })}
+    ${tile("ci-builder", [["load", failBar], ["queue", "3 pending"], ["status", pill("fail", "busy")]], failState, { href: "/service/cast" })}
   </div>`;
 
   const toolbar = `<div class="tb">
@@ -64,8 +64,8 @@ function galleryBody(): string {
 
   const listBox = box(
     "Recent activity",
-    `<div class="it"><span class="ic">${icon("repo")}</span><div class="main"><a class="ttl" href="/service/git">bresilla/nixos</a><div class="sub">git.bresilla.com · updated 4m ago</div></div><div class="aside">${pill("ok", "passed")}</div></div>
-     <div class="it"><span class="ic">${icon("builds")}</span><div class="main"><a class="ttl" href="/service/build">Build #412</a><div class="sub">x86_64-linux · 1m 24s</div></div><div class="aside">${pill("warn", "running")}</div></div>`,
+    `<div class="it"><span class="ic">${icon("repo")}</span><div class="main"><a class="ttl" href="/service/veco">bresilla/nixos</a><div class="sub">veco.bresilla.com · updated 4m ago</div></div><div class="aside">${pill("ok", "passed")}</div></div>
+     <div class="it"><span class="ic">${icon("builds")}</span><div class="main"><a class="ttl" href="/service/cast">Build #412</a><div class="sub">x86_64-linux · 1m 24s</div></div><div class="aside">${pill("warn", "running")}</div></div>`,
     "history",
     '<span class="mute">2 items</span>',
     false,
@@ -82,7 +82,7 @@ function galleryBody(): string {
     "Interactive primitives",
     `<div class="fields">
       <label for="demo-select">Custom select</label>
-      <select id="demo-select"><option value="git">git.bresilla.com</option><option value="build">build.bresilla.com</option><option value="cache">cache.bresilla.com</option></select>
+      <select id="demo-select"><option value="veco">veco.bresilla.com</option><option value="cast">cast.bresilla.com</option><option value="bank">bank.bresilla.com</option></select>
       <label>Copy &amp; save</label>
       <div class="actions">
         <pre id="demo-cmd" style="flex:1">nix build .#nixosConfigurations.hive.config.system.build.toplevel</pre>
@@ -104,7 +104,7 @@ function iconsBody(): string {
     items: [
       ["/", "Components", "overview", "", "", false],
       ["/icons", "Icons", "code", Object.keys(ICONS).length, "", true],
-      ["/service/git", "Service Shells", "globe", SERVICES.length, "", false],
+      ["/service/veco", "Service Shells", "globe", SERVICES.length, "", false],
     ],
   });
   const cards = Object.keys(ICONS)
@@ -133,7 +133,7 @@ const server = Bun.serve({
     const nav = [
       ["gallery", "/", "Components"],
       ["icons", "/icons", "Icons"],
-      ["shells", "/service/git", "Shells"],
+      ["shells", "/service/veco", "Shells"],
     ] as const;
 
     if (url.pathname === "/icons") {

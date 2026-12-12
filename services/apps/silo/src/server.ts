@@ -21,7 +21,7 @@ import type { StorageBackend } from "./backend";
 import { FixtureStorageBackend } from "./backend";
 import { SiloBackend } from "./silo-backend";
 import type { AnonymousPolicy } from "./types";
-import { isValidBucket, isValidExpire, isValidIamName, isValidKey, isValidPrefix } from "./types";
+import { isValidBucket, isValidExpire, isValidKey, isValidPrefix } from "./types";
 import {
   layout,
   renderAccessPage,
@@ -30,7 +30,6 @@ import {
   renderBucketsPage,
   renderClusterPage,
   renderObjectPage,
-  renderPolicyDetailPage,
 } from "./views";
 
 const ADMINS_ONLY = "only storage admins on gate.bresilla.com may do that";
@@ -86,31 +85,25 @@ async function buildPreview(backend: StorageBackend, bucket: string, key: string
 }
 
 async function loadAccessSnapshot(backend: StorageBackend, signal?: AbortSignal) {
-  const warnings: string[] = [];
-  const capture = <T>(label: string, fallback: T) => (err: unknown): T => {
+  try {
+    const keys = await backend.listAccessKeys(signal);
+    return { keys, warning: null };
+  } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    warnings.push(`${label}: ${msg}`);
-    return fallback;
-  };
-  const [users, policies, groups, keys] = await Promise.all([
-    backend.listAccessUsers(signal).catch(capture("users", [])),
-    backend.listPolicies(signal).catch(capture("policies", [])),
-    backend.listGroups(signal).catch(capture("groups", [])),
-    backend.listAccessKeys(signal).catch(capture("access keys", [])),
-  ]);
-  return { users, policies, groups, keys, warning: warnings.length ? warnings.join(" · ") : null };
+    return { keys: [], warning: `access keys: ${msg}` };
+  }
 }
 
-/* Creates the HTTP handler for the standalone storage.bresilla.com web app. */
+/* Creates the HTTP handler for the standalone silo.bresilla.com web app. */
 export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promise<Response> {
   const csrf = deps.csrf ?? createCsrfManager("storage-ui");
 
   return createWebHandler(
     deps.config,
     async ({ req, url, identity, audit }) => {
-      const admin = isAdmin(identity, "silo_admin") || isAdmin(identity, "s3_admin") || isAdmin(identity, "consoleAdmin");
-      const canWrite = admin || hasRole(identity, "readwrite") || hasRole(identity, "s3_users");
-      const canRead = Boolean(identity.user) && (admin || canWrite || hasRole(identity, "readonly") || hasRole(identity, "s3_users"));
+      const admin = isAdmin(identity, "silo_admin") || isAdmin(identity, "consoleAdmin");
+      const canWrite = admin || hasRole(identity, "readwrite");
+      const canRead = Boolean(identity.user) && (admin || canWrite || hasRole(identity, "readonly"));
       const secure = (deps.origin ?? url.origin).startsWith("https:");
       const flash = url.searchParams.get("m") || "";
       const path = url.pathname;
@@ -194,15 +187,8 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
 
         if (parts[0] === "-" && parts[1] === "access") {
           if (!admin) return identity.user ? redirect("/", ADMINS_ONLY) : redirect(`/oauth2/start?rd=${encodeURIComponent(path)}`);
-          if (parts[2] === "policies" && parts.length === 4) {
-            const name = parts[3];
-            if (!isValidIamName(name)) return jsonResponse({ error: "invalid policy name" }, 400);
-            const doc = await deps.backend.getPolicy(name, req.signal);
-            return replyPage(renderPolicyDetailPage(deps.assets, doc, { user: identity.user, isAdmin: admin, here: path, flash }));
-          }
-          const tab = parts[2] === "policies" ? "policies" : parts[2] === "groups" ? "groups" : parts[2] === "keys" ? "keys" : "users";
           const snapshot = await loadAccessSnapshot(deps.backend, req.signal);
-          return replyPage(renderAccessPage(deps.assets, tab, snapshot, { user: identity.user, isAdmin: admin, here: path, flash }));
+          return replyPage(renderAccessPage(deps.assets, snapshot, { user: identity.user, isAdmin: admin, here: path, flash }));
         }
 
         if (parts[0] === "-" && parts[1] === "buckets" && parts.length >= 3) {
@@ -316,142 +302,36 @@ export function createStorageApp(deps: StorageAppDeps): (req: Request) => Promis
           return redirect(`/-/buckets/${encodeURIComponent(bucket)}`, `created bucket ${bucket}`);
         }
 
-        /* Cluster heal controls */
-        if (parts[0] === "-" && parts[1] === "cluster" && parts[2] === "heal" && parts.length === 4) {
+        /* Access key mutations */
+        if (parts[0] === "-" && parts[1] === "access" && parts[2] === "keys" && parts.length === 4) {
           if (!admin) return redirect("/", ADMINS_ONLY);
-          if (parts[3] === "start") {
-            const scanMode = form.scan_mode === "deep" ? "deep" : "normal";
-            await deps.backend.startHeal({ scanMode }, req.signal);
-            audit({ action: "cluster.heal_start", scanMode, actor: identity.user, outcome: "ok" });
-            return redirect("/-/cluster/ops", `started ${scanMode} heal`);
+          if (parts[3] === "create") {
+            const created = await deps.backend.createAccessKey(
+              {
+                accessKey: form.access_key,
+                secretKey: form.secret_key,
+                name: form.name,
+                description: form.description,
+                expiry: form.expiry,
+              },
+              req.signal,
+            );
+            audit({ action: "iam.key_create", resource: created.accessKey, actor: identity.user, outcome: "ok" });
+            const snapshot = await loadAccessSnapshot(deps.backend, req.signal);
+            return replyPage(
+              renderAccessPage(deps.assets, { ...snapshot, createdKey: created }, {
+                user: identity.user,
+                isAdmin: admin,
+                here: "/-/access",
+                flash: `created access key ${created.accessKey}`,
+              }),
+            );
           }
-          if (parts[3] === "stop") {
-            await deps.backend.stopHeal(req.signal);
-            audit({ action: "cluster.heal_stop", actor: identity.user, outcome: "ok" });
-            return redirect("/-/cluster/ops", "stopped heal");
-          }
-        }
-
-        /* Access & IAM mutations */
-        if (parts[0] === "-" && parts[1] === "access") {
-          if (!admin) return redirect("/", ADMINS_ONLY);
-
-          if (parts[2] === "users" && parts.length === 4) {
-            const action = parts[3];
+          if (parts[3] === "remove") {
             const accessKey = (form.access_key || "").trim();
-            if (action === "add") {
-              await deps.backend.addAccessUser(accessKey, form.secret_key || "", req.signal);
-              audit({ action: "iam.user_add", resource: accessKey, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access", `created user ${accessKey}`);
-            }
-            if (action === "toggle") {
-              await deps.backend.setAccessUserStatus(accessKey, form.enabled === "on", req.signal);
-              audit({ action: "iam.user_toggle", resource: accessKey, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access", `updated user ${accessKey}`);
-            }
-            if (action === "remove") {
-              await deps.backend.removeAccessUser(accessKey, req.signal);
-              audit({ action: "iam.user_remove", resource: accessKey, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access", `removed user ${accessKey}`);
-            }
-          }
-
-          if (parts[2] === "keys" && parts.length === 4) {
-            if (parts[3] === "create") {
-              const created = await deps.backend.createAccessKey(
-                {
-                  accessKey: form.access_key,
-                  secretKey: form.secret_key,
-                  name: form.name,
-                  description: form.description,
-                  expiry: form.expiry,
-                },
-                req.signal,
-              );
-              audit({ action: "iam.key_create", resource: created.accessKey, actor: identity.user, outcome: "ok" });
-              const snapshot = await loadAccessSnapshot(deps.backend, req.signal);
-              return replyPage(
-                renderAccessPage(deps.assets, "keys", { ...snapshot, createdKey: created }, {
-                  user: identity.user,
-                  isAdmin: admin,
-                  here: "/-/access/keys",
-                  flash: `created access key ${created.accessKey}`,
-                }),
-              );
-            }
-            if (parts[3] === "remove") {
-              const accessKey = (form.access_key || "").trim();
-              await deps.backend.removeAccessKey(accessKey, req.signal);
-              audit({ action: "iam.key_remove", resource: accessKey, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/keys", `removed access key ${accessKey}`);
-            }
-          }
-
-          if (parts[2] === "groups") {
-            const name = (form.name || "").trim();
-            if (parts.length === 4 && parts[3] === "add") {
-              const members = (form.members || "")
-                .split(",")
-                .map((m) => m.trim())
-                .filter(Boolean);
-              await deps.backend.addGroup(name, members, req.signal);
-              audit({ action: "iam.group_add", resource: name, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/groups", `created group ${name}`);
-            }
-            if (parts.length === 4 && parts[3] === "toggle") {
-              await deps.backend.setGroupStatus(name, form.enabled === "on", req.signal);
-              audit({ action: "iam.group_toggle", resource: name, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/groups", `updated group ${name}`);
-            }
-            if (parts.length === 4 && parts[3] === "remove") {
-              await deps.backend.removeGroup(name, req.signal);
-              audit({ action: "iam.group_remove", resource: name, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/groups", `removed group ${name}`);
-            }
-            if (parts.length === 5 && parts[3] === "members") {
-              const members = (form.members || "")
-                .split(",")
-                .map((m) => m.trim())
-                .filter(Boolean);
-              if (parts[4] === "add") {
-                await deps.backend.addGroupMembers(name, members, req.signal);
-                audit({ action: "iam.group_members_add", resource: name, actor: identity.user, outcome: "ok" });
-                return redirect("/-/access/groups", `added members to ${name}`);
-              }
-              if (parts[4] === "remove") {
-                await deps.backend.removeGroupMembers(name, members, req.signal);
-                audit({ action: "iam.group_members_remove", resource: name, actor: identity.user, outcome: "ok" });
-                return redirect("/-/access/groups", `removed members from ${name}`);
-              }
-            }
-          }
-
-          if (parts[2] === "policies" && parts.length === 4) {
-            const action = parts[3];
-            if (action === "create") {
-              const name = (form.name || "").trim();
-              await deps.backend.createPolicy(name, form.document || "", req.signal);
-              audit({ action: "iam.policy_create", resource: name, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/policies", `created policy ${name}`);
-            }
-            if (action === "remove") {
-              const name = (form.name || "").trim();
-              await deps.backend.removePolicy(name, req.signal);
-              audit({ action: "iam.policy_remove", resource: name, actor: identity.user, outcome: "ok" });
-              return redirect("/-/access/policies", `removed policy ${name}`);
-            }
-            if (action === "attach" || action === "detach") {
-              const policy = (form.policy || "").trim();
-              const user = (form.user || "").trim() || undefined;
-              const group = (form.group || "").trim() || undefined;
-              if (action === "attach") {
-                await deps.backend.attachPolicy(policy, { user, group }, req.signal);
-              } else {
-                await deps.backend.detachPolicy(policy, { user, group }, req.signal);
-              }
-              audit({ action: `iam.policy_${action}`, resource: `${policy}:${user || group || ""}`, actor: identity.user, outcome: "ok" });
-              return redirect(group ? "/-/access/groups" : "/-/access", `${action}ed policy ${policy}`);
-            }
+            await deps.backend.removeAccessKey(accessKey, req.signal);
+            audit({ action: "iam.key_remove", resource: accessKey, actor: identity.user, outcome: "ok" });
+            return redirect("/-/access", `removed access key ${accessKey}`);
           }
         }
 

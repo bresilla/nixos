@@ -1,4 +1,4 @@
-# This machine's state as one JSON file for status.bresilla.com. Arguments: the output
+# This machine's state as one JSON file for info.bresilla.com. Arguments: the output
 # file, then the parts to include. A part that fails is null; the page shows that.
 set -uo pipefail
 out=$1

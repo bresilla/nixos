@@ -32,14 +32,10 @@ describe("tokens and service catalog", () => {
     }
   });
 
-  test("renderSurfacesCss supports both --accent and --brand", () => {
-    const accentCss = renderSurfacesCss("--accent");
-    const brandCss = renderSurfacesCss("--brand");
+  test("renderSurfacesCss emits accent and tinted surface tokens", () => {
+    const accentCss = renderSurfacesCss();
     expect(accentCss).toContain("--accent: hsl(");
     expect(accentCss).toContain("--site-accent: var(--accent);");
-    expect(brandCss).toContain("--brand: hsl(");
-    expect(brandCss).toContain("--site-accent: var(--brand);");
-    expect(brandCss).not.toContain("--accent:");
   });
 });
 
@@ -87,7 +83,6 @@ describe("built Nix package outputs", () => {
     "services.json",
     "tokens.css",
     "surfaces.css",
-    "surfaces-brand.css",
     "palette.css",
     "header.css",
     "id-header.css",

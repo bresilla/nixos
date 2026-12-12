@@ -1,4 +1,4 @@
-{ bank, config, lib, pkgs, ... }:
+{ bank, servworks, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.bank;
@@ -33,6 +33,8 @@ in {
       bindMounts."/srv/bank" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
         imports = [ bank.nixosModules.bank ./. ];
+        services.bank.package = lib.mkIf (servworks.bank.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.bank.packages.${pkgs.stdenv.hostPlatform.system}.default;
         bresilla.services.bank = {
           url = "https://bank.bresilla.com";
           alias = "cache.bresilla.com";

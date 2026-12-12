@@ -12,6 +12,8 @@ in {
   config = lib.mkIf cfg.enable {
     bresilla.server.containers = [ "cast" ];
     bresilla.server.keep.cast = [
+      "/var/lib/nixos-containers/cast/var/lib/ci/builder_ed25519"
+      "/var/lib/nixos-containers/cast/var/lib/ci/builder_ed25519.pub"
       "/var/lib/nixos-containers/cast/var/lib/ci/secrets"
       "/var/lib/nixos-containers/cast/var/lib/cast-secrets"
     ];

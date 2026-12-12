@@ -73,11 +73,17 @@ in {
   config = {
     services.bank = {
       enable = true;
+      logFormat = "json";
       environmentFile = "/var/lib/bank.env";
+      credentials.revocation-webhook-secret = "/var/lib/revocation/secret";
       settings = {
         listen = "127.0.0.1:8081";
         database.url = "sqlite://${dir}/server.db?mode=rwc";
         storage = { type = "local"; path = storage; };
+        auth.token = {
+          jwks-url = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";
+          revocation-webhook-secret-file = "/run/credentials/bank.service/revocation-webhook-secret";
+        };
         chunking = {
           nar-size-threshold = 8388608;
           min-size = 262144;
@@ -137,6 +143,7 @@ in {
         User = "bank";
         Group = "bank";
         EnvironmentFile = "/var/lib/bank.env";
+        LoadCredential = [ "revocation-webhook-secret:/var/lib/revocation/secret" ];
         ReadWritePaths = [ dir storage ];
       };
       script = ''
@@ -209,7 +216,8 @@ in {
       };
       serviceConfig = {
         ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
-        LoadCredential = lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
+        LoadCredential = [ "revocation-webhook-secret:/var/lib/revocation/secret" ]
+          ++ lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
         EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bank.env" ];
         User = "bank";
         Group = "bank";

@@ -75,10 +75,17 @@ in {
       defaultBranch = "main";
       privateByDefault = false;
       pushToCreate = true;
+      credentials.revocation-webhook-secret = "/var/lib/revocation/secret";
       auth = {
         externalLogin = cfg.login != null;
         adminGroup = "veco_admin";
         trustedUnixSocket = true;
+        token = {
+          jwksUrl = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";
+          issuer = "https://gate.bresilla.com/";
+          audience = "veco";
+          revocationWebhookSecretFile = "/run/credentials/veco.service/revocation-webhook-secret";
+        };
       } // lib.optionalAttrs (cfg.login != null) {
         kanidmUrl = "https://${builtins.elemAt (lib.splitString "/" cfg.login.issuer) 2}";
       };
@@ -99,7 +106,14 @@ in {
       };
       ci = {
         castUrl = "https://cast.bresilla.com";
+        triggerFormat = "cast_v1";
         bankUrl = "https://bank.bresilla.com";
+      };
+      lfs = {
+        endpoint = "https://bank.bresilla.com";
+        cache = "lfs";
+        tokenExchangeUrl = "https://gate.bresilla.com/api/v1/auth/token-exchange";
+        tokenAudience = "bank";
       };
     };
 
@@ -107,7 +121,10 @@ in {
 
     systemd.services.veco = {
       path = [ pkgs.bash config.services.veco.package ];
-      environment.VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
+      environment = {
+        VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
+        VECO_LOG_FORMAT = "json";
+      };
       serviceConfig = lib.optionalAttrs cfg.mirror.enable {
         ExecStartPre = [
           "${pkgs.bash}/bin/bash -c '[ -s ${lib.escapeShellArg cfg.mirror.keyFile} ] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N \"\" -C veco@${cfg.domain} -f ${lib.escapeShellArg cfg.mirror.keyFile}'"

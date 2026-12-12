@@ -43,6 +43,10 @@ in {
       enable = true;
       user = "silo";
       group = "silo";
+      logFormat = "json";
+      lifecycleInterval = "1h";
+      jwksUrl = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";
+      revocationWebhookSecretFile = "/var/lib/revocation/secret";
       credentials = {
         token-hs512 = hs512File;
         s3-kek = kekFile;
@@ -59,7 +63,6 @@ in {
         auth = {
           token = {
             hs512-secret-file = "/run/credentials/silo.service/token-hs512";
-            issuer = "https://${cfg.domain}/";
             audience = "silo";
           };
           proxy = {
@@ -102,7 +105,11 @@ in {
         Group = "silo";
         StateDirectory = "silo";
         StateDirectoryMode = "0750";
-        LoadCredential = [ "token-hs512:${hs512File}" "s3-kek:${kekFile}" ];
+        LoadCredential = [
+          "token-hs512:${hs512File}"
+          "s3-kek:${kekFile}"
+          "revocation-webhook-secret:/var/lib/revocation/secret"
+        ];
         UMask = "0077";
       };
       path = [ pkgs.coreutils siloPkg ];

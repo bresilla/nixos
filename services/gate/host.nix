@@ -10,6 +10,15 @@ let
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "info" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
+  revocationTargets = [
+    { name = "veco"; domain = "veco.bresilla.com"; address = "10.231.0.2"; }
+    { name = "bank"; domain = "bank.bresilla.com"; address = "10.231.1.2"; }
+    { name = "cast"; domain = "cast.bresilla.com"; address = "10.231.2.2"; }
+    { name = "silo"; domain = "silo.bresilla.com"; address = "10.231.4.2"; }
+    { name = "warp"; domain = "warp.bresilla.com"; address = "10.231.5.2"; }
+  ];
+  activeRevocation = lib.filter (t: lib.elem t.name config.bresilla.server.containers) revocationTargets;
+  revocationNames = map (t: t.name) activeRevocation;
   sites = [
     { id = "gate"; name = "gate"; landing = "https://${domain}"; callbacks = [ "https://${domain}/_/auth/callback" ]; group = "gate"; container = "gate"; }
     { id = "warp"; name = "warp"; landing = "https://warp.bresilla.com"; callbacks = [ "https://warp.bresilla.com/oauth2/callback" ]; group = "warp"; container = "warp"; }
@@ -34,6 +43,7 @@ in {
     bresilla.server.containers = [ "gate" ];
     bresilla.server.keep.logins = [
       "/var/lib/oidc-secrets"
+      "/var/lib/revocation-secrets"
       "/var/lib/nixos-containers/gate/var/lib/gate-secrets"
     ];
     bresilla.server.keepTo.logins = "${mnt}/id/config";
@@ -53,6 +63,27 @@ in {
         install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "$d" "$d/containers"
         for c in ${lib.concatStringsSep " " activeOidc}; do
           install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "${root "$c"}"
+        done
+      '';
+    };
+
+    systemd.services.revocation-secrets = {
+      description = "Generate per-service HMAC secrets for Gate revocation webhooks";
+      before = [ "container@gate.service" ] ++ map (c: "container@${c}.service") revocationNames;
+      requiredBy = [ "container@gate.service" ] ++ map (c: "container@${c}.service") revocationNames;
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
+      path = [ pkgs.coreutils pkgs.openssl ];
+      script = ''
+        d=/var/lib/revocation-secrets
+        install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "$d"
+        for c in ${lib.concatStringsSep " " revocationNames}; do
+          install -d -m 0750 -o ${toString idBase} -g ${toString idBase} "$d/$c"
+          f="$d/$c/secret"
+          if [ ! -s "$f" ]; then
+            openssl rand -hex 32 > "$f"
+          fi
+          chown ${toString idBase}:${toString idBase} "$f"
+          chmod 0600 "$f"
         done
       '';
     };
@@ -97,7 +128,11 @@ in {
     ];
 
     containers = (lib.genAttrs activeOidc (c: {
-      bindMounts."/var/lib/oidc" = { hostPath = root c; isReadOnly = true; };
+      bindMounts = {
+        "/var/lib/oidc" = { hostPath = root c; isReadOnly = true; };
+      } // lib.optionalAttrs (lib.elem c revocationNames) {
+        "/var/lib/revocation" = { hostPath = "/var/lib/revocation-secrets/${c}"; isReadOnly = true; };
+      };
       config.networking.hosts.${address} = [ domain ];
     })) // {
       gate = {
@@ -106,10 +141,19 @@ in {
         privateNetwork = true;
         bindMounts."/var/lib/oidc" = { hostPath = root "gate"; isReadOnly = true; };
         bindMounts."/var/lib/oidc-out" = { hostPath = "/var/lib/oidc-secrets"; isReadOnly = false; };
+        bindMounts."/var/lib/revocation-secrets" = { hostPath = "/var/lib/revocation-secrets"; isReadOnly = true; };
         config = { lib, ... }: {
           imports = [ gate.nixosModules.gate ./. ];
           services.gate.package = lib.mkIf (servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
             servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          networking.hosts = builtins.listToAttrs (map (t: {
+            name = t.address;
+            value = [ t.domain ];
+          }) activeRevocation);
+          services.gate.revocationWebhooks = map (t: {
+            url = "https://${t.domain}/api/v1/internal/revocations";
+            secretFile = "/var/lib/revocation-secrets/${t.name}/secret";
+          }) activeRevocation;
           bresilla.services.gate = {
             inherit domain sites;
             admin = { name = "bresilla"; displayName = "Trim Bresilla"; mail = "trim.bresilla@gmail.com"; };

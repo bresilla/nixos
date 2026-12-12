@@ -89,6 +89,7 @@ in
       origin = "https://${cfg.domain}";
       issuer = "https://${cfg.domain}/";
       audience = "gate";
+      logFormat = "json";
       mldsa65SecretFile = mldsaKey;
       kanidm = {
         enable = true;

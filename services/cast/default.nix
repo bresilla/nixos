@@ -55,6 +55,7 @@ in {
         bank-token = "/var/lib/ci/secrets/bank-token";
         pin-token = "/var/lib/ci/secrets/pin-token";
         token-secret = "/var/lib/cast-secrets/token-secret";
+        revocation-webhook-secret = "/var/lib/revocation/secret";
       };
       settings = {
         listen = "127.0.0.1:8090";
@@ -83,11 +84,18 @@ in {
           bank-token-file = "/run/credentials/cast.service/bank-token";
           pin-token-file = "/run/credentials/cast.service/pin-token";
         };
-        auth.proxy = {
-          header = "X-Forwarded-Preferred-Username";
-          groups-header = "X-Forwarded-Groups";
-          trusted-proxies = [ "127.0.0.1" "::1" ];
-          admin-group = "admin";
+        auth = {
+          proxy = {
+            header = "X-Forwarded-Preferred-Username";
+            groups-header = "X-Forwarded-Groups";
+            trusted-proxies = [ "127.0.0.1" "::1" ];
+            admin-group = "admin";
+          };
+          token = {
+            jwks-url = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";
+            audience = "cast";
+            revocation-webhook-secret-file = "/run/credentials/cast.service/revocation-webhook-secret";
+          };
         };
         token.hs256-secret-file = "/run/credentials/cast.service/token-secret";
       };
@@ -95,6 +103,7 @@ in {
     systemd.services.cast = {
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
+      environment.CAST_LOG_FORMAT = "json";
     };
 
     systemd.tmpfiles.rules = [
@@ -219,6 +228,9 @@ in {
         handle @health {
           rewrite * /health
           reverse_proxy 127.0.0.1:8091
+        }
+        handle /api/v1/internal/revocations {
+          reverse_proxy 127.0.0.1:8090
         }
         handle {
           route {

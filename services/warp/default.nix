@@ -47,11 +47,20 @@ in {
       bind = "127.0.0.1:8080";
       internalBind = "127.0.0.1:9090";
       adminBind = "127.0.0.1:9091";
-      settings.auth.proxy = {
-        trusted-proxies = [ "127.0.0.1" "::1" ];
-        header = "X-Forwarded-Preferred-Username";
-        groups-header = "X-Forwarded-Groups";
-        admin-group = "admin";
+      credentials.revocation-webhook-secret = "/var/lib/revocation/secret";
+      settings.auth = {
+        proxy = {
+          trusted-proxies = [ "127.0.0.1" "::1" ];
+          header = "X-Forwarded-Preferred-Username";
+          groups-header = "X-Forwarded-Groups";
+          admin-group = "admin";
+        };
+        token = {
+          jwks-url = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";
+          issuer = "https://gate.bresilla.com/";
+          audience = "warp";
+          revocation-webhook-secret-file = "/run/credentials/warp.service/revocation-webhook-secret";
+        };
       };
     };
 
@@ -77,6 +86,7 @@ in {
     systemd.services.warp = {
       after = [ "warp-secrets.service" ];
       requires = [ "warp-secrets.service" ];
+      environment.WARP_LOG_FORMAT = "json";
     };
 
     systemd.services.warp-ui = {
@@ -149,6 +159,9 @@ in {
           reverse_proxy 127.0.0.1:8080
         }
         handle /api/v1/auth/* {
+          reverse_proxy 127.0.0.1:8080
+        }
+        handle /api/v1/internal/revocations {
           reverse_proxy 127.0.0.1:8080
         }
         handle /oauth2/* {

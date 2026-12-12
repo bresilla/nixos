@@ -201,14 +201,7 @@ in {
       enable = true;
       globalConfig = "auto_https disable_redirects";
       virtualHosts."${cfg.domain}:443".extraConfig = ''
-        ${if cfg.ca == null then "tls internal" else ''
-        tls {
-          issuer acme {
-            dir ${cfg.ca.directory}
-            trusted_roots ${cfg.ca.root}
-            disable_http_challenge
-          }
-        }''}
+        ${(import ../tls.nix { inherit pkgs; }).tlsBlock cfg.ca}
         ${responseHeaders}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username

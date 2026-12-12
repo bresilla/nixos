@@ -298,15 +298,7 @@ in {
           reverse_proxy 127.0.0.1:8081
         }
       '';
-      tlsBlock = if cfg.ca == null then "tls internal" else ''
-        tls {
-          issuer acme {
-            dir ${cfg.ca.directory}
-            trusted_roots ${cfg.ca.root}
-            disable_http_challenge
-          }
-        }
-      '';
+      tlsBlock = (import ../tls.nix { inherit pkgs; }).tlsBlock cfg.ca;
     in {
       enable = true;
       globalConfig = "auto_https disable_redirects";

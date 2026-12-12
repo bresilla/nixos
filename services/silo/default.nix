@@ -175,15 +175,7 @@ in {
     };
 
     services.caddy = let
-      tlsBlock = if cfg.ca == null then "tls internal" else ''
-        tls {
-          issuer acme {
-            dir ${cfg.ca.directory}
-            trusted_roots ${cfg.ca.root}
-            disable_http_challenge
-          }
-        }
-      '';
+      tlsBlock = (import ../tls.nix { inherit pkgs; }).tlsBlock cfg.ca;
       authBlock = ''
         forward_auth 127.0.0.1:8094 {
           uri /oauth2/auth

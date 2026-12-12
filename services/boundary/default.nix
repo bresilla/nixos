@@ -18,6 +18,9 @@ let
     info = { MemoryMax = "512M"; TasksMax = 256; };
   };
   names = lib.attrNames limits;
+  webContainers = lib.filter (n: n != "cert") names;
+  idBase = config.bresilla.server.idBase;
+  tls = import ../tls.nix { inherit pkgs; };
   # Containers that run their own Nix daemon, for CI: a persistent writable store
   # over their store view, kept across restarts so queued publications survive.
   ownNix = [ "cast" ];
@@ -215,14 +218,26 @@ in {
         options = [ "_netdev" "nofail" "noatime" ];
       }) config.bresilla.server.shares;
     networking.nat.externalInterface = lib.mkIf (config.bresilla.server.containers != [ ]) config.bresilla.server.uplink;
+    bresilla.server.keep.acme = [ "/var/lib/acme-secrets" ];
     # Capabilities no service inside needs, and no gaining privileges through setuid.
-    containers = lib.mapAttrs (name: _: {
-      privateUsers = config.bresilla.server.idBase;
+    containers = lib.mapAttrs (name: _: let
+      isWeb = lib.elem name webContainers;
+    in {
+      privateUsers = idBase;
+      bindMounts = lib.optionalAttrs isWeb {
+        "/var/lib/acme" = { hostPath = "/var/lib/acme-secrets"; isReadOnly = true; };
+      };
       # Nothing in a container hands its static nameservers to resolvconf.
       config = { config, ... }: {
         imports = lib.optional (lib.elem name ownNix) ownNixConfig;
         networking.resolvconf.extraConfig = "name_servers='${toString config.networking.nameservers}'";
         security.pki.certificateFiles = lib.optional (builtins.pathExists ../../shared/system/pki/bresilla-root.crt) ../../shared/system/pki/bresilla-root.crt;
+      } // lib.optionalAttrs isWeb {
+        services.caddy.package = tls.caddyPackage;
+        systemd.services.caddy = {
+          environment.CF_API_TOKEN = tls.dummyToken;
+          serviceConfig.EnvironmentFile = [ "-${tls.acmeEnvFile}" ];
+        };
       };
       extraFlags = [
         "--drop-capability=CAP_NET_RAW,CAP_MKNOD,CAP_AUDIT_CONTROL"
@@ -257,6 +272,16 @@ in {
         };
       };
     }) limits // {
+      acme-secrets = {
+        description = "Prepare ACME DNS-01 secret directory for web containers";
+        before = map (c: "container@${c}.service") webContainers;
+        requiredBy = map (c: "container@${c}.service") webContainers;
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        path = [ pkgs.coreutils ];
+        script = ''
+          install -d -m 0750 -o ${toString idBase} -g ${toString idBase} /var/lib/acme-secrets
+        '';
+      };
       # A switch skips containers that gave up after failing; a fixed config brings
       # them back. Store views of removed containers go.
       containers-up = {

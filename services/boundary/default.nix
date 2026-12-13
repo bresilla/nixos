@@ -21,6 +21,31 @@ let
   webContainers = lib.filter (n: n != "cert") names;
   idBase = config.bresilla.server.idBase;
   tls = import ../tls.nix { inherit pkgs; };
+  caddySandbox = {
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    PrivateDevices = true;
+    ProtectSystem = lib.mkForce "strict";
+    ProtectHome = true;
+    ProtectProc = "invisible";
+    ProtectClock = true;
+    ProtectHostname = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectKernelLogs = true;
+    ProtectControlGroups = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+    AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" "~@privileged" ];
+    UMask = "0077";
+  };
   # Containers that run their own Nix daemon, for CI: a persistent writable store
   # over their store view, kept across restarts so queued publications survive.
   ownNix = [ "cast" ];
@@ -236,7 +261,9 @@ in {
         services.caddy.package = tls.caddyPackage;
         systemd.services.caddy = {
           environment.CF_API_TOKEN = tls.dummyToken;
-          serviceConfig.EnvironmentFile = [ "-${tls.acmeEnvFile}" ];
+          serviceConfig = caddySandbox // {
+            EnvironmentFile = [ "-${tls.acmeEnvFile}" ];
+          };
         };
       };
       extraFlags = [

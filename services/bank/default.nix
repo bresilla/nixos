@@ -247,12 +247,6 @@ in {
       };
     };
 
-    systemd.services.caddy.serviceConfig = sandbox // {
-      ProtectSystem = lib.mkForce "strict";
-      CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
-      AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
-    };
-
     services.caddy = let
       domain = lib.removePrefix "https://" (lib.removeSuffix "/" cfg.url);
       strip = ''

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, silo, servworks, ... }:
+{ config, lib, pkgs, silo, halo, servworks, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.silo;
@@ -55,9 +55,11 @@ in {
       privateNetwork = true;
       bindMounts."/srv/s3" = { hostPath = "${mnt}/s3/data"; isReadOnly = false; };
       config = {
-        imports = [ silo.nixosModules.silo ./. ];
+        imports = [ silo.nixosModules.silo halo.nixosModules.halo ./. ];
         services.silo.package = lib.mkIf (servworks.silo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
           servworks.silo.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        services.halo.package = lib.mkIf (servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default;
         bresilla.services.silo = {
           inherit domain uid;
           login = {

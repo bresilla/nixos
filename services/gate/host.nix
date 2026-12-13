@@ -1,5 +1,5 @@
 # Host module for gate.bresilla.com (Servworks Gate identity provider & PQ JWS hub).
-{ config, gate, servworks, lib, pkgs, ... }:
+{ config, gate, halo, servworks, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.gate;
@@ -32,7 +32,7 @@ let
       callbacks = [ "https://silo.bresilla.com/oauth2/callback" ];
       group = "silo";
       container = "silo";
-      claimMaps.silo_policy = { silo_users = [ "readwrite" ]; silo_admins = [ "consoleAdmin" ]; };
+      claimMaps.silo_policy = { silo_users = [ "readwrite" ]; silo_admins = [ "consoleAdmin" "silo_admin" ]; };
     }
     { id = "info"; name = "info"; landing = "https://info.bresilla.com"; callbacks = [ "https://info.bresilla.com/oauth2/callback" ]; group = "info"; container = "info"; }
   ];
@@ -143,9 +143,11 @@ in {
         bindMounts."/var/lib/oidc-out" = { hostPath = "/var/lib/oidc-secrets"; isReadOnly = false; };
         bindMounts."/var/lib/revocation-secrets" = { hostPath = "/var/lib/revocation-secrets"; isReadOnly = true; };
         config = { lib, ... }: {
-          imports = [ gate.nixosModules.gate ./. ];
+          imports = [ gate.nixosModules.gate halo.nixosModules.halo ./. ];
           services.gate.package = lib.mkIf (servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
             servworks.gate.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          services.halo.package = lib.mkIf (servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+            servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default;
           networking.hosts = builtins.listToAttrs (map (t: {
             name = t.address;
             value = [ t.domain ];

@@ -46,6 +46,7 @@
     veco.url = "git+https://github.com/servworks/veco?shallow=1";
     silo.url = "git+https://github.com/servworks/silo?shallow=1";
     gate.url = "git+https://github.com/servworks/gate?shallow=1";
+    halo.url = "git+https://github.com/servworks/halo?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -100,6 +101,7 @@
           veco = inputs.veco;
           silo = inputs.silo;
           gate = inputs.gate;
+          halo = inputs.halo;
         };
       };
       profiles = lib.genAttrs roles (role: {

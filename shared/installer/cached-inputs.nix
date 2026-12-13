@@ -46,5 +46,5 @@ in {
     // { term = optionalTool "termworks" "term"; };
   paneworks = { morf = tool "paneworks" "morf"; eva = tool "paneworks" "eva"; };
   servworks = builtins.listToAttrs (map (name: { inherit name; value = tool "servworks" name; })
-    [ "bank" "cast" "gate" "silo" "veco" "warp" ]);
+    [ "bank" "cast" "gate" "halo" "silo" "veco" "warp" ]);
 }

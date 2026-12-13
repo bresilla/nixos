@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, halo, servworks, ... }:
 let
   cfg = config.bresilla.server.info;
   domain = "info.bresilla.com";
@@ -120,7 +120,9 @@ in {
       bindMounts.${reports} = { hostPath = reports; isReadOnly = true; };
       bindMounts."/var/lib/dump" = { hostPath = "/var/lib/dump"; isReadOnly = false; };
       config = {
-        imports = [ ./. ];
+        imports = [ halo.nixosModules.halo ./. ];
+        services.halo.package = lib.mkIf (servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default;
         bresilla.services.info = {
           inherit domain;
           login = {

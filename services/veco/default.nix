@@ -1,4 +1,4 @@
-# Container module for veco.bresilla.com: unified veco engine (Git + embedded Radicle + russh mirror) + Bun web UI.
+# Container module for veco.bresilla.com: unified veco engine (Git + embedded Radicle + russh mirror) + halo web UI.
 { config, lib, pkgs, ... }:
 
 let
@@ -6,11 +6,6 @@ let
   reposDir = "/srv/veco/repositories";
   vecoStateDir = "/var/lib/veco";
   vecoSocket = "${vecoStateDir}/veco.sock";
-  siteUi = import ../ui { inherit pkgs; };
-  gitWeb = import ../apps/veco/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
 in {
   options.bresilla.services.veco = {
     domain = lib.mkOption { type = lib.types.str; };
@@ -130,61 +125,30 @@ in {
       };
     };
 
-    systemd.services.veco-ui = {
-      description = "${cfg.domain} web UI";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" "veco.service" ];
-      wants = [ "network-online.target" "veco.service" ];
+    services.halo = {
+      enable = true;
+      app = "veco";
+      listen = "127.0.0.1:8096";
+      publicOrigin = "https://${cfg.domain}";
+      aliasOrigins = lib.optional (cfg.alias != null) "https://${cfg.alias}";
+      user = "git";
+      group = "git";
+      readWritePaths = [ vecoStateDir ];
+      oidcEnvFile = if cfg.login != null then cfg.login.proxyEnvFile else null;
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8096";
         VECO_SOCKET = vecoSocket;
-        VECO_STATE_DIR = vecoStateDir;
-        VECO_ADMIN_GROUP = "veco_admin";
-        GIT_DOMAIN = cfg.domain;
-        GIT_ORIGIN = "https://${cfg.domain}";
-        GIT_SSH_DOMAIN = cfg.domain;
-        GIT_CI_URL = "https://cast.bresilla.com";
-        RADICLE_ALIAS = cfg.radicle.alias;
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/veco-ui.service/oidc";
         OIDC_COOKIE_NAME = "_veco_login";
         OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
-      serviceConfig = {
-        ExecStart = "${gitWeb}/bin/bresilla-git-web";
-        LoadCredential = lib.optional (cfg.login != null) "oidc:${cfg.login.proxyEnvFile}";
-        Restart = "on-failure";
-        RestartSec = 3;
-        User = "git";
-        Group = "git";
-        ReadWritePaths = [ vecoStateDir ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0027";
-      };
+    };
+
+    systemd.services.halo = {
+      after = [ "veco.service" ];
+      wants = [ "veco.service" ];
     };
 
     services.caddy = let

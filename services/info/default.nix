@@ -1,11 +1,6 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.info;
-  siteUi = import ../ui { inherit pkgs; };
-  statusWeb = import ../apps/info/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
 in
 {
   options.bresilla.services.info = {
@@ -36,53 +31,24 @@ in
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
     networking.hosts = lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; };
 
-    systemd.services.status-ui = {
-      description = cfg.domain;
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
+    services.halo = {
+      enable = true;
+      app = "info";
+      listen = "127.0.0.1:8093";
+      publicOrigin = "https://${cfg.domain}";
+      user = "status";
+      group = "status";
+      readOnlyPaths = [ "/var/lib/status" ];
+      readWritePaths = [ "/var/lib/dump" ];
+      oidcEnvFile = cfg.login.envFile;
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8093";
-        STATUS_DATA = "/var/lib/status";
-        STATUS_DUMP = "/var/lib/dump";
-        STATUS_ORIGIN = "https://${cfg.domain}";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        HALO_STATUS_DATA_DIR = "/var/lib/status";
+        HALO_DUMP_DIR = "/var/lib/dump";
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/status-ui.service/oidc";
         OIDC_COOKIE_NAME = "_info_login";
         OIDC_GROUPS_CLAIM = "info_role";
-      };
-      serviceConfig = {
-        ExecStart = "${statusWeb}/bin/bresilla-status-web";
-        LoadCredential = [ "oidc:${cfg.login.envFile}" ];
-        Restart = "on-failure";
-        User = "status";
-        Group = "status";
-        ReadWritePaths = [ "/var/lib/dump" ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0077";
       };
     };
 
@@ -97,6 +63,13 @@ in
         request_header -X-Forwarded-Groups
         request_header -X-Forwarded-Email
         handle /oauth2/* {
+          reverse_proxy 127.0.0.1:8093
+        }
+        @health {
+          method GET HEAD
+          path /healthz /readyz
+        }
+        handle @health {
           reverse_proxy 127.0.0.1:8093
         }
         handle {

@@ -1,12 +1,8 @@
-# Container module for gate.bresilla.com: Servworks Gate + embedded Kanidm + Bun Gate UI.
+# Container module for gate.bresilla.com: Servworks Gate + embedded Kanidm + halo web UI.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.gate;
   siteUi = import ../ui { inherit pkgs; };
-  gateWeb = import ../apps/gate/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
   gatePkg = config.services.gate.package;
   secrets = "/var/lib/gate-secrets";
   mldsaKey = "${secrets}/token-mldsa65";
@@ -79,9 +75,6 @@ in
       (lib.mkIf (cfg.ca != null) { ${cfg.ca.address} = [ cfg.ca.name ]; })
     ];
 
-    users.users.gate-ui = { isSystemUser = true; group = "gate-ui"; };
-    users.groups.gate-ui = { };
-
     services.gate = {
       enable = true;
       listen = "127.0.0.1:8443";
@@ -138,12 +131,13 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "gate.service" ];
       requires = [ "gate.service" ];
-      before = [ "gate-ui.service" ];
+      before = [ "halo.service" ];
       environment.GATE_BOOTSTRAP_CONFIG = "${bootstrapJson}";
       path = [ pkgs.bun gatePkg pkgs.coreutils ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        LoadCredential = [ "token-mldsa65:${mldsaKey}" ];
         UMask = "0027";
       };
       script = ''
@@ -183,65 +177,32 @@ in
       '')
     ];
 
-    systemd.services.gate-ui = {
-      description = "${cfg.domain} web UI";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "gate.service" "gate-bootstrap.service" ];
-      wants = [ "gate.service" ];
-      requires = [ "gate-bootstrap.service" ];
+    services.halo = {
+      enable = true;
+      app = "gate";
+      listen = "127.0.0.1:4181";
+      publicOrigin = "https://${cfg.domain}";
+      oidcEnvFile = cfg.login.envFile;
+      tokenFile = "${secrets}/gate-token";
+      kanidmTokenFile = "${secrets}/kanidm-token";
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:4181";
+        GATE_URL = "http://127.0.0.1:8443";
         KANIDM_URL = "https://127.0.0.1:18443";
-        KANIDM_PUBLIC_ORIGIN = "https://${cfg.domain}";
-        KANIDM_NAME = "idm_admin";
-        KANIDM_PASSWORD_FILE = "/run/credentials/gate-ui.service/idm_admin";
-        KANIDM_SYSADMIN_NAME = "admin";
-        KANIDM_SYSADMIN_PASSWORD_FILE = "/run/credentials/gate-ui.service/admin";
-        KANIDM_ACCEPT_INVALID_CERTS = "true";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        KANIDM_INSECURE_TLS = "true";
         OIDC_ISSUER = "https://${cfg.domain}/oauth2/openid/${cfg.login.client}";
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/_/auth/callback";
-        OIDC_ENV_FILE = "/run/credentials/gate-ui.service/oidc";
         OIDC_PREFIX = "/_/auth";
         OIDC_COOKIE_NAME = "_gate_login";
         OIDC_GROUPS_CLAIM = "gate_role";
         OIDC_SESSION_TTL_SEC = "43200";
       };
-      serviceConfig = {
-        ExecStart = "${gateWeb}/bin/bresilla-id-web";
-        Restart = "on-failure";
-        RestartSec = 3;
-        User = "gate-ui";
-        Group = "gate-ui";
-        LoadCredential = [
-          "idm_admin:${secrets}/idm_admin"
-          "admin:${secrets}/admin"
-          "oidc:${cfg.login.envFile}"
-        ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0077";
-      };
+    };
+
+    systemd.services.halo = {
+      after = [ "gate.service" "gate-bootstrap.service" ];
+      wants = [ "gate.service" ];
+      requires = [ "gate-bootstrap.service" ];
     };
 
     services.caddy = {

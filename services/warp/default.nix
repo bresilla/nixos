@@ -1,15 +1,11 @@
-# Container module for warp.bresilla.com: Servworks Warp control plane + Bun web UI.
+# Container module for warp.bresilla.com: Servworks Warp control plane + halo web UI.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.warp;
-  siteUi = import ../ui { inherit pkgs; };
-  warpWeb = import ../apps/warp/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
   warpPkg = config.services.warp.package;
   secretsDir = "/var/lib/warp-secrets";
   envFile = "${secretsDir}/server.env";
+  serviceSecretFile = "${secretsDir}/service-secret";
   dbUrl = "sqlite:///var/lib/warp/warp.db?mode=rwc";
 in {
   options.bresilla.services.warp = {
@@ -66,9 +62,9 @@ in {
 
     systemd.services.warp-secrets = {
       description = "Generate Warp control-plane runtime secrets";
-      before = [ "warp.service" "warp-ui.service" ];
-      requiredBy = [ "warp.service" "warp-ui.service" ];
-      path = [ pkgs.coreutils pkgs.gnugrep pkgs.openssl ];
+      before = [ "warp.service" "halo.service" ];
+      requiredBy = [ "warp.service" "halo.service" ];
+      path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.openssl ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
       script = ''
         install -d -m 0750 -o root -g warp ${secretsDir}
@@ -80,6 +76,10 @@ in {
         done
         chown root:warp ${envFile}
         chmod 0640 ${envFile}
+        sed -n 's/^WARP_SERVICE_SECRET=//p' ${envFile} | head -n1 > ${serviceSecretFile}.tmp
+        chown root:warp ${serviceSecretFile}.tmp
+        chmod 0640 ${serviceSecretFile}.tmp
+        mv -f ${serviceSecretFile}.tmp ${serviceSecretFile}
       '';
     };
 
@@ -89,60 +89,37 @@ in {
       environment.WARP_LOG_FORMAT = "json";
     };
 
-    systemd.services.warp-ui = {
-      description = "${cfg.domain} web UI";
-      after = [ "warp-migrate.service" "warp-secrets.service" ];
-      requires = [ "warp-migrate.service" "warp-secrets.service" ];
-      wants = [ "warp.service" ];
-      wantedBy = [ "multi-user.target" ];
+    services.halo = {
+      enable = true;
+      app = "warp";
+      listen = "127.0.0.1:8097";
+      publicOrigin = "https://${cfg.domain}";
+      user = "warp";
+      group = "warp";
+      readWritePaths = [ "/var/lib/warp" ];
+      environmentFiles = [ envFile ];
+      oidcEnvFile = cfg.login.envFile;
+      warpServiceSecretFile = serviceSecretFile;
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8097";
+        WARP_CONTROL_URL = "http://127.0.0.1:8080";
+        WARP_ADMIN_URL = "http://127.0.0.1:9091";
         WARP_BIN = "${warpPkg}/bin/warp";
         DATABASE_URL = dbUrl;
-        CONTROL_PLANE_URL = "https://${cfg.domain}";
+        WARP_SQLITE_PATH = "/var/lib/warp/warp.db";
         WARP_EDGE_DOMAIN = cfg.edgeDomain;
-        HOME = "/tmp";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/warp-ui.service/oidc";
         OIDC_COOKIE_NAME = "_warp_login";
         OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
         OIDC_SESSION_TTL_SEC = "43200";
       };
-      serviceConfig = {
-        ExecStart = "${warpWeb}/bin/bresilla-warp-web";
-        EnvironmentFile = [ envFile ];
-        LoadCredential = [ "oidc:${cfg.login.envFile}" ];
-        Restart = "on-failure";
-        User = "warp";
-        Group = "warp";
-        ReadWritePaths = [ "/var/lib/warp" ];
-        LimitCORE = 0;
-        UMask = "0077";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-      };
+    };
+
+    systemd.services.halo = {
+      after = [ "warp-migrate.service" "warp-secrets.service" ];
+      requires = [ "warp-migrate.service" "warp-secrets.service" ];
+      wants = [ "warp.service" ];
     };
 
     services.caddy = {
@@ -162,6 +139,9 @@ in {
           reverse_proxy 127.0.0.1:8080
         }
         handle /api/v1/internal/revocations {
+          reverse_proxy 127.0.0.1:8080
+        }
+        handle /readyz {
           reverse_proxy 127.0.0.1:8080
         }
         handle /oauth2/* {

@@ -1,12 +1,7 @@
-# Container module for silo.bresilla.com: silo + Bun storage UI.
+# Container module for silo.bresilla.com: silo + halo storage UI.
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.silo;
-  siteUi = import ../ui { inherit pkgs; };
-  storageWeb = import ../apps/silo/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
   secretsDir = "/var/lib/silo-secrets";
   hs512File = "${secretsDir}/token-hs512";
   kekFile = "${secretsDir}/s3-kek";
@@ -36,8 +31,6 @@ in {
   config = {
     users.users.silo.uid = cfg.uid;
     users.groups.silo.gid = cfg.uid;
-    users.users.silo-ui = { isSystemUser = true; group = "silo-ui"; };
-    users.groups.silo-ui = { };
 
     services.silo = {
       enable = true;
@@ -96,8 +89,8 @@ in {
       description = "Provision silo admin token for storage-ui";
       after = [ "silo-secrets.service" ];
       requires = [ "silo-secrets.service" ];
-      before = [ "silo.service" "silo-ui.service" ];
-      requiredBy = [ "silo-ui.service" ];
+      before = [ "silo.service" "halo.service" ];
+      requiredBy = [ "halo.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -129,56 +122,29 @@ in {
       requires = [ "silo-secrets.service" ];
     };
 
-    systemd.services.silo-ui = {
-      description = "${cfg.domain} web UI";
-      after = [ "silo.service" "silo-ui-token.service" ];
-      wants = [ "silo.service" ];
-      wantedBy = [ "multi-user.target" ];
+    services.halo = {
+      enable = true;
+      app = "silo";
+      listen = "127.0.0.1:8094";
+      publicOrigin = "https://${cfg.domain}";
+      oidcEnvFile = cfg.login.envFile;
+      tokenFile = uiTokenFile;
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8094";
-        STORAGE_ORIGIN = "https://${cfg.domain}";
         SILO_S3_URL = "http://127.0.0.1:9000";
         SILO_CONTROL_URL = "http://127.0.0.1:9001";
-        SILO_TOKEN_FILE = "/run/credentials/silo-ui.service/silo-token";
-        SILO_IDP_ENDPOINT = cfg.login.issuer;
-        HOME = "/tmp";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        SILO_PUBLIC_S3_URL = "https://${cfg.domain}";
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/silo-ui.service/oidc";
         OIDC_COOKIE_NAME = "_silo_login";
         OIDC_GROUPS_CLAIM = cfg.login.policyClaim;
       };
-      serviceConfig = {
-        ExecStart = "${storageWeb}/bin/bresilla-storage-web";
-        LoadCredential = [ "silo-token:${uiTokenFile}" "oidc:${cfg.login.envFile}" ];
-        Restart = "on-failure";
-        User = "silo-ui";
-        Group = "silo-ui";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0077";
-      };
+    };
+
+    systemd.services.halo = {
+      after = [ "silo.service" "silo-ui-token.service" ];
+      wants = [ "silo.service" ];
+      requires = [ "silo-ui-token.service" ];
     };
 
     services.caddy = let
@@ -222,7 +188,7 @@ in {
           reverse_proxy 127.0.0.1:9001
         }
         @ui {
-          path / /-* /favicon.svg
+          path / /-* /assets/* /bff/* /favicon.svg
           not header Authorization *
           not query X-Amz-Signature=*
           not query Signature=*

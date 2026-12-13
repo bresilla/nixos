@@ -341,6 +341,52 @@ async function main(): Promise<void> {
     console.error("gate-bootstrap: oidc-out prune warning:", err instanceof Error ? err.message : String(err));
   }
 
+  // Provision long-lived Gate PQ token and Kanidm service-account API token for halo.
+  const gateTokenPath = join(cfg.secretsDir, "gate-token");
+  if (!readTrimmed(gateTokenPath)) {
+    const res = Bun.spawnSync(
+      [cfg.gateBin, "-f", cfg.gateConfig, "admin", "token", "create", "--sub", "halo-ui", "--admin", "--aud", "gate", "--ttl", "3650d", "--name", "halo-ui"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    if (res.exitCode !== 0) {
+      throw new Error(`gate admin token create failed: ${res.stderr.toString().trim()}`);
+    }
+    const tok = res.stdout.toString().trim();
+    if (!tok) throw new Error("gate admin token create returned empty token");
+    writeAtomic(gateTokenPath, `${tok}\n`, 0o600);
+  }
+
+  const kanidmTokenPath = join(cfg.secretsDir, "kanidm-token");
+  if (!readTrimmed(kanidmTokenPath)) {
+    await api(
+      cfg.gateUrl,
+      idmToken,
+      "POST",
+      "/v1/service_account",
+      { attrs: { name: ["halo_ui"], displayname: ["Halo UI"] } },
+      [200, 201, 400, 409],
+    );
+    await api(
+      cfg.gateUrl,
+      idmToken,
+      "POST",
+      "/v1/group/idm_admins/_attr/member",
+      ["halo_ui"],
+      [200, 201, 204, 400, 409],
+    );
+    const tokRes = await api(
+      cfg.gateUrl,
+      idmToken,
+      "POST",
+      "/v1/service_account/halo_ui/_api_token",
+      { label: "halo-ui", expiry: null, read_write: true },
+      [200, 201],
+    );
+    const kanidmTok = typeof tokRes.data === "string" ? tokRes.data.trim() : "";
+    if (!kanidmTok) throw new Error("failed to mint Kanidm service account API token for halo_ui");
+    writeAtomic(kanidmTokenPath, `${kanidmTok}\n`, 0o600);
+  }
+
   console.log(
     `gate-bootstrap: provisioned ${cfg.sites.length} OAuth2 clients on ${cfg.domain}` +
       (prunedClients.length ? ` (pruned clients: ${prunedClients.join(", ")})` : "") +

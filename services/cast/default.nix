@@ -50,6 +50,7 @@ in {
 
     services.cast = {
       enable = true;
+      logFormat = "json";
       credentials = {
         builder-key = "/var/lib/ci/builder_ed25519";
         bank-token = "/var/lib/ci/secrets/bank-token";
@@ -103,7 +104,6 @@ in {
     systemd.services.cast = {
       after = [ "builder-key.service" ];
       requires = [ "builder-key.service" ];
-      environment.CAST_LOG_FORMAT = "json";
     };
 
     systemd.tmpfiles.rules = [
@@ -242,7 +242,7 @@ in {
                 }
               }
             ''}
-            @backend path /api/* /auth/* /health /badge/*
+            @backend path /api/* /auth/* /health /healthz /readyz /badge/*
             handle @backend {
               reverse_proxy 127.0.0.1:8090 {
                 flush_interval -1

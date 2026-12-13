@@ -278,7 +278,7 @@ in
         handle @health {
           reverse_proxy 127.0.0.1:4181
         }
-        @gate path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /pkg/* /status /api/v1/* /readyz /metrics /manifest.webmanifest /robots.txt
+        @gate path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /portal /portal/* /pkg/* /status /api/v1/* /healthz /readyz /metrics /manifest.webmanifest /robots.txt
         handle @gate {
           reverse_proxy 127.0.0.1:8443
         }

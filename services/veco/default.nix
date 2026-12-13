@@ -63,6 +63,7 @@ in {
 
     services.veco = {
       enable = true;
+      logFormat = "json";
       user = "git";
       group = "git";
       sshUser = "git";
@@ -121,10 +122,7 @@ in {
 
     systemd.services.veco = {
       path = [ pkgs.bash config.services.veco.package ];
-      environment = {
-        VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
-        VECO_LOG_FORMAT = "json";
-      };
+      environment.VECO_HOOK_BIN = "/run/current-system/sw/bin/veco";
       serviceConfig = lib.optionalAttrs cfg.mirror.enable {
         ExecStartPre = [
           "${pkgs.bash}/bin/bash -c '[ -s ${lib.escapeShellArg cfg.mirror.keyFile} ] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N \"\" -C veco@${cfg.domain} -f ${lib.escapeShellArg cfg.mirror.keyFile}'"
@@ -208,11 +206,11 @@ in {
         handle @health {
           reverse_proxy 127.0.0.1:8096
         }
-        @vecoApi path /api/v1/* /metrics
+        @vecoApi path /api/v1/* /healthz /readyz /metrics
         handle @vecoApi {
           reverse_proxy 127.0.0.1:3000
         }
-        @gitHttp path */info/refs */git-upload-pack */git-receive-pack *.git/HEAD *.git/objects/*
+        @gitHttp path */info/refs */info/lfs/* */git-upload-pack */git-receive-pack *.git/HEAD *.git/objects/*
         handle @gitHttp {
           reverse_proxy 127.0.0.1:3000
         }

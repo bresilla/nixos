@@ -363,8 +363,24 @@ async function main(): Promise<void> {
       idmToken,
       "POST",
       "/v1/service_account",
-      { attrs: { name: ["halo_ui"], displayname: ["Halo UI"] } },
+      { attrs: { name: ["halo_ui"], displayname: ["Halo UI"], entry_managed_by: ["idm_admins"] } },
       [200, 201, 400, 409],
+    );
+    await api(
+      cfg.gateUrl,
+      adminToken,
+      "PUT",
+      "/v1/service_account/halo_ui/_attr/entry_managed_by",
+      ["idm_admins"],
+      [200, 201, 204, 403],
+    );
+    await api(
+      cfg.gateUrl,
+      idmToken,
+      "PUT",
+      "/v1/service_account/halo_ui/_attr/entry_managed_by",
+      ["idm_admins"],
+      [200, 201, 204, 403],
     );
     await api(
       cfg.gateUrl,

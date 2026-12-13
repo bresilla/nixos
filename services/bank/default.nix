@@ -1,23 +1,15 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.bank;
-  siteUi = import ../ui { inherit pkgs; };
-  cacheWeb = import ../apps/bank/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
-  };
+  bankPkg = config.services.bank.package;
   dir = "/var/lib/atticd";
   storage = "/srv/bank/storage";
+  bankConfig = builtins.head (builtins.match ".* -f ([^ ]+).*" config.systemd.services.bank.serviceConfig.ExecStart);
   gcOnce = let
     cmd = builtins.replaceStrings [ "--mode ${config.services.bank.mode}" ]
       [ "--mode garbage-collector-once" ] config.systemd.services.bank.serviceConfig.ExecStart;
   in assert lib.assertMsg (lib.hasInfix "garbage-collector-once" cmd)
     "bank-gc: could not derive garbage-collection command from bank ExecStart"; cmd;
-  bankadm = let
-    cmd = builtins.replaceStrings [ "/bin/bank serve " "--mode ${config.services.bank.mode}" ]
-      [ "/bin/bank admin " "" ] config.systemd.services.bank.serviceConfig.ExecStart;
-  in assert lib.assertMsg (lib.hasInfix "/bin/bank admin -f " cmd)
-    "cache-ui: could not derive bank admin command from bank ExecStart"; cmd;
   sandbox = {
     NoNewPrivileges = true;
     PrivateTmp = true;
@@ -188,62 +180,72 @@ in {
       '';
     };
 
-    systemd.services.bank-ui = {
-      description = "${cfg.url} web UI";
+    systemd.services.bank-ui-token = {
+      description = "Provision long-lived Bank admin token for halo";
       wantedBy = [ "multi-user.target" ];
       after = [ "bank.service" ];
-      unitConfig.RequiresMountsFor = [ storage ];
+      requires = [ "bank.service" ];
+      before = [ "halo.service" ];
+      serviceConfig = sandbox // {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = "bank";
+        Group = "bank";
+        EnvironmentFile = "/var/lib/bank.env";
+        LoadCredential = [ "revocation-webhook-secret:/var/lib/revocation/secret" ];
+        ReadWritePaths = [ dir ];
+      };
+      path = [ bankPkg pkgs.coreutils ];
+      script = ''
+        if [ ! -s ${dir}/ui-token ]; then
+          tok=$(bank admin -f ${bankConfig} make-token \
+            --sub halo-ui --validity 3650d --admin \
+            --pull '*' --push '*' --delete '*' \
+            --create-cache '*' --configure-cache '*' \
+            --configure-cache-retention '*' --destroy-cache '*')
+          tmp=${dir}/ui-token.tmp
+          printf '%s\n' "$tok" > "$tmp"
+          chmod 0600 "$tmp"
+          mv -f "$tmp" ${dir}/ui-token
+        fi
+      '';
+    };
+
+    services.halo = {
+      enable = true;
+      app = "bank";
+      listen = "127.0.0.1:8082";
+      user = "bank";
+      group = "bank";
+      publicOrigin = cfg.url;
+      aliasOrigins = lib.optional (cfg.alias != null) "https://${cfg.alias}";
+      oidcEnvFile = lib.mkIf (cfg.login != null) cfg.login.envFile;
+      tokenFile = "${dir}/ui-token";
+      environmentFiles = [ "-/var/lib/cache-ui.env" "/var/lib/bank.env" ];
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8082";
-        CACHE_DB = "${dir}/server.db";
-        CACHE_UI_DB = "${dir}/ui.db";
-        CACHE_PINS_FILE = "${dir}/pins.json";
-        CACHE_URL = cfg.url;
-        CACHE_ORIGIN = cfg.url;
-        CACHE_API = "http://127.0.0.1:8081";
-        CACHE_ATTICADM = bankadm;
-        CACHE_GC = gcOnce;
-        HOME = "/tmp";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        BANK_URL = "http://127.0.0.1:8081";
+        BANK_DB_PATH = "${dir}/server.db";
+        BANK_PINS_JSON = "${dir}/pins.json";
+        BANK_PINS_DB = "${dir}/ui.db";
+        BANK_BIN = "${bankPkg}/bin/bank";
+        BANK_CONFIG = bankConfig;
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "${cfg.url}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/bank-ui.service/oidc";
         OIDC_COOKIE_NAME = "_bank_login";
         OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
+    };
+
+    systemd.services.halo = {
+      after = [ "bank.service" "bank-ui-token.service" ];
+      wants = [ "bank.service" ];
+      requires = [ "bank-ui-token.service" ];
+      unitConfig.RequiresMountsFor = [ storage ];
       serviceConfig = {
-        ExecStart = "${cacheWeb}/bin/bresilla-cache-web";
-        LoadCredential = [ "revocation-webhook-secret:/var/lib/revocation/secret" ]
-          ++ lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
-        EnvironmentFile = [ "-/var/lib/cache-ui.env" "/var/lib/bank.env" ];
-        User = "bank";
-        Group = "bank";
-        Restart = "on-failure";
+        LoadCredential = [ "revocation-webhook-secret:/var/lib/revocation/secret" ];
         ReadWritePaths = [ dir storage ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0077";
       };
     };
 
@@ -281,7 +283,7 @@ in {
           reverse_proxy 127.0.0.1:8082
         }
         @page {
-          path / /-/*
+          path / /-/* /assets/* /bff/* /caches /caches/* /pins /pins/* /tokens /tokens/* /artifacts /artifacts/* /ssh /ssh/*
           not path /-/pins /-/pins/*
         }
         handle @page {

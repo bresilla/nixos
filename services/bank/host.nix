@@ -1,4 +1,4 @@
-{ bank, servworks, config, lib, pkgs, ... }:
+{ bank, halo, servworks, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.bank;
@@ -32,9 +32,11 @@ in {
       privateNetwork = true;
       bindMounts."/srv/bank" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
       config = {
-        imports = [ bank.nixosModules.bank ./. ];
+        imports = [ bank.nixosModules.bank halo.nixosModules.halo ./. ];
         services.bank.package = lib.mkIf (servworks.bank.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
           servworks.bank.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        services.halo.package = lib.mkIf (servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default;
         bresilla.services.bank = {
           url = "https://bank.bresilla.com";
           alias = "cache.bresilla.com";

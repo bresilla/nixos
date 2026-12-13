@@ -1,4 +1,4 @@
-{ cast, servworks, config, lib, pkgs, ... }:
+{ cast, halo, servworks, config, lib, pkgs, ... }:
 let
   mnt = config.bresilla.server.storage.mount;
   cfg = config.bresilla.server.cast;
@@ -33,7 +33,7 @@ in {
         root=/var/lib/nixos-containers/cast/var/lib
         dst=${mnt}/build/data/$(date -u +%F)
         install -d -m 0700 "$dst"
-        for db in "$root"/cast/*.db "$root"/cast-ui/*.db; do
+        for db in "$root"/cast/*.db; do
           [ -f "$db" ] && [ ! -L "$db" ] || continue
           out="$dst/$(basename "$(dirname "$db")")-$(basename "$db")"
           u=$(stat -c %u "$db")
@@ -58,9 +58,11 @@ in {
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
       config = {
-        imports = [ cast.nixosModules.cast ./. ];
+        imports = [ cast.nixosModules.cast halo.nixosModules.halo ./. ];
         services.cast.package = lib.mkIf (servworks.cast.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
           servworks.cast.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        services.halo.package = lib.mkIf (servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)
+          servworks.halo.packages.${pkgs.stdenv.hostPlatform.system}.default;
         networking.hosts = {
           "10.231.0.2" = [ "veco.bresilla.com" "git.bresilla.com" ];
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];

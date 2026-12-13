@@ -2,10 +2,10 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.bresilla.services.gate;
-  siteUi = import ../ui { inherit pkgs; };
   gatePkg = config.services.gate.package;
   secrets = "/var/lib/gate-secrets";
   mldsaKey = "${secrets}/token-mldsa65";
+  logoSvg = ../../configs/assets/bresilla.svg;
   bootstrapJson = pkgs.writeText "gate-bootstrap.json" (builtins.toJSON {
     gateUrl = "http://127.0.0.1:8443";
     inherit (cfg) domain displayName admin;
@@ -17,14 +17,14 @@ let
   });
   theme = pkgs.runCommand "id-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
     mkdir -p $out
-    cat ${siteUi}/tokens.css ${siteUi}/surfaces.css ${siteUi}/id-header.css ${./override.css} > $out/override.css
-    logo=$(sed '1{/^<?xml/d}' ${siteUi}/logo.svg \
+    cat ${./theme/tokens.css} ${./theme/surfaces.css} ${./theme/id-header.css} ${./override.css} > $out/override.css
+    logo=$(sed '1{/^<?xml/d}' ${logoSvg} \
       | sed -E 's/fill="#[0-9a-fA-F]+"/fill="currentColor"/g' | jq -Rs .)
     substitute ${./hue.js} adapter.js \
-      --replace-fail @VERSION@ ${builtins.substring 0 12 (builtins.hashString "sha256" "${siteUi}:${builtins.hashFile "sha256" ./override.css}")} \
+      --replace-fail @VERSION@ ${builtins.substring 0 12 (builtins.hashString "sha256" "${builtins.hashFile "sha256" ./theme/theme.js}:${builtins.hashFile "sha256" ./override.css}")} \
       --replace-fail @LOGO@ "$logo"
-    cat ${gatePkg}/share/gate/ui/style.js ${siteUi}/theme.js adapter.js > $out/style.js
-    cp ${siteUi}/logo.svg $out/logo.svg
+    cat ${gatePkg}/share/gate/ui/style.js ${./theme/theme.js} adapter.js > $out/style.js
+    cp ${logoSvg} $out/logo.svg
   '';
 in
 {
@@ -133,7 +133,7 @@ in
       requires = [ "gate.service" ];
       before = [ "halo.service" ];
       environment.GATE_BOOTSTRAP_CONFIG = "${bootstrapJson}";
-      path = [ pkgs.bun gatePkg pkgs.coreutils ];
+      path = [ pkgs.bash pkgs.curl pkgs.jq pkgs.openssl gatePkg pkgs.coreutils pkgs.gnused pkgs.gawk ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -141,7 +141,7 @@ in
         UMask = "0027";
       };
       script = ''
-        exec ${pkgs.bun}/bin/bun ${./gate-bootstrap.ts}
+        exec ${pkgs.bash}/bin/bash ${./gate-bootstrap.sh}
       '';
     };
 
@@ -149,31 +149,30 @@ in
       (pkgs.writeShellScriptBin "gate-enroll" ''
         set -euo pipefail
         name=''${1:?usage: gate-enroll <name>}
-        exec ${pkgs.bun}/bin/bun -e '
-          import { readFileSync } from "node:fs";
-          const name = process.argv[1]!;
-          const pw = readFileSync("${secrets}/idm_admin", "utf8").trim();
-          const base = "http://127.0.0.1:8443";
-          const step = async (body: unknown, sid?: string) => {
-            const h: Record<string, string> = { "content-type": "application/json" };
-            if (sid) h["x-kanidm-auth-session-id"] = sid;
-            const r = await fetch(base + "/v1/auth", { method: "POST", headers: h, body: JSON.stringify(body) });
-            if (!r.ok) throw new Error("auth failed " + r.status);
-            const j = await r.json() as any;
-            return { sid: r.headers.get("x-kanidm-auth-session-id") || j.sessionid || sid, state: j.state };
-          };
-          const s1 = await step({ step: { init2: { username: "idm_admin", issue: "token", privileged: true } } });
-          await step({ step: { begin: "password" } }, s1.sid);
-          const s3 = await step({ step: { cred: { password: pw } } }, s1.sid);
-          const tok = s3.state?.success;
-          if (!tok) throw new Error("login failed");
-          const r = await fetch(base + "/v1/person/" + encodeURIComponent(name) + "/_credential/_update_intent/86400", {
-            headers: { authorization: "Bearer " + tok },
-          });
-          if (!r.ok) throw new Error("intent failed " + r.status + " " + await r.text());
-          const j = await r.json() as { token?: string };
-          console.log("https://${cfg.domain}/ui/reset?token=" + j.token);
-        ' "$name"
+        pw=$(tr -d '\r\n' < ${secrets}/idm_admin)
+        base="http://127.0.0.1:8443"
+        hdr=$(mktemp)
+        body=$(mktemp)
+        trap 'rm -f "$hdr" "$body"' EXIT
+        ${pkgs.curl}/bin/curl -fsS -D "$hdr" -o "$body" -X POST \
+          -H 'content-type: application/json' \
+          -d '{"step":{"init2":{"username":"idm_admin","issue":"token","privileged":true}}}' \
+          "$base/v1/auth"
+        sid=$(${pkgs.gawk}/bin/awk -F': ' 'tolower($1)=="x-kanidm-auth-session-id"{gsub(/\r/,"",$2); print $2; exit}' "$hdr")
+        [ -n "$sid" ] || sid=$(${pkgs.jq}/bin/jq -r '.sessionid // empty' "$body")
+        ${pkgs.curl}/bin/curl -fsS -o /dev/null -X POST \
+          -H 'content-type: application/json' -H "x-kanidm-auth-session-id: $sid" \
+          -d '{"step":{"begin":"password"}}' "$base/v1/auth"
+        cred=$(${pkgs.jq}/bin/jq -cn --arg p "$pw" '{step:{cred:{password:$p}}}')
+        tok=$(${pkgs.curl}/bin/curl -fsS -X POST \
+          -H 'content-type: application/json' -H "x-kanidm-auth-session-id: $sid" \
+          -d "$cred" "$base/v1/auth" | ${pkgs.jq}/bin/jq -r '.state.success // empty')
+        [ -n "$tok" ] || { echo "login failed" >&2; exit 1; }
+        enc=$(${pkgs.jq}/bin/jq -rn --arg v "$name" '$v | @uri')
+        intent=$(${pkgs.curl}/bin/curl -fsS -H "authorization: Bearer $tok" \
+          "$base/v1/person/$enc/_credential/_update_intent/86400" | ${pkgs.jq}/bin/jq -r '.token // empty')
+        [ -n "$intent" ] || { echo "intent failed" >&2; exit 1; }
+        echo "https://${cfg.domain}/ui/reset?token=$intent"
       '')
     ];
 

@@ -4,10 +4,10 @@ let
   castPackage = config.services.cast.package;
   cacheDefinitions = builtins.attrValues (builtins.fromJSON (builtins.readFile ../../shared/caches.json));
   responseHeaders = import ../headers.nix;
-  siteUi = import ../ui { inherit pkgs; };
-  buildWeb = import ../apps/cast/package.nix {
-    inherit pkgs siteUi;
-    libDir = ../lib;
+  tomlFormat = pkgs.formats.toml { };
+  castTokenConfig = tomlFormat.generate "cast-ui-token.toml" {
+    database.url = config.services.cast.settings.database.url;
+    token.hs256-secret-file = "/run/credentials/cast-ui-token.service/token-secret";
   };
   localCache = url: builtins.replaceStrings [ "https://bank.bresilla.com" "https://cache.bresilla.com" ] [ cfg.cache cfg.cache ] url;
 in {
@@ -108,7 +108,6 @@ in {
 
     systemd.tmpfiles.rules = [
       "d /var/lib/cast 0750 cast cast -"
-      "d /var/lib/cast-ui 0700 cast cast -"
       "d /var/lib/cast-secrets 0700 root root -"
       "d /var/lib/ci 0750 root cast -"
       "d /var/lib/ci/secrets 0700 cast cast -"
@@ -135,64 +134,59 @@ in {
       '';
     };
 
-    systemd.services.cast-ui = {
-      description = "${cfg.domain} web UI";
+    systemd.services.cast-ui-token = {
+      description = "Provision long-lived Cast server-admin token for halo";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "cast.service" ];
       after = [ "cast.service" "cast-ui-permissions.service" ];
-      requires = [ "cast-ui-permissions.service" ];
-      path = with pkgs; [ nix openssh ];
+      requires = [ "cast.service" "cast-ui-permissions.service" ];
+      before = [ "halo.service" ];
+      path = [ castPackage pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = "cast";
+        Group = "cast";
+        LoadCredential = [ "token-secret:/var/lib/cast-secrets/token-secret" ];
+        ReadWritePaths = [ "/var/lib/cast" ];
+        UMask = "0077";
+      };
+      script = ''
+        if [ ! -s /var/lib/cast/ui-token ]; then
+          tok=$(cast -f ${castTokenConfig} admin token create \
+            --sub halo-ui --server-admin --ttl 3650d --name halo-ui --aud cast)
+          tmp=/var/lib/cast/ui-token.tmp
+          printf '%s\n' "$tok" > "$tmp"
+          chmod 0600 "$tmp"
+          mv -f "$tmp" /var/lib/cast/ui-token
+        fi
+      '';
+    };
+
+    services.halo = {
+      enable = true;
+      app = "cast";
+      listen = "127.0.0.1:8091";
+      user = "cast";
+      group = "cast";
+      publicOrigin = "https://${cfg.domain}";
+      oidcEnvFile = lib.mkIf (cfg.login != null) cfg.login.envFile;
+      tokenFile = "/var/lib/cast/ui-token";
       environment = {
-        WEB_MODE = "live";
-        WEB_LISTEN = "127.0.0.1:8091";
-        CI_API = "http://127.0.0.1:8090";
-        CI_ORIGIN = "https://${cfg.domain}";
-        CI_SECRETS = "/var/lib/ci/secrets";
-        CI_SYSTEMS = "x86_64-linux aarch64-linux riscv64-linux";
-        NIX_SSHOPTS = "-F /dev/null -oBatchMode=yes -oStrictHostKeyChecking=yes -oIdentitiesOnly=yes";
-        HOME = "/tmp";
-        NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+        CAST_URL = "http://127.0.0.1:8090";
+        CAST_HOST = cfg.domain;
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/oauth2/callback";
-        OIDC_ENV_FILE = "/run/credentials/cast-ui.service/oidc";
         OIDC_COOKIE_NAME = "_cast_login";
         OIDC_GROUPS_CLAIM = cfg.login.adminClaim;
       };
-      serviceConfig = {
-        User = "cast";
-        Group = "cast";
-        ExecStart = "${buildWeb}/bin/bresilla-build-web";
-        LoadCredential = [ "builder-key:/var/lib/ci/builder_ed25519" ] ++ lib.optional (cfg.login != null) "oidc:${cfg.login.envFile}";
-        StateDirectory = "cast-ui";
-        StateDirectoryMode = "0700";
-        WorkingDirectory = "/var/lib/cast-ui";
-        ReadWritePaths = [ "/var/lib/cast-ui" "/var/lib/ci/secrets" ];
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectProc = "invisible";
-        ProtectClock = true;
-        ProtectHostname = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = [ "" ];
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" "~@privileged" ];
-        UMask = "0077";
-        Restart = "on-failure";
-        RestartSec = 3;
-      };
+    };
+
+    systemd.services.halo = {
+      after = [ "cast.service" "cast-ui-token.service" ];
+      wants = [ "cast.service" ];
+      requires = [ "cast-ui-token.service" ];
     };
 
     systemd.paths.cast-credentials = {

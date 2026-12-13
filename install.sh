@@ -108,28 +108,16 @@ elif curl -fsSL --connect-timeout 15 https://cache.bresilla.com/-/pins > "$insta
   cache_host="cache.bresilla.com"
 else
   local_attic=/var/lib/nixos-containers/bank/var/lib/atticd
-  bun_bin="$(command -v bun 2>/dev/null || echo /run/current-system/sw/bin/bun)"
-  if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" && -x "$bun_bin" ]]; then
+  if [[ -r "$local_attic/pins.json" && -r "$local_attic/server.db" ]] && command -v sqlite3 >/dev/null && command -v jq >/dev/null; then
     echo "bank.bresilla.com/-/pins unreachable; reading local atticd pins on hive..." >&2
-    LOCAL_ATTIC="$local_attic" "$bun_bin" -e '
-      import { Database } from "bun:sqlite";
-      import { readFileSync } from "node:fs";
-      const dir = process.env.LOCAL_ATTIC;
-      const pins = JSON.parse(readFileSync(dir + "/pins.json", "utf8"));
-      const db = new Database(dir + "/server.db", { readonly: true });
-      const rows = db.query("SELECT c.name AS cache_name, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id WHERE c.deleted_at IS NULL AND c.is_public = 1").all();
-      const held = new Map();
-      for (const r of rows) {
-        const list = held.get(r.store_path) || [];
-        if (!list.includes(r.cache_name)) list.push(r.cache_name);
-        held.set(r.store_path, list);
-      }
-      const out = Object.entries(pins)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([name, rec]) => ({ name, lastRevision: { storePath: rec.storePath }, caches: (held.get(rec.storePath) || []).sort() }))
-        .filter((p) => p.caches.length > 0);
-      console.log(JSON.stringify(out));
-    ' > "$install_work/pins.json"
+    sqlite3 -readonly -json "$local_attic/server.db" \
+      "SELECT c.name AS cache_name, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id WHERE c.deleted_at IS NULL AND c.is_public = 1" \
+      | jq --slurpfile pins "$local_attic/pins.json" '
+          (reduce .[] as $r ({}; .[$r.store_path] = ((.[$r.store_path] // []) + [$r.cache_name] | unique | sort))) as $held
+          | ($pins[0] | to_entries | sort_by(.key)
+            | map({name: .key, lastRevision: {storePath: .value.storePath}, caches: ($held[.value.storePath] // [])})
+            | map(select((.caches | length) > 0)))
+        ' > "$install_work/pins.json"
   else
     die "Failed to fetch cache pins from https://bank.bresilla.com/-/pins"
   fi

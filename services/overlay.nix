@@ -5,6 +5,31 @@
 let
   cfg = config.bresilla.server.overlay;
   router = "127.0.0.1:4443";
+  backendName = site: "bk_" + builtins.replaceStrings [ "." "-" ] [ "_" "_" ] site;
+  haproxyCfg = pkgs.writeText "overlay-sni.cfg" ''
+    global
+      maxconn 4096
+
+    defaults
+      mode tcp
+      timeout connect 10s
+      timeout client 1h
+      timeout server 1h
+
+    frontend overlay_tls
+      bind ${router}
+      tcp-request inspect-delay 5s
+      tcp-request content accept if { req_ssl_hello_type 1 }
+      tcp-request content reject
+    ${lib.concatMapStringsSep "\n" (site:
+      "  use_backend ${backendName site} if { req_ssl_sni -i ${site} }"
+    ) (builtins.attrNames cfg.sites)}
+
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (site: target: ''
+      backend ${backendName site}
+        server target ${target}
+    '') cfg.sites)}
+  '';
 in {
   options.bresilla.server.overlay = {
     address = lib.mkOption { type = lib.types.str; description = "The server's own overlay address."; };
@@ -46,12 +71,8 @@ in {
     systemd.services.overlay-sni = {
       description = "TLS-SNI passthrough router for overlay sites";
       wantedBy = [ "multi-user.target" ];
-      environment = {
-        OVERLAY_LISTEN = router;
-        OVERLAY_ROUTES = builtins.toJSON cfg.sites;
-      };
       serviceConfig = {
-        ExecStart = "${pkgs.bun}/bin/bun ${./overlay-sni.ts}";
+        ExecStart = "${pkgs.haproxy}/bin/haproxy -db -f ${haproxyCfg}";
         Restart = "always";
         RestartSec = 1;
         DynamicUser = true;
@@ -72,6 +93,7 @@ in {
         RestrictSUIDSGID = true;
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
         LockPersonality = true;
+        MemoryDenyWriteExecute = true;
         CapabilityBoundingSet = "";
         SystemCallArchitectures = "native";
         SystemCallFilter = [ "@system-service" "~@privileged" ];

@@ -9,6 +9,7 @@ let
   state = "/var/lib/hotspot";
   iface = "hot0";
   gateway = "192.168.42.1";
+  run = "/run/hotspot";
 
   # Reads one key from the settings file; the card falls back to the configured one.
   getter = ''
@@ -40,7 +41,7 @@ let
 
   root = pkgs.writeShellApplication {
     name = "hotspot-root";
-    runtimeInputs = with pkgs; [ coreutils gnused gnugrep gawk findutils systemd iproute2 iw jq linux-router ];
+    runtimeInputs = with pkgs; [ coreutils gnused gnugrep gawk findutils systemd iproute2 iw jq linux-router util-linux networkmanager ];
     text = ''
       ${getter}
       band() { awk -v f="$1" 'BEGIN { print (f >= 5000 ? "5" : "2.4") }'; }
@@ -57,6 +58,35 @@ let
           /^\s*\* [0-9]+ MHz/ { on = (int($2) == f) ; next }
           on && /No IR|disabled/ { bad = 1 }
           END { exit !bad }'
+      }
+
+      # Frees the card: its radio on, and it joins no Wi-Fi by itself while the hotspot runs.
+      # What was changed is kept in ${run}, for release to put back.
+      claim() {
+        local c=$1 rf
+        mkdir -p ${run}
+        for rf in /sys/class/net/"$c"/phy80211/rfkill*; do
+          [ -e "$rf/soft" ] || continue
+          [ "$(cat "$rf/hard")" = 0 ] || { echo "$c is switched off by a hardware switch or the firmware" >&2; exit 1; }
+          if [ "$(cat "$rf/soft")" = 1 ]; then
+            cat "$rf/index" > ${run}/unblocked
+            echo "turning $c's radio on" >&2
+          fi
+        done
+        if [ -z "$(link "$c")" ] && [ "$(nmcli -g GENERAL.AUTOCONNECT device show "$c" 2>/dev/null)" = yes ]; then
+          nmcli device set "$c" autoconnect no && echo "$c" > ${run}/noauto
+        fi
+        if [ -s ${run}/unblocked ]; then
+          rfkill unblock "$(cat ${run}/unblocked)"
+          sleep 1
+        fi
+      }
+
+      # Puts back what claim changed.
+      release() {
+        if [ -s ${run}/noauto ]; then nmcli device set "$(cat ${run}/noauto)" autoconnect yes || true; fi
+        if [ -s ${run}/unblocked ]; then rfkill block "$(cat ${run}/unblocked)" || true; fi
+        rm -f ${run}/noauto ${run}/unblocked
       }
 
       # Why the hotspot cannot start with these settings, if it cannot.
@@ -127,18 +157,28 @@ let
           ;;
         check) check ;;
         up)
-          check
+          claim "$(card)"
+          check || { release; exit 1; }
           systemctl restart hotspot
           for _ in $(seq 25); do
-            ip -4 -o addr show dev ${iface} 2>/dev/null | grep -q inet && exit 0
+            if ip -4 -o addr show dev ${iface} 2>/dev/null | grep -q inet && iw dev ${iface} info 2>/dev/null | grep -q ssid; then
+              exit 0
+            fi
             systemctl is-active -q hotspot || break
             sleep 1
           done
-          echo "the hotspot did not come up; its log:" >&2
-          journalctl -u hotspot -n 6 --no-pager -o cat | sed 's/^/  /' >&2
+          if systemctl is-active -q hotspot; then
+            IFS=$'\t' read -r ssid freq < <(link "$(card)") || true
+            echo "the hotspot started but is not broadcasting''${ssid:+: $(card) joined $ssid at $(band "$freq") GHz and took the radio}" >&2
+            echo "  disconnect it (nmcli device disconnect $(card)) and run hotspot up again" >&2
+          else
+            echo "the hotspot did not come up; its log:" >&2
+            journalctl -u hotspot -n 6 --no-pager -o cat | sed 's/^/  /' >&2
+          fi
+          systemctl stop hotspot; release
           exit 1
           ;;
-        down) systemctl stop hotspot ;;
+        down) systemctl stop hotspot; release ;;
         # Everything about it as JSON; the password only as whether one is set.
         status)
           up=false ch=null freq=null uplink="" since=0 cl='[]'

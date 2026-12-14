@@ -32,7 +32,10 @@ draw() {
     "$JQ_LIB"'
     def row($k; $v): "  \($D)\($k | . + "         " | .[0:9])\($N)\($v)";
     . as $s
-    | (if .up then "\($G)●\($N) \($B)hotspot\($N) \($G)up\($N)    \($B)\(.name)\($N)"
+    | (if .up and .live.channel == null then
+         "\($Y)▲\($N) \($B)hotspot\($N) \($Y)silent\($N)  \($B)\(.name)\($N)  \($Y)running, but not broadcasting\($N)",
+         "  \($D)→ \(if .wifi then "\(.card) joined \(.wifi.ssid) and took the radio: nmcli device disconnect \(.card); " else "" end)hotspot up\($N)"
+       elif .up then "\($G)●\($N) \($B)hotspot\($N) \($G)up\($N)    \($B)\(.name)\($N)"
        else "\($D)○\($N) \($B)hotspot\($N) \($D)down\($N)  \(.name // "")" end),
       row("wifi"; [ (.security | sec) + (if .security != "open" and (.password | not) then " \($R)(no password)\($N)" else "" end),
                     (if .up and .live.freq then "\(.live.freq | ghz) channel \(.live.channel)"

@@ -40,6 +40,7 @@ in
       git-lfs
       git-town
       git-who
+      gitflow
       gitmux
       hub
       jujutsu

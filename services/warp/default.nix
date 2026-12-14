@@ -86,7 +86,10 @@ in {
     systemd.services.warp = {
       after = [ "warp-secrets.service" ];
       requires = [ "warp-secrets.service" ];
-      environment.WARP_LOG_FORMAT = "json";
+      environment = {
+        WARP_LOG_FORMAT = "json";
+        DASHBOARD_URL = "https://${cfg.domain}";
+      };
     };
 
     services.halo = {
@@ -102,7 +105,9 @@ in {
       warpServiceSecretFile = serviceSecretFile;
       environment = {
         WARP_CONTROL_URL = "http://127.0.0.1:8080";
+        WARP_PUBLIC_CONTROL_URL = "https://${cfg.domain}";
         WARP_ADMIN_URL = "http://127.0.0.1:9091";
+        WARP_INTERNAL_URL = "http://127.0.0.1:9090";
         WARP_BIN = "${warpPkg}/bin/warp";
         DATABASE_URL = dbUrl;
         WARP_SQLITE_PATH = "/var/lib/warp/warp.db";

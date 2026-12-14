@@ -137,6 +137,7 @@ in {
       oidcEnvFile = if cfg.login != null then cfg.login.proxyEnvFile else null;
       environment = {
         VECO_SOCKET = vecoSocket;
+        VECO_STATE_DIR = vecoStateDir;
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;

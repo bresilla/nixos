@@ -169,11 +169,13 @@ in {
       user = "cast";
       group = "cast";
       publicOrigin = "https://${cfg.domain}";
+      readWritePaths = [ "/var/lib/ci/secrets" ];
       oidcEnvFile = lib.mkIf (cfg.login != null) cfg.login.envFile;
       tokenFile = "/var/lib/cast/ui-token";
       environment = {
         CAST_URL = "http://127.0.0.1:8090";
         CAST_HOST = cfg.domain;
+        CAST_SECRETS_DIR = "/var/lib/ci/secrets";
       } // lib.optionalAttrs (cfg.login != null) {
         OIDC_ISSUER = cfg.login.issuer;
         OIDC_CLIENT_ID = cfg.login.client;

@@ -17,6 +17,7 @@ in {
       "mirror_ed25519"
       "mirror_ed25519.pub"
       "mirror/known_hosts"
+      "policy.toml"
       "radicle/keys"
       "users.json"
       "orgs.json"

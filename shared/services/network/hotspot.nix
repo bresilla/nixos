@@ -85,8 +85,32 @@ let
       # Puts back what claim changed.
       release() {
         if [ -s ${run}/noauto ]; then nmcli device set "$(cat ${run}/noauto)" autoconnect yes || true; fi
+        if [ -s ${run}/reconnect ]; then nmcli device connect "$(cat ${run}/reconnect)" >/dev/null 2>&1 || true; fi
         if [ -s ${run}/unblocked ]; then rfkill block "$(cat ${run}/unblocked)" || true; fi
-        rm -f ${run}/noauto ${run}/unblocked
+        rm -f ${run}/noauto ${run}/reconnect ${run}/unblocked
+      }
+
+      # Another interface with a default route: the internet does not need the card's own Wi-Fi.
+      elsewhere() {
+        ip -o route show default 2>/dev/null \
+          | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | grep -vxF "$1" | head -n1 || true
+      }
+
+      # Takes the card off its Wi-Fi for the hotspot when another interface carries the internet.
+      vacate() {
+        local c=$1 ssid freq other
+        IFS=$'\t' read -r ssid freq < <(link "$c") || return 1
+        other=$(elsewhere "$c")
+        if [ -z "$other" ]; then
+          echo "  $ssid is this machine's only internet, so it stays connected" >&2
+          return 1
+        fi
+        echo "disconnecting $c from $ssid for the hotspot; the internet goes through $other, and $c reconnects on hotspot down" >&2
+        if [ "$(nmcli -g GENERAL.AUTOCONNECT device show "$c" 2>/dev/null)" = yes ] && [ ! -s ${run}/noauto ]; then
+          nmcli device set "$c" autoconnect no && echo "$c" > ${run}/noauto
+        fi
+        nmcli device disconnect "$c" >/dev/null && echo "$c" > ${run}/reconnect
+        sleep 1
       }
 
       # Why the hotspot cannot start with these settings, if it cannot.
@@ -158,7 +182,10 @@ let
         check) check ;;
         up)
           claim "$(card)"
-          check || { release; exit 1; }
+          if ! check 2>/dev/null; then
+            if [ -n "$(link "$(card)")" ]; then vacate "$(card)" || true; fi
+            check || { release; exit 1; }
+          fi
           systemctl restart hotspot
           for _ in $(seq 25); do
             if ip -4 -o addr show dev ${iface} 2>/dev/null | grep -q inet && iw dev ${iface} info 2>/dev/null | grep -q ssid; then

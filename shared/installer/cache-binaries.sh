@@ -62,7 +62,14 @@ fi
 rm -rf -- "${repo:?}/device-recipes"
 cp -r --no-preserve=mode "$recipes" "$repo/device-recipes"
 
+# Phones, tablets and handhelds skip the bulk load of packages/: their build
+# substitutes only what it uses, instead of every aarch64 pin (CUDA included).
+profile="$(sed -n 's/.*profile = "\([^"]*\)".*/\1/p' "$repo/machine.nix" 2>/dev/null || true)"
 for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
+  if [[ "$cache" == bresilla && "$profile" =~ ^(phone|handheld)$ ]]; then
+    echo "Skipping the bulk load of packages/ on this $profile."
+    continue
+  fi
   # Termworks, Paneworks and ai-nerv live in /bresilla; the repo's packages/ in
   # /packages; bresilla/devices' firmware in /firmwares.
   case "$cache" in

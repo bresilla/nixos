@@ -5,7 +5,6 @@ let
   gatePkg = config.services.gate.package;
   secrets = "/var/lib/gate-secrets";
   mldsaKey = "${secrets}/token-mldsa65";
-  logoSvg = ../../configs/assets/bresilla.svg;
   bootstrapJson = pkgs.writeText "gate-bootstrap.json" (builtins.toJSON {
     gateUrl = "http://127.0.0.1:8443";
     inherit (cfg) domain displayName admin;
@@ -15,17 +14,6 @@ let
     gateConfig = "/etc/gate/server.toml";
     sites = cfg.sites;
   });
-  theme = pkgs.runCommand "id-theme" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    mkdir -p $out
-    cat ${./theme/tokens.css} ${./theme/surfaces.css} ${./theme/id-header.css} ${./override.css} > $out/override.css
-    logo=$(sed '1{/^<?xml/d}' ${logoSvg} \
-      | sed -E 's/fill="#[0-9a-fA-F]+"/fill="currentColor"/g' | jq -Rs .)
-    substitute ${./hue.js} adapter.js \
-      --replace-fail @VERSION@ ${builtins.substring 0 12 (builtins.hashString "sha256" "${builtins.hashFile "sha256" ./theme/theme.js}:${builtins.hashFile "sha256" ./override.css}")} \
-      --replace-fail @LOGO@ "$logo"
-    cat ${gatePkg}/share/gate/ui/style.js ${./theme/theme.js} adapter.js > $out/style.js
-    cp ${logoSvg} $out/logo.svg
-  '';
 in
 {
   options.bresilla.services.gate = {
@@ -67,6 +55,16 @@ in
 
   config = {
     system.stateVersion = "26.05";
+    system.extraDependencies = [
+      (pkgs.runCommand "gate-browser-contract" { } ''
+        if ! test -f ${gatePkg}/share/gate/browser-api-v1 ||
+           ! test -f ${config.services.halo.package}/share/halo/gate-ui-v1; then
+          echo "Gate requires matching browser API and Halo identity UI packages. Refresh both cache pins." >&2
+          exit 1
+        fi
+        touch "$out"
+      '')
+    ];
     networking.firewall.allowedTCPPorts = [ 443 ];
     networking.useHostResolvConf = false;
     networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
@@ -87,7 +85,6 @@ in
       kanidm = {
         enable = true;
         internalBind = "127.0.0.1:18443";
-        enableUi = true;
         threads = 4;
         onlineBackup = {
           enable = true;
@@ -97,7 +94,7 @@ in
         };
       };
       forwardAuth = {
-        loginUrl = "/ui/login";
+        loginUrl = "/auth/login";
         adminGroup = "gate_admins";
       };
       settings = {
@@ -172,7 +169,7 @@ in
         intent=$(${pkgs.curl}/bin/curl -fsS -H "authorization: Bearer $tok" \
           "$base/v1/person/$enc/_credential/_update_intent/86400" | ${pkgs.jq}/bin/jq -r '.token // empty')
         [ -n "$intent" ] || { echo "intent failed" >&2; exit 1; }
-        echo "https://${cfg.domain}/ui/reset?token=$intent"
+        echo "https://${cfg.domain}/auth/reset#token=$intent"
       '')
     ];
 
@@ -186,8 +183,6 @@ in
       kanidmTokenFile = "${secrets}/kanidm-token";
       environment = {
         GATE_URL = "http://127.0.0.1:8443";
-        KANIDM_URL = "https://127.0.0.1:18443";
-        KANIDM_INSECURE_TLS = "true";
         OIDC_ISSUER = "https://${cfg.domain}/oauth2/openid/${cfg.login.client}";
         OIDC_CLIENT_ID = cfg.login.client;
         OIDC_REDIRECT_URL = "https://${cfg.domain}/_/auth/callback";
@@ -207,27 +202,36 @@ in
     services.caddy = {
       enable = true;
       globalConfig = "auto_https disable_redirects";
-      virtualHosts."${cfg.domain}:443".extraConfig = let
-        file = path: name: ''
-          handle ${path} {
-            header Cache-Control no-cache
-            header -ETag
-            header -Last-Modified
-            rewrite * /${name}
-            root * ${theme}
-            file_server
-          }
-        '';
-      in ''
+      virtualHosts."${cfg.domain}:443".extraConfig = ''
         ${(import ../tls.nix { inherit pkgs; }).tlsBlock cfg.ca}
         ${import ../headers.nix}
         request_header -X-Forwarded-User
         request_header -X-Forwarded-Preferred-Username
         request_header -X-Forwarded-Groups
         request_header -X-Forwarded-Email
-        ${file "/pkg/override.css" "override.css"}
-        ${file "/pkg/style.js" "style.js"}
-        ${file "/pkg/img/logo-square.svg" "logo.svg"}
+        @gatePages path /auth/login /auth/cli /auth/authorize /auth/profile /auth/reset /auth/logout /auth/signed-out /assets/*
+        handle @gatePages {
+          reverse_proxy 127.0.0.1:4181
+        }
+        handle /ui/oauth2 {
+          redir * /auth/authorize?{query} 302
+        }
+        handle /ui/reset {
+          redir * /auth/reset?{query} 302
+        }
+        handle /ui/profile {
+          redir * /auth/profile 302
+        }
+        handle /ui/logout {
+          redir * /auth/logout 302
+        }
+        @oldPages path /ui /ui/* /portal /portal/*
+        handle @oldPages {
+          redir * / 302
+        }
+        handle /pkg/* {
+          respond 404
+        }
         handle /_/auth/* {
           reverse_proxy 127.0.0.1:4181
         }
@@ -238,7 +242,7 @@ in
         handle @health {
           reverse_proxy 127.0.0.1:4181
         }
-        @gate path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /ui /ui/* /portal /portal/* /pkg/* /status /api/v1/* /healthz /readyz /metrics /manifest.webmanifest /robots.txt
+        @gate path /oauth2 /oauth2/* /.well-known/* /v1/* /scim/* /status /api/v1/* /healthz /readyz /metrics
         handle @gate {
           reverse_proxy 127.0.0.1:8443
         }

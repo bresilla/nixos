@@ -150,6 +150,8 @@ in
     (lib.mkIf cfg.virtualisation.enable {
       virtualisation.libvirtd.enable = true;
       programs.virt-manager.enable = true;
+      # cloud-hypervisor 53.1 is marked insecure and its driver is unused
+      systemd.services.virtchd.path = lib.mkForce [ ];
     })
   ];
 }

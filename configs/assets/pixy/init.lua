@@ -34,6 +34,7 @@ local function s_dir(ctx) return is_glass(ctx) and {fg = 15} or {bg = 237, fg = 
 local function s_rec(ctx) return is_glass(ctx) and {fg = 8} or {bg = 1, fg = 15, bold = true} end
 
 local glass_status = {
+  role = "bar",
   panel_bg = "bg+8",
   panel_bg2 = "bg+3",
   panel_grad = "v",
@@ -52,6 +53,7 @@ local glass_status = {
 }
 
 local glass_prompt_left = {
+  role = "prompt",
   panel_bg = "bg+7",
   panel_bg2 = "bg+3",
   panel_grad = "v",
@@ -70,6 +72,7 @@ local glass_prompt_left = {
 }
 
 local glass_prompt_right = {
+  role = "prompt_right",
   mode = "overlay",
   panel_bg = "bg+10",
   panel_bg2 = "bg+5",

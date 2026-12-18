@@ -51,6 +51,11 @@ term.performance.repaint_delay = 8
 term.performance.input_delay = 2
 term.performance.sync_to_monitor = true
 
+-- Unified UI Kit & Overlay Theme ("pixel" | "tsugumori" | "material")
+term.ui.theme = "material"
+term.ui.glass = true
+term.ui.motion = "full"
+
 -- Live lule / pywal ANSI + 256-color palette watcher
 local function derive_muted_grays(bg, fg)
   if not bg or not fg then return end
@@ -150,4 +155,5 @@ term.keys["ctrl+shift+v"] = "paste_from_clipboard"
 term.keys["ctrl+shift+s"] = "paste_from_selection"
 term.keys["shift+insert"] = "paste_from_selection"
 term.keys["ctrl+shift+r"] = "reload_config"
+term.keys["ctrl+shift+u"] = "cycle_ui_theme"
 term.keys["ctrl+shift+t"] = false

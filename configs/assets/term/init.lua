@@ -52,7 +52,7 @@ term.performance.input_delay = 2
 term.performance.sync_to_monitor = true
 
 -- Unified UI Kit & Overlay Theme ("pixel" | "tsugumori" | "material")
-term.ui.theme = "material"
+term.ui.theme = "tsugumori"
 term.ui.glass = true
 term.ui.motion = "full"
 

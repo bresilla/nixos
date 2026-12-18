@@ -8,12 +8,23 @@ local git = pixy.git
 local system = pixy.system
 local progress = pixy.progress
 
-local style_git = {fg = 1, bold = true}
+local function has_glass_layers()
+  local spec = pixy.host.env("TERM_EXT_OSC")
+  if type(spec) ~= "string" or spec == "" then return false end
+  for tok in spec:gmatch("[^,%s]+") do
+    if tok:sub(1, 6) == "44200:" then return true end
+  end
+  return false
+end
+
+local use_glass = has_glass_layers()
+
+local style_git = use_glass and {fg = 1, bold = true} or {bg = 1, fg = 0}
 local style_pill_fg = {fg = 0, bold = true}
-local style_git_unfocused = {fg = 8}
-local style_host = {fg = 15, italic = true}
-local style_directory = {fg = 15}
-local style_recording = {fg = 8}
+local style_git_unfocused = use_glass and {fg = 8} or {bg = 237, fg = 250}
+local style_host = use_glass and {fg = 15, italic = true} or {bg = 237, fg = 15, italic = true}
+local style_directory = use_glass and {fg = 15} or {bg = 237, fg = 15}
+local style_recording = use_glass and {fg = 8} or {bg = 1, fg = 15, bold = true}
 
 local glass_status = {
   panel_bg = "bg+8",
@@ -206,6 +217,9 @@ end
 local function prompt_username(ctx)
   local text = username(ctx)
   if not text then return nil end
+  if not use_glass then
+    return pixy.text(" " .. text .. " ", prompt_accent(ctx))
+  end
   local unfocused = is_unfocused(ctx)
   return pixy.pill(pixy.text(" " .. text .. " ", unfocused and style_git_unfocused or style_pill_fg), {
     fill = unfocused and "bg+16" or 1,
@@ -245,7 +259,7 @@ end
 local function prompt_status(ctx)
   local status = tonumber(ctx.values.status or 0) or 0
   if status == 0 then return nil end
-  return pixy.text(" " .. tostring(status) .. " ", {fg = 9, bold = true})
+  return pixy.text(" " .. tostring(status) .. " ", use_glass and {fg = 9, bold = true} or {bg = 0, fg = 9})
 end
 
 local function prompt_container(ctx)
@@ -258,12 +272,16 @@ end
 
 local function prompt_language(ctx)
   if not ctx.values.language then return nil end
-  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", {fg = is_unfocused(ctx) and 245 or 1})
+  local style = use_glass and {fg = is_unfocused(ctx) and 245 or 1} or {bg = 0, fg = is_unfocused(ctx) and 245 or 1}
+  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", style)
 end
 
 local function prompt_pod(ctx)
   local name = trim(tostring(value(ctx, "pod_name") or pixy.host.env("HEXE_POD_NAME") or ""))
   if not name then return nil end
+  if not use_glass then
+    return pixy.text("| " .. name .. " |", is_unfocused(ctx) and style_git_unfocused or {bg = 5, fg = 0})
+  end
   return pixy.text(" " .. name .. " ", is_unfocused(ctx) and style_git_unfocused or {fg = 2, bold = true})
 end
 
@@ -391,15 +409,20 @@ local function status_tabs(ctx)
   for index, tab in ipairs(tabs) do
     local title = type(tab) == "table" and tostring(tab.title or tab.name or index) or tostring(tab)
     local active = type(tab) == "table" and tab.active == true or value(ctx, "active_tab") == index - 1
-    if #children > 0 then children[#children + 1] = pixy.text(" · ", {fg = 8}) end
-    if active then
-      children[#children + 1] = pixy.pill(pixy.text(" " .. title .. " ", style_pill_fg), {
-        fill = 1,
-        a = 92,
-        r = 6,
-      })
+    if not use_glass then
+      if #children > 0 then children[#children + 1] = pixy.text("|", {fg = 7}) end
+      children[#children + 1] = pixy.text(" " .. title .. " ", active and style_git or {bg = 237, fg = 250})
     else
-      children[#children + 1] = pixy.text(" " .. title .. " ", {fg = 7})
+      if #children > 0 then children[#children + 1] = pixy.text(" · ", {fg = 8}) end
+      if active then
+        children[#children + 1] = pixy.pill(pixy.text(" " .. title .. " ", style_pill_fg), {
+          fill = 1,
+          a = 92,
+          r = 6,
+        })
+      else
+        children[#children + 1] = pixy.text(" " .. title .. " ", {fg = 7})
+      end
     end
   end
   return pixy.row(children)
@@ -413,11 +436,14 @@ local function status_battery(ctx)
     battery = system.battery(ctx)
   end
   if not battery or not battery.percent then return nil end
-  return pixy.text(" " .. tostring(battery.percent) .. "% ", {fg = 7})
+  return pixy.text(" " .. tostring(battery.percent) .. "% ", use_glass and {fg = 7} or {bg = 237, fg = 250})
 end
 
 local function status_recording(ctx)
   local active = value(ctx, "recording") == true
+  if not use_glass then
+    return pixy.text(active and " REC " or " rec ", style_recording)
+  end
   if active then
     return pixy.pill(pixy.text(" ● REC ", style_pill_fg), { fill = 1, a = 92, r = 6 })
   end
@@ -646,15 +672,19 @@ end
 
 local status_left = {
   pixy.segment("clock", function(ctx)
-    return pixy.text(" " .. clock(ctx) .. " ", {fg = 7, bold = true})
+    return pixy.text(" " .. clock(ctx) .. " ", use_glass and {fg = 7, bold = true} or {bg = 237, fg = 250, bold = true})
   end, {priority = 10}),
   pixy.segment("session", function(ctx)
     local session = trim(tostring(value(ctx, "session") or ""))
-    return session and pixy.pill(pixy.text(" " .. session .. " ", style_pill_fg), {
+    if not session then return nil end
+    if not use_glass then
+      return pixy.text("| " .. session .. " |", style_git)
+    end
+    return pixy.pill(pixy.text(" " .. session .. " ", style_pill_fg), {
       fill = 1,
       a = 92,
       r = 6,
-    }) or nil
+    })
   end, {priority = 30}),
   pixy.segment("spinner", status_spinner, {priority = 20}),
   pixy.segment("random", status_random, {priority = 200000}),

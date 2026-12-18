@@ -47,8 +47,8 @@ term.mouse.scroll_multiplier = 2
 
 term.bell.audio = false
 
-term.performance.repaint_delay = 20
-term.performance.input_delay = 3
+term.performance.repaint_delay = 8
+term.performance.input_delay = 2
 term.performance.sync_to_monitor = true
 
 -- Live lule / pywal ANSI + 256-color palette watcher

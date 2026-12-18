@@ -8,11 +8,67 @@ local git = pixy.git
 local system = pixy.system
 local progress = pixy.progress
 
-local style_git = {bg = 1, fg = 0}
-local style_git_unfocused = {bg = 237, fg = 250}
-local style_host = {bg = 237, fg = 15, italic = true}
-local style_directory = {bg = 237, fg = 15}
-local style_recording = {bg = 1, fg = 15, bold = true}
+local style_git = {fg = 1, bold = true}
+local style_pill_fg = {fg = 0, bold = true}
+local style_git_unfocused = {fg = 8}
+local style_host = {fg = 15, italic = true}
+local style_directory = {fg = 15}
+local style_recording = {fg = 8}
+
+local glass_status = {
+  panel_bg = "bg+8",
+  panel_bg2 = "bg+3",
+  panel_grad = "v",
+  panel_a = 80,
+  backdrop_blur = 16,
+  border = "fg",
+  border_a = 18,
+  border_w = 1,
+  radius = 10,
+  pad_x = 8,
+  pad_y = 2,
+  shadow = 12,
+  shadow_rgb = "#000000",
+  shadow_dy = 3,
+  shadow_a = 40,
+}
+
+local glass_prompt_left = {
+  panel_bg = "bg+7",
+  panel_bg2 = "bg+3",
+  panel_grad = "v",
+  panel_a = 78,
+  backdrop_blur = 14,
+  border = "p1",
+  border_a = 35,
+  border_w = 1,
+  radius = 10,
+  pad_x = 8,
+  pad_y = 3,
+  shadow = 14,
+  shadow_rgb = "#000000",
+  shadow_dy = 4,
+  shadow_a = 45,
+}
+
+local glass_prompt_right = {
+  mode = "overlay",
+  panel_bg = "bg+10",
+  panel_bg2 = "bg+5",
+  panel_grad = "v",
+  panel_a = 82,
+  backdrop_blur = 14,
+  border = "p2",
+  border_a = 38,
+  border_w = 1,
+  radius = 8,
+  pad_x = 6,
+  pad_y = 2,
+  shadow = 10,
+  shadow_rgb = "#000000",
+  shadow_dy = 2,
+  shadow_a = 35,
+}
 
 local function value(ctx, name)
   if ctx.values and ctx.values[name] ~= nil then return ctx.values[name] end
@@ -150,7 +206,13 @@ end
 local function prompt_username(ctx)
   local text = username(ctx)
   if not text then return nil end
-  return pixy.text(" " .. text .. " ", prompt_accent(ctx))
+  local unfocused = is_unfocused(ctx)
+  return pixy.pill(pixy.text(" " .. text .. " ", unfocused and style_git_unfocused or style_pill_fg), {
+    fill = unfocused and "bg+16" or 1,
+    fallback_bg = unfocused and 237 or 1,
+    a = 92,
+    r = 6,
+  })
 end
 
 local function prompt_direnv(ctx)
@@ -183,7 +245,7 @@ end
 local function prompt_status(ctx)
   local status = tonumber(ctx.values.status or 0) or 0
   if status == 0 then return nil end
-  return pixy.text(" " .. tostring(status) .. " ", {bg = 0, fg = 9})
+  return pixy.text(" " .. tostring(status) .. " ", {fg = 9, bold = true})
 end
 
 local function prompt_container(ctx)
@@ -196,13 +258,13 @@ end
 
 local function prompt_language(ctx)
   if not ctx.values.language then return nil end
-  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", {bg = 0, fg = is_unfocused(ctx) and 245 or 1})
+  return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", {fg = is_unfocused(ctx) and 245 or 1})
 end
 
 local function prompt_pod(ctx)
   local name = trim(tostring(value(ctx, "pod_name") or pixy.host.env("HEXE_POD_NAME") or ""))
   if not name then return nil end
-  return pixy.text("| " .. name .. " |", is_unfocused(ctx) and style_git_unfocused or {bg = 5, fg = 0})
+  return pixy.text(" " .. name .. " ", is_unfocused(ctx) and style_git_unfocused or {fg = 2, bold = true})
 end
 
 local function prompt_directory(ctx)
@@ -329,8 +391,16 @@ local function status_tabs(ctx)
   for index, tab in ipairs(tabs) do
     local title = type(tab) == "table" and tostring(tab.title or tab.name or index) or tostring(tab)
     local active = type(tab) == "table" and tab.active == true or value(ctx, "active_tab") == index - 1
-    if #children > 0 then children[#children + 1] = pixy.text("|", {fg = 7}) end
-    children[#children + 1] = pixy.text(" " .. title .. " ", active and style_git or {bg = 237, fg = 250})
+    if #children > 0 then children[#children + 1] = pixy.text(" · ", {fg = 8}) end
+    if active then
+      children[#children + 1] = pixy.pill(pixy.text(" " .. title .. " ", style_pill_fg), {
+        fill = 1,
+        a = 92,
+        r = 6,
+      })
+    else
+      children[#children + 1] = pixy.text(" " .. title .. " ", {fg = 7})
+    end
   end
   return pixy.row(children)
 end
@@ -343,12 +413,15 @@ local function status_battery(ctx)
     battery = system.battery(ctx)
   end
   if not battery or not battery.percent then return nil end
-  return pixy.text(" " .. tostring(battery.percent) .. "% ", {bg = 237, fg = 250})
+  return pixy.text(" " .. tostring(battery.percent) .. "% ", {fg = 7})
 end
 
 local function status_recording(ctx)
   local active = value(ctx, "recording") == true
-  return pixy.text(active and " REC " or " rec ", style_recording)
+  if active then
+    return pixy.pill(pixy.text(" ● REC ", style_pill_fg), { fill = 1, a = 92, r = 6 })
+  end
+  return pixy.text(" rec ", style_recording)
 end
 
 -- The padding takes the body's background, not a fixed one.
@@ -573,11 +646,15 @@ end
 
 local status_left = {
   pixy.segment("clock", function(ctx)
-    return pixy.text(" " .. clock(ctx) .. " ", {bg = 237, fg = 250, bold = true})
+    return pixy.text(" " .. clock(ctx) .. " ", {fg = 7, bold = true})
   end, {priority = 10}),
   pixy.segment("session", function(ctx)
     local session = trim(tostring(value(ctx, "session") or ""))
-    return session and pixy.text("| " .. session .. " |", style_git) or nil
+    return session and pixy.pill(pixy.text(" " .. session .. " ", style_pill_fg), {
+      fill = 1,
+      a = 92,
+      r = 6,
+    }) or nil
   end, {priority = 30}),
   pixy.segment("spinner", status_spinner, {priority = 20}),
   pixy.segment("random", status_random, {priority = 200000}),
@@ -636,7 +713,7 @@ pixy.zone("prompt.left", {
   pixy.segment("container", prompt_container, {priority = 50}),
   pixy.segment("separator", function() return pixy.text("|", {fg = 7}) end, {priority = 20}),
   pixy.segment("language", prompt_language, {priority = 3}),
-})
+}, { layer = glass_prompt_left })
 
 pixy.zone("prompt.right", {
   pixy.segment("spinner", prompt_spinner, {priority = 1}),
@@ -645,7 +722,7 @@ pixy.zone("prompt.right", {
   pixy.segment("git_branch", prompt_git_branch, {priority = 4}),
   pixy.segment("git_status", prompt_git_status, {priority = 5}),
   pixy.segment("vimode", prompt_vimode, {priority = 2}),
-})
+}, { layer = glass_prompt_right })
 
 
 -- **The whole line a finished command leaves behind.** oslo clears the prompt when a line runs and
@@ -713,10 +790,10 @@ pixy.zone("transcript", {
   pixy.segment("row", transcript_row, {priority = 1}),
 })
 
-pixy.zone("status.left", status_left)
-pixy.zone("status.center", status_center)
-pixy.zone("status.right", status_right)
-pixy.zone("status", status_bar)
+pixy.zone("status.left", status_left, { layer = glass_status })
+pixy.zone("status.center", status_center, { layer = glass_status })
+pixy.zone("status.right", status_right, { layer = glass_status })
+pixy.zone("status", status_bar, { layer = glass_status })
 pixy.zone("overlay", {
   pixy.segment("sprite", pokemon_sprite),
 })

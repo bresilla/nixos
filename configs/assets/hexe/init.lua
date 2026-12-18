@@ -163,6 +163,9 @@ hexe.mux = {
   --
 hexe.status = {
   enabled = true,
+  layer = "auto",
+  islands = true,
+  floating = false,
   -- Three regions, not one.
   --
   -- A single flat `view = "status"` makes the painter fake alignment with

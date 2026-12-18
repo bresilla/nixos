@@ -123,12 +123,12 @@ end
 if on_path("pixy") then
   oslo.prompt.left = {
     command = "pixy",
-    args = { "render", "prompt.left", "--target=ansi",
+    args = { "render", "prompt.left", "--target=ansi", "--layer-meta",
              "--width", "$cols",
              "--set", "status=$status", "--set", "duration_ms=$duration_ms",
              "--set", "jobs=$jobs", "--set", "language=$language",
              "--set", "vimode=$vimode", "--set", "focused=$focused" },
-    timeout_ms = 10,
+    timeout_ms = 30,
     async = true,
   }
 
@@ -147,7 +147,7 @@ if on_path("pixy") then
   -- hold. It still honours a `frame` that is sent, so an older config keeps working.
   oslo.prompt.right = {
     command = "pixy",
-    args = { "render", "prompt.right", "--target=ansi",
+    args = { "render", "prompt.right", "--target=ansi", "--layer-meta",
              "--set", "status=$status", "--set", "language=$language",
              "--set", "vimode=$vimode", "--set", "focused=$focused",
              "--frames-ms", "$frames_ms",

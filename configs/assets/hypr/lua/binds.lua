@@ -27,6 +27,18 @@ return function(ctx)
         return cmd
     end
 
+    local function term_cmd(args)
+        local cmd = "term"
+            .. " -o font_size=" .. terminal_font_size
+            .. " -o window_padding_width=" .. terminal_padding
+
+        if args and args ~= "" then
+            cmd = cmd .. " " .. args
+        end
+
+        return cmd
+    end
+
     bind_exec(super .. " + L", "evaa lock")
 
     bind_exec(super_meta .. " + P", "doas chvt 2")
@@ -47,19 +59,21 @@ return function(ctx)
     hl.bind(super .. " + Escape", hl.dsp.window.close())
 
     hl.bind(super .. " + Return", function()
-        hl.exec_cmd(kitty_cmd())
+        hl.exec_cmd(term_cmd())
     end)
     hl.bind(meta .. " + Return", function()
+        hl.exec_cmd(term_cmd())
+    end)
+    hl.bind(super_meta .. " + T", function()
         hl.exec_cmd(kitty_cmd())
     end)
-
     scratchpads.bind(super .. " + Space", "noteing", function()
-        return kitty_cmd("--title noteing")
+        return term_cmd("--title noteing")
     end, {
         size = { "monitor_w*0.78", "monitor_h*0.54" },
     })
     scratchpads.bind(meta .. " + Space", "main", function()
-        return kitty_cmd("--title main")
+        return term_cmd("--title main")
     end, {
         size = { "monitor_w*0.78", "monitor_h*0.54" },
     })

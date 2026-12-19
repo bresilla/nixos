@@ -42,7 +42,7 @@ hexe.layout("default", {
       title = "oslo",
       attrs = { per_cwd = true, inherit_env = true, exclusive = true },
       command = "oslo",
-      add_env = env({ HEXE_FLOAT_NAME = "oslo" }),
+      add_env = env({ OSLO_PROFILE = "agent", HEXE_FLOAT_NAME = "oslo" }),
       add_path = float_path,
     }),
     hexe.float("oslo_2", {
@@ -51,7 +51,7 @@ hexe.layout("default", {
       title = "oslo",
       attrs = { per_cwd = true, inherit_env = true, exclusive = true },
       command = "oslo",
-      add_env = env({ HEXE_FLOAT_NAME = "oslo" }),
+      add_env = env({ OSLO_PROFILE = "agent", HEXE_FLOAT_NAME = "oslo" }),
       add_path = float_path,
     }),
     hexe.float("sandbox", {

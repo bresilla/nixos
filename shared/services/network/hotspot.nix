@@ -144,8 +144,8 @@ let
           /signal:/ { s = $2 } /connected time:/ { t = $3 } /rx bytes:/ { rx = $3 } /tx bytes:/ { tx = $3 }
           END { if (m) print m "\t" s "\t" t "\t" rx "\t" tx }')
         jq -nc --arg st "$stations" --arg le "$leases" '
-          ($le | split("\n") | map(select(length > 0) | split(" ")
-            | {key: .[1], value: {ip: .[2], host: (if .[3] == "*" then null else .[3] end)}}) | from_entries) as $l
+          ($le | split("\n") | map(select(length > 0) | split(" ")) | sort_by(.[0] | tonumber? // 0)
+            | map({key: .[1], value: {ip: .[2], host: (if .[3] == "*" then null else .[3] end)}}) | from_entries) as $l
           | $st | split("\n") | map(select(length > 0) | split("\t")
             | {mac: .[0], signal: (.[1] | tonumber? // null), connected: (.[2] | tonumber? // 0),
                rx: (.[3] | tonumber? // 0), tx: (.[4] | tonumber? // 0)} + ($l[.[0]] // {}))'

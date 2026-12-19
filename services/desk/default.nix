@@ -5,6 +5,7 @@ let
   secretsDir = "/var/lib/desk-secrets";
   hs512File = "${secretsDir}/token-hs512";
   gitWebhookSecretFile = "${secretsDir}/git-webhook-secret";
+  gitSshKeyFile = "${secretsDir}/git_ed25519";
   vecoTokenFile = "${secretsDir}/veco-token";
   deskPkg = config.services.desk.package;
 in {
@@ -42,6 +43,7 @@ in {
       credentials = {
         token-hs512 = hs512File;
         git-webhook-secret = gitWebhookSecretFile;
+        git-ssh-key = gitSshKeyFile;
         veco-token = vecoTokenFile;
       };
       settings = {
@@ -67,9 +69,15 @@ in {
           };
         };
         integrations = {
+          git = {
+            ssh-key-file = "/run/credentials/desk.service/git-ssh-key";
+            ssh-user = "git";
+          };
           veco = {
             url = "https://veco.bresilla.com";
             token-file = "/run/credentials/desk.service/veco-token";
+            ssh-key-file = "/run/credentials/desk.service/git-ssh-key";
+            ssh-user = "git";
           };
           cast.url = "https://cast.bresilla.com";
           bank.url = "https://bank.bresilla.com";
@@ -82,12 +90,13 @@ in {
       before = [ "desk.service" ];
       requiredBy = [ "desk.service" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
-      path = [ pkgs.coreutils deskPkg ];
+      path = [ pkgs.coreutils pkgs.openssh deskPkg ];
       script = ''
         install -d -m 0700 -o root -g root ${secretsDir}
         install -d -m 0750 -o desk -g desk /var/lib/desk
         [ -s ${hs512File} ] || desk admin token keygen --alg hs512 --out ${hs512File}
         [ -s ${gitWebhookSecretFile} ] || desk admin token keygen --alg hs512 --out ${gitWebhookSecretFile}
+        [ -s ${gitSshKeyFile} ] || ssh-keygen -q -t ed25519 -N "" -C "desk@${cfg.domain}" -f ${gitSshKeyFile}
         [ -f ${vecoTokenFile} ] || install -m 0600 -o root -g root /dev/null ${vecoTokenFile}
       '';
     };

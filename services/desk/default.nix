@@ -4,6 +4,8 @@ let
   cfg = config.bresilla.services.desk;
   secretsDir = "/var/lib/desk-secrets";
   hs512File = "${secretsDir}/token-hs512";
+  gitWebhookSecretFile = "${secretsDir}/git-webhook-secret";
+  vecoTokenFile = "${secretsDir}/veco-token";
   deskPkg = config.services.desk.package;
 in {
   options.bresilla.services.desk = {
@@ -39,6 +41,8 @@ in {
       revocationWebhookSecretFile = "/var/lib/revocation/secret";
       credentials = {
         token-hs512 = hs512File;
+        git-webhook-secret = gitWebhookSecretFile;
+        veco-token = vecoTokenFile;
       };
       settings = {
         listen = "127.0.0.1:8070";
@@ -46,6 +50,9 @@ in {
         allowed-hosts = [ cfg.domain "127.0.0.1" "localhost" ];
         database.url = "sqlite:///var/lib/desk/desk.db?mode=rwc";
         storage.local-dir = "/var/lib/desk/attachments";
+        webhooks = {
+          git-secret-file = "/run/credentials/desk.service/git-webhook-secret";
+        };
         auth = {
           token = {
             hs512-secret-file = "/run/credentials/desk.service/token-hs512";
@@ -60,7 +67,10 @@ in {
           };
         };
         integrations = {
-          veco.url = "https://veco.bresilla.com";
+          veco = {
+            url = "https://veco.bresilla.com";
+            token-file = "/run/credentials/desk.service/veco-token";
+          };
           cast.url = "https://cast.bresilla.com";
           bank.url = "https://bank.bresilla.com";
         };
@@ -68,7 +78,7 @@ in {
     };
 
     systemd.services.desk-secrets = {
-      description = "Generate desk signing key";
+      description = "Generate desk signing and webhook keys";
       before = [ "desk.service" ];
       requiredBy = [ "desk.service" ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
@@ -77,6 +87,8 @@ in {
         install -d -m 0700 -o root -g root ${secretsDir}
         install -d -m 0750 -o desk -g desk /var/lib/desk
         [ -s ${hs512File} ] || desk admin token keygen --alg hs512 --out ${hs512File}
+        [ -s ${gitWebhookSecretFile} ] || desk admin token keygen --alg hs512 --out ${gitWebhookSecretFile}
+        [ -f ${vecoTokenFile} ] || install -m 0600 -o root -g root /dev/null ${vecoTokenFile}
       '';
     };
 

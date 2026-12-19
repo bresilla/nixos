@@ -63,12 +63,12 @@ for f in /etc/nixos-containers/*.conf; do
   done
   echo "  exposure:"
   timeout 30 nixos-container run "$c" -- systemd-analyze security --no-pager 2>/dev/null \
-    | grep -E '^(veco|cast|bank|bank-gc|bank-backup|caddy|silo|gate|warp|halo)\.service' | sed 's/^/    /'
+    | grep -E '^(veco|cast|bank|bank-gc|bank-backup|caddy|silo|gate|warp|desk|halo)\.service' | sed 's/^/    /'
 done
 
 # The host's own copies to nest and the kept secrets.
 echo "== host last runs"
-for u in cast-backup gate-backup silo-backup server-keep dump-hub; do
+for u in cast-backup gate-backup silo-backup desk-backup server-keep dump-hub; do
   systemctl show "$u" -p ExecMainExitTimestamp 2>/dev/null | grep -q 'ExecMainExitTimestamp=.' || continue
   printf "    %-26s %s\n" "$u" "$(systemctl show "$u" -p Result -p ExecMainStatus -p ExecMainExitTimestamp | cut -d= -f2- | tr '\n' ' ')"
 done

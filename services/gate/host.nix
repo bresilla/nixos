@@ -8,7 +8,7 @@ let
   domain = "gate.bresilla.com";
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
-  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "info" ];
+  oidcContainers = [ "gate" "veco" "bank" "cast" "silo" "warp" "desk" "info" ];
   activeOidc = lib.filter (c: lib.elem c config.bresilla.server.containers) oidcContainers;
   revocationTargets = [
     { name = "veco"; domain = "veco.bresilla.com"; address = "10.231.0.2"; }
@@ -16,6 +16,7 @@ let
     { name = "cast"; domain = "cast.bresilla.com"; address = "10.231.2.2"; }
     { name = "silo"; domain = "silo.bresilla.com"; address = "10.231.4.2"; }
     { name = "warp"; domain = "warp.bresilla.com"; address = "10.231.5.2"; }
+    { name = "desk"; domain = "desk.bresilla.com"; address = "10.231.7.2"; }
   ];
   activeRevocation = lib.filter (t: lib.elem t.name config.bresilla.server.containers) revocationTargets;
   revocationNames = map (t: t.name) activeRevocation;
@@ -34,6 +35,7 @@ let
       container = "silo";
       claimMaps.silo_policy = { silo_users = [ "readwrite" ]; silo_admins = [ "consoleAdmin" "silo_admin" ]; };
     }
+    { id = "desk"; name = "desk"; landing = "https://desk.bresilla.com"; callbacks = [ "https://desk.bresilla.com/oauth2/callback" ]; group = "desk"; container = "desk"; }
     { id = "info"; name = "info"; landing = "https://info.bresilla.com"; callbacks = [ "https://info.bresilla.com/oauth2/callback" ]; group = "info"; container = "info"; }
   ];
   root = c: "/var/lib/oidc-secrets/containers/${c}";

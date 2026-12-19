@@ -14,6 +14,7 @@ let
     gate = { MemoryMax = "2G"; TasksMax = 1024; };
     silo = { MemoryMax = "4G"; TasksMax = 4096; };
     warp = { MemoryMax = "2G"; TasksMax = 1024; };
+    desk = { MemoryMax = "2G"; TasksMax = 1024; };
     cert = { MemoryMax = "512M"; TasksMax = 256; };
     info = { MemoryMax = "512M"; TasksMax = 256; };
   };
@@ -369,15 +370,18 @@ in {
           # Cast pushes results to bank and reads veco/bank over HTTPS.
           iifname "ve-cast" ip daddr 10.231.1.2 tcp dport { 443, 8080 } accept
           iifname "ve-cast" ip daddr 10.231.0.2 tcp dport 443 accept
-          # Veco webhooks, Radicle CI bridge, and Git LFS call cast and bank.
-          iifname "ve-veco" ip daddr 10.231.2.2 tcp dport 443 accept
-          iifname "ve-veco" ip daddr 10.231.1.2 tcp dport 443 accept
+          # Veco webhooks, Radicle CI bridge, and Git LFS call cast, bank, and desk.
+          iifname "ve-veco" ip daddr { 10.231.1.2, 10.231.2.2, 10.231.7.2 } tcp dport 443 accept
+          # Cast delivers CI webhooks to desk.
+          iifname "ve-cast" ip daddr 10.231.7.2 tcp dport 443 accept
+          # Desk queries veco, bank, cast, and silo over HTTPS.
+          iifname "ve-desk" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.4.2 } tcp dport 443 accept
           # OIDC services reach gate.bresilla.com directly; gate pushes revocations back.
-          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-silo", "ve-warp", "ve-info" } ip daddr 10.231.3.2 tcp dport 443 accept
-          iifname "ve-gate" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.4.2, 10.231.5.2 } tcp dport 443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-silo", "ve-warp", "ve-desk", "ve-info" } ip daddr 10.231.3.2 tcp dport 443 accept
+          iifname "ve-gate" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.4.2, 10.231.5.2, 10.231.7.2 } tcp dport 443 accept
           # Overlay services ask the CA for certificates; the CA verifies their port 443.
-          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-gate", "ve-silo", "ve-warp", "ve-info" } ip daddr 10.231.6.2 tcp dport 8443 accept
-          iifname "ve-cert" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.8.2 } tcp dport 443 accept
+          iifname { "ve-veco", "ve-bank", "ve-cast", "ve-gate", "ve-silo", "ve-warp", "ve-desk", "ve-info" } ip daddr 10.231.6.2 tcp dport 8443 accept
+          iifname "ve-cert" ip daddr { 10.231.0.2, 10.231.1.2, 10.231.2.2, 10.231.3.2, 10.231.4.2, 10.231.5.2, 10.231.7.2, 10.231.8.2 } tcp dport 443 accept
           # CA needs no internet or other outbound access.
           iifname "ve-cert" drop
           iifname "ve-*" ip daddr @private4 drop

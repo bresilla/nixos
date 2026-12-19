@@ -1,10 +1,12 @@
-{ pkgs, termworks, ... }:
+{ pkgs, termworks, servworks, ... }:
 
 {
   # Null where the cache has no build for this system (riscv64).
-  environment.systemPackages = builtins.filter (p: p != null) (map
-    (input: input.packages.${pkgs.stdenv.hostPlatform.system}.default)
-    (builtins.attrValues termworks));
+  environment.systemPackages = builtins.filter (p: p != null) (
+    map (input: input.packages.${pkgs.stdenv.hostPlatform.system}.default)
+      (builtins.attrValues termworks)
+    ++ [ servworks.desk.packages.${pkgs.stdenv.hostPlatform.system}.default ]
+  );
   environment.pathsToLink = [ "/share/pixy" ];
 
   fonts.packages = builtins.filter (p: p != null) [ termworks.goku.packages.${pkgs.stdenv.hostPlatform.system}.goku ];

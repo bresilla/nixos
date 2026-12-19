@@ -44,12 +44,12 @@ in builtins.listToAttrs (map (system: {
   name = system;
   value = {
     termworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")
-      [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "desk" "goku" "midy" ]
+      [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "goku" "midy" ]
       // builtins.intersectAttrs { term = null; }
         (resolveAll system (builtins.getEnv "CACHIX_TERMWORKS_PINS"));
     paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "morf" "eva" ];
     servworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")
-      [ "bank" "cast" "gate" "halo" "silo" "veco" "warp" ];
+      [ "bank" "cast" "desk" "gate" "halo" "silo" "veco" "warp" ];
     bresilla = fromFile system (builtins.getEnv "BRESILLA_PINS");
     firmwares = fromFile system (builtins.getEnv "FIRMWARE_PINS");
     # The shared pin list holds every project; keep ai-nerv's own, any that exist.

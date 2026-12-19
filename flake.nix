@@ -47,6 +47,7 @@
     silo.url = "git+https://github.com/servworks/silo?shallow=1";
     gate.url = "git+https://github.com/servworks/gate?shallow=1";
     halo.url = "git+https://github.com/servworks/halo?shallow=1";
+    desk.url = "git+https://github.com/servworks/desk?shallow=1";
   };
 
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
@@ -102,6 +103,7 @@
           silo = inputs.silo;
           gate = inputs.gate;
           halo = inputs.halo;
+          desk = inputs.desk;
         };
       };
       profiles = lib.genAttrs roles (role: {

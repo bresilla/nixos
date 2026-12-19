@@ -8,11 +8,12 @@ fi
 uid=524288
 dir=/var/lib/acme-secrets
 env_file="$dir/cloudflare.env"
-containers=(bank cast gate info silo veco warp)
+containers=(bank cast desk gate info silo veco warp)
 domains=(
   bank.bresilla.com
   cache.bresilla.com
   cast.bresilla.com
+  desk.bresilla.com
   gate.bresilla.com
   info.bresilla.com
   silo.bresilla.com
@@ -35,7 +36,7 @@ chmod 0400 "$tmp"
 mv -f "$tmp" "$env_file"
 echo "Saved $env_file (0400, $uid:$uid)."
 
-echo "Clearing cached step-ca certs and restarting Caddy in all 7 containers..."
+echo "Clearing cached step-ca certs and restarting Caddy in all ${#containers[@]} containers..."
 for c in "${containers[@]}"; do
   rm -rf "/var/lib/nixos-containers/$c/var/lib/caddy/.local/share/caddy/certificates"
   nixos-container run "$c" -- systemctl restart caddy

@@ -16,6 +16,7 @@ in
     cast.enable = true;
     gate.enable = true;
     warp.enable = true;
+    desk.enable = true;
     kernelModules = ./modules.txt;
     uplink = "enp4s0";
     storage.host = "nest.link";

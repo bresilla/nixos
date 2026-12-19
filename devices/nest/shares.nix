@@ -10,6 +10,7 @@
     cache-chunks = { uid = 3001; split = false; backup = false; };
     id = { split = true; backup = true; };
     s3 = { uid = 3002; split = true; backup = true; };
+    desk = { uid = 3003; split = true; backup = true; };
     build = { split = true; backup = true; };
   };
 }

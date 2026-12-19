@@ -25,12 +25,12 @@ local function is_glass(ctx)
 end
 
 local style_pill_fg = {fg = 0, bold = true}
-local style_recording = use_glass_env and {fg = 8} or {bg = 1, fg = 15, bold = true}
+local style_recording = {bg = 1, fg = 15, bold = true}
 
-local function s_git(ctx) return is_glass(ctx) and {fg = 1, bold = true} or {bg = 1, fg = 0} end
-local function s_host(ctx) return is_glass(ctx) and {fg = 15, italic = true} or {bg = 237, fg = 15, italic = true} end
-local function s_dir(ctx) return is_glass(ctx) and {fg = 15} or {bg = 237, fg = 15} end
-local function s_rec(ctx) return is_glass(ctx) and {fg = 8} or {bg = 1, fg = 15, bold = true} end
+local function s_git(ctx) return {bg = 1, fg = 0} end
+local function s_host(ctx) return {bg = 237, fg = 15, italic = true} end
+local function s_dir(ctx) return {bg = 237, fg = 15} end
+local function s_rec(ctx) return {bg = 1, fg = 15, bold = true} end
 
 local glass_status = {
   role = "bar",
@@ -221,15 +221,7 @@ end
 local function prompt_username(ctx)
   local text = username(ctx)
   if not text then return nil end
-  if not is_glass(ctx) then
-    return pixy.text(" " .. text .. " ", prompt_accent(ctx))
-  end
-  return pixy.pill(pixy.text(" " .. text .. " ", style_pill_fg), {
-    fill = 1,
-    fallback_bg = 1,
-    a = 92,
-    r = 6,
-  })
+  return pixy.text(" " .. text .. " ", prompt_accent(ctx))
 end
 
 local function prompt_direnv(ctx)
@@ -262,7 +254,7 @@ end
 local function prompt_status(ctx)
   local status = tonumber(ctx.values.status or 0) or 0
   if status == 0 then return nil end
-  return pixy.text(" " .. tostring(status) .. " ", is_glass(ctx) and {fg = 9, bold = true} or {bg = 0, fg = 9})
+  return pixy.text(" " .. tostring(status) .. " ", {bg = 0, fg = 9})
 end
 
 local function prompt_container(ctx)
@@ -281,10 +273,7 @@ end
 local function prompt_pod(ctx)
   local name = trim(tostring(value(ctx, "pod_name") or pixy.host.env("HEXE_POD_NAME") or ""))
   if not name then return nil end
-  if not is_glass(ctx) then
-    return pixy.text("| " .. name .. " |", {bg = 5, fg = 0})
-  end
-  return pixy.text(" " .. name .. " ", {fg = 2, bold = true})
+  return pixy.text("| " .. name .. " |", {bg = 5, fg = 0})
 end
 
 local function prompt_directory(ctx)
@@ -412,21 +401,8 @@ local function status_tabs(ctx)
   for index, tab in ipairs(tabs) do
     local title = type(tab) == "table" and tostring(tab.title or tab.name or index) or tostring(tab)
     local active = type(tab) == "table" and tab.active == true or value(ctx, "active_tab") == index - 1
-    if not is_glass(ctx) then
-      if #children > 0 then children[#children + 1] = pixy.text("|", {fg = 7}) end
-      children[#children + 1] = pixy.text(" " .. title .. " ", active and s_git(ctx) or {bg = 237, fg = 250})
-    else
-      if #children > 0 then children[#children + 1] = pixy.text(" · ", {fg = 8}) end
-      if active then
-        children[#children + 1] = pixy.pill(pixy.text(" " .. title .. " ", style_pill_fg), {
-          fill = 1,
-          a = 92,
-          r = 6,
-        })
-      else
-        children[#children + 1] = pixy.text(" " .. title .. " ", {fg = 7})
-      end
-    end
+    if #children > 0 then children[#children + 1] = pixy.text("|", {fg = 7}) end
+    children[#children + 1] = pixy.text(" " .. title .. " ", active and s_git(ctx) or {bg = 237, fg = 250})
   end
   return pixy.row(children)
 end
@@ -439,18 +415,12 @@ local function status_battery(ctx)
     battery = system.battery(ctx)
   end
   if not battery or not battery.percent then return nil end
-  return pixy.text(" " .. tostring(battery.percent) .. "% ", is_glass(ctx) and {fg = 7} or {bg = 237, fg = 250})
+  return pixy.text(" " .. tostring(battery.percent) .. "% ", {bg = 237, fg = 250})
 end
 
 local function status_recording(ctx)
   local active = value(ctx, "recording") == true
-  if not is_glass(ctx) then
-    return pixy.text(active and " REC " or " rec ", s_rec(ctx))
-  end
-  if active then
-    return pixy.pill(pixy.text(" ● REC ", style_pill_fg), { fill = 1, a = 92, r = 6 })
-  end
-  return pixy.text(" rec ", s_rec(ctx))
+  return pixy.text(active and " REC " or " rec ", s_rec(ctx))
 end
 
 -- The padding takes the body's background, not a fixed one.
@@ -675,19 +645,12 @@ end
 
 local status_left = {
   pixy.segment("clock", function(ctx)
-    return pixy.text(" " .. clock(ctx) .. " ", is_glass(ctx) and {fg = 7, bold = true} or {bg = 237, fg = 250, bold = true})
+    return pixy.text(" " .. clock(ctx) .. " ", {bg = 237, fg = 250, bold = true})
   end, {priority = 10}),
   pixy.segment("session", function(ctx)
     local session = trim(tostring(value(ctx, "session") or ""))
     if not session then return nil end
-    if not is_glass(ctx) then
-      return pixy.text("| " .. session .. " |", s_git(ctx))
-    end
-    return pixy.pill(pixy.text(" " .. session .. " ", style_pill_fg), {
-      fill = 1,
-      a = 92,
-      r = 6,
-    })
+    return pixy.text("| " .. session .. " |", s_git(ctx))
   end, {priority = 30}),
   pixy.segment("spinner", status_spinner, {priority = 20}),
   pixy.segment("random", status_random, {priority = 200000}),

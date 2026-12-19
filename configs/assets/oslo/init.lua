@@ -71,7 +71,13 @@ oslo.misc.interrupt_escape = 3
 -- never coloured into a pipe" failed because of it.
 --
 -- `oslo.fs.read`, not `io.open`: oslo's Lua has no file handles.
-if oslo.sys.interactive() and oslo.env.get("TERM_PROGRAM") ~= "term" then
+local is_term_host = oslo.env.get("TERM_PROGRAM") == "term"
+  or oslo.env.get("TERM") == "xterm-term"
+  or oslo.env.get("TERM_EXT_OSC") ~= nil
+local is_ssh = oslo.env.get("SSH_CONNECTION") ~= nil
+  or oslo.env.get("SSH_TTY") ~= nil
+  or oslo.env.get("SSH_CLIENT") ~= nil
+if oslo.sys.interactive() and not is_term_host and not is_ssh then
   local wal = oslo.fs.read(oslo.env.get("HOME") .. "/.cache/wal/sequences")
   if wal then
     io.write(wal)

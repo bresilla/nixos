@@ -112,12 +112,12 @@ for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
   # Disable all builders: missing binaries must not trigger source builds.
   "${copy[@]}" "${paths[@]}" </dev/tty 2> >(grep -v -- "--add-root" >&2)
 done
-# eva's NixOS module joins the flake the same way, from the host's eva output.
-eva="$(CACHIX_RESOLVED="$work/resolved.json" CACHIX_SYSTEM="$system" \
+# evaa's NixOS module joins the flake the same way, from the host's evaa output.
+evaa="$(CACHIX_RESOLVED="$work/resolved.json" CACHIX_SYSTEM="$system" \
   nix --extra-experimental-features nix-command eval --impure --raw --expr '
-    (builtins.fromJSON (builtins.readFile (builtins.getEnv "CACHIX_RESOLVED"))).${builtins.getEnv "CACHIX_SYSTEM"}.paneworks.eva')"
-[[ -f "$eva/nixos/default.nix" ]] || { echo "No NixOS module in $eva" >&2; exit 1; }
+    (builtins.fromJSON (builtins.readFile (builtins.getEnv "CACHIX_RESOLVED"))).${builtins.getEnv "CACHIX_SYSTEM"}.paneworks.evaa')"
+[[ -f "$evaa/nixos/default.nix" ]] || { echo "No NixOS module in $evaa" >&2; exit 1; }
 rm -rf -- "${repo:?}/eva-module"
-cp -r -- "$eva/nixos" "$repo/eva-module"
+cp -r -- "$evaa/nixos" "$repo/eva-module"
 chmod -R u+w -- "$repo/eva-module"
 cp "$work/resolved.json" "$repo/cache-binaries.json"

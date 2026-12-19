@@ -47,7 +47,7 @@ in builtins.listToAttrs (map (system: {
       [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "goku" "midy" ]
       // builtins.intersectAttrs { term = null; }
         (resolveAll system (builtins.getEnv "CACHIX_TERMWORKS_PINS"));
-    paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "morf" "eva" ];
+    paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "evaa" ];
     servworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")
       [ "bank" "cast" "desk" "gate" "halo" "silo" "veco" "warp" ];
     bresilla = fromFile system (builtins.getEnv "BRESILLA_PINS");

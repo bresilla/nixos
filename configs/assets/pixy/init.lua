@@ -28,7 +28,6 @@ local style_pill_fg = {fg = 0, bold = true}
 local style_recording = use_glass_env and {fg = 8} or {bg = 1, fg = 15, bold = true}
 
 local function s_git(ctx) return is_glass(ctx) and {fg = 1, bold = true} or {bg = 1, fg = 0} end
-local function s_unfocused(ctx) return is_glass(ctx) and {fg = 8} or {bg = 237, fg = 250} end
 local function s_host(ctx) return is_glass(ctx) and {fg = 15, italic = true} or {bg = 237, fg = 15, italic = true} end
 local function s_dir(ctx) return is_glass(ctx) and {fg = 15} or {bg = 237, fg = 15} end
 local function s_rec(ctx) return is_glass(ctx) and {fg = 8} or {bg = 1, fg = 15, bold = true} end
@@ -96,13 +95,8 @@ local function value(ctx, name)
   return nil
 end
 
-local function is_unfocused(ctx)
-  local f = value(ctx, "focused")
-  return f == false or f == "false" or f == "0"
-end
-
 local function prompt_accent(ctx)
-  return is_unfocused(ctx) and s_unfocused(ctx) or s_git(ctx)
+  return s_git(ctx)
 end
 
 local function pane_value(ctx, name)
@@ -230,10 +224,9 @@ local function prompt_username(ctx)
   if not is_glass(ctx) then
     return pixy.text(" " .. text .. " ", prompt_accent(ctx))
   end
-  local unfocused = is_unfocused(ctx)
-  return pixy.pill(pixy.text(" " .. text .. " ", unfocused and s_unfocused(ctx) or style_pill_fg), {
-    fill = unfocused and "bg+16" or 1,
-    fallback_bg = unfocused and 237 or 1,
+  return pixy.pill(pixy.text(" " .. text .. " ", style_pill_fg), {
+    fill = 1,
+    fallback_bg = 1,
     a = 92,
     r = 6,
   })
@@ -276,13 +269,12 @@ local function prompt_container(ctx)
   local kind = container(ctx)
   if not kind or kind == "none" then return nil end
   local mark = kind == "lxc" and " >> " or " :: "
-  local style = is_unfocused(ctx) and s_unfocused(ctx) or {bg = 5, fg = 0}
-  return pixy.row({pixy.text(" ", {bg = 0, fg = 0}), pixy.text(mark, style)})
+  return pixy.row({pixy.text(" ", {bg = 0, fg = 0}), pixy.text(mark, {bg = 5, fg = 0})})
 end
 
 local function prompt_language(ctx)
   if not ctx.values.language then return nil end
-  local style = is_glass(ctx) and {fg = is_unfocused(ctx) and 245 or 1} or {bg = 0, fg = is_unfocused(ctx) and 245 or 1}
+  local style = is_glass(ctx) and {fg = 1} or {bg = 0, fg = 1}
   return pixy.text(ctx.values.language == "lua" and " λ " or " $ ", style)
 end
 
@@ -290,9 +282,9 @@ local function prompt_pod(ctx)
   local name = trim(tostring(value(ctx, "pod_name") or pixy.host.env("HEXE_POD_NAME") or ""))
   if not name then return nil end
   if not is_glass(ctx) then
-    return pixy.text("| " .. name .. " |", is_unfocused(ctx) and s_unfocused(ctx) or {bg = 5, fg = 0})
+    return pixy.text("| " .. name .. " |", {bg = 5, fg = 0})
   end
-  return pixy.text(" " .. name .. " ", is_unfocused(ctx) and s_unfocused(ctx) or {fg = 2, bold = true})
+  return pixy.text(" " .. name .. " ", {fg = 2, bold = true})
 end
 
 local function prompt_directory(ctx)

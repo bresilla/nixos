@@ -133,7 +133,7 @@ if on_path("pixy") then
              "--width", "$cols",
              "--set", "status=$status", "--set", "duration_ms=$duration_ms",
              "--set", "jobs=$jobs", "--set", "language=$language",
-             "--set", "vimode=$vimode", "--set", "focused=$focused" },
+             "--set", "vimode=$vimode" },
     timeout_ms = 30,
     async = true,
   }
@@ -155,7 +155,7 @@ if on_path("pixy") then
     command = "pixy",
     args = { "render", "prompt.right", "--target=ansi", "--layer-meta",
              "--set", "status=$status", "--set", "language=$language",
-             "--set", "vimode=$vimode", "--set", "focused=$focused",
+             "--set", "vimode=$vimode",
              "--frames-ms", "$frames_ms",
              -- The turning glyph is opt-in, so a prompt that never asked for one
              -- does not grow it. `frame=$frame` used to be the request as well as

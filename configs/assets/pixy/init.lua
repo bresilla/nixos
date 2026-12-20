@@ -950,10 +950,102 @@ local function trek_empty(ctx)
   })
 end
 
+local glass_trek_sidebar = {
+  role = "bar",
+  pad_x = 10,
+  pad_y = 6,
+  border_w = 2,
+  active_bg = "p1",
+  active_a = 100,
+  active_fg = 0,
+  active_pad_x = 8,
+  active_pad_y = 4,
+  hover_bg = "bg+14",
+  hover_a = 80,
+  panel_bg = "bg+8",
+  panel_bg2 = "bg+3",
+  panel_grad = "v",
+  panel_a = 84,
+  backdrop_blur = 16,
+  border = "p1",
+  border_a = 36,
+  radius = 0,
+}
+
+local function trek_sidebar(ctx)
+  local w = tonumber(value(ctx, "sidebar_width")) or 1
+  local h = tonumber(value(ctx, "sidebar_height")) or 24
+  local origin = tonumber(value(ctx, "sidebar_origin")) or 0
+  local slot_h = tonumber(value(ctx, "sidebar_slot")) or 2
+  local help_row = tonumber(value(ctx, "help_row")) or -1
+  local hover_help = value(ctx, "hover_help") == true
+  local tabs = value(ctx, "sidebar_tabs")
+  if type(tabs) ~= "table" then tabs = {} end
+
+  local pad_l = w >= 3 and " " or ""
+  local pad_r = w >= 3 and " " or ""
+  local blank = string.rep(" ", w)
+  local cap_top = string.rep("▄", w)
+  local cap_bot = string.rep("▀", w)
+
+  local rows = {}
+  for y = 0, h - 1 do
+    rows[y] = pixy.text(blank, {})
+  end
+
+  local function put_capsule(mid, icon, col_bg, col_fg, is_bold)
+    if mid - 1 >= 0 and mid - 1 < h then
+      rows[mid - 1] = pixy.text(cap_top, { fg = col_bg })
+    end
+    if mid >= 0 and mid < h then
+      rows[mid] = pixy.text(pad_l .. icon .. pad_r, { fg = col_fg, bg = col_bg, bold = is_bold })
+    end
+    if mid + 1 >= 0 and mid + 1 < h then
+      rows[mid + 1] = pixy.text(cap_bot, { fg = col_bg })
+    end
+  end
+
+  local glass = is_glass(ctx)
+  local hover_tab, hover_mid = nil, -1
+  local active_tab, active_mid = nil, -1
+  for i = 1, #tabs do
+    local t = tabs[i]
+    if type(t) == "table" then
+      local mid = origin + (i - 1) * slot_h + math.floor(slot_h / 2)
+      local icon = tostring(t.icon or " ")
+      if t.active then
+        active_tab, active_mid = icon, mid
+      elseif t.hover then
+        hover_tab, hover_mid = icon, mid
+      elseif mid >= 0 and mid < h then
+        rows[mid] = pixy.text(pad_l .. icon .. pad_r, { fg = 245, dim = true })
+      end
+    end
+  end
+  if not glass then
+    if hover_tab then
+      put_capsule(hover_mid, hover_tab, 237, 15, false)
+    end
+    if active_tab then
+      put_capsule(active_mid, active_tab, 1, 0, true)
+    end
+  end
+  if help_row > 0 and help_row < h then
+    rows[help_row] = pixy.text(pad_l .. "?" .. pad_r, hover_help and { fg = 15, bold = true } or { fg = 245, dim = true })
+  end
+
+  local out = {}
+  for y = 0, h - 1 do
+    out[#out + 1] = rows[y]
+  end
+  return pixy.column(out)
+end
+
 pixy.zone("trek.header", { pixy.segment("bar", trek_header) })
 pixy.zone("trek.footer", { pixy.segment("bar", trek_footer) })
 pixy.zone("trek.dialog", { pixy.segment("title", trek_dialog) })
 pixy.zone("trek.empty", { pixy.segment("banner", trek_empty) })
+pixy.zone("trek.sidebar", { pixy.segment("rail", trek_sidebar) }, { layer = glass_trek_sidebar })
 
 if pixy.spark then
   pixy.spark({

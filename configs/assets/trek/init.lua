@@ -2,6 +2,7 @@ local trek = require("trek")
 
 trek.hidden = false
 trek.start_tab = "tree"
+trek.icon_scale = 2
 trek.preview_shrink = 40
 
 -- Delegate chrome painting to pixy while keeping built-in fallback if unavailable.
@@ -11,6 +12,7 @@ trek.decor = {
   footer = "trek.footer",
   dialog = "trek.dialog",
   empty = "trek.empty",
+  sidebar = "trek.sidebar",
   refresh_ms = 250,
 }
 

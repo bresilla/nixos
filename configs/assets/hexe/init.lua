@@ -86,6 +86,16 @@ hexe.key({ hexe.key.ctrl, hexe.key.alt, hexe.key.right }, hexe.action.focus.move
 hexe.key({ hexe.key.ctrl, hexe.key.alt, hexe.key.p }, hexe.action.overlay.sprite_toggle(), { mode = hexe.mode.act_and_consume })
 hexe.key({ hexe.key.ctrl, hexe.key.alt, hexe.key.shift, hexe.key.p }, hexe.action.overlay.sprite_toggle(), { mode = hexe.mode.act_and_consume })
 
+if hexe.gesture then
+  hexe.key("2x:\\", hexe.action.float.toggle("\\"), {
+    id = "trek_explorer",
+    tap_window_ms = 180,
+    prior_idle_ms = 120,
+    defer = true,
+    when = function(ctx) return not focused_process_is_editor(ctx) end,
+  })
+end
+
 ---------------------------------------------------------------------------- settings
 
 -- Nested data stays nested: what changed is how a setting is delivered, not

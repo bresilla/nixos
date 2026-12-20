@@ -45,7 +45,7 @@ in builtins.listToAttrs (map (system: {
   value = {
     termworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")
       [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "goku" "midy" ]
-      // builtins.intersectAttrs { term = null; }
+      // builtins.intersectAttrs { term = null; knot = null; }
         (resolveAll system (builtins.getEnv "CACHIX_TERMWORKS_PINS"));
     paneworks = resolve system (builtins.getEnv "CACHIX_PANEWORKS_PINS") [ "evaa" ];
     servworks = resolve system (builtins.getEnv "CACHIX_TERMWORKS_PINS")

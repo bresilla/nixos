@@ -112,8 +112,8 @@ in {
         out=/srv/bank/backups/$(date +%F)
         install -d -m 0700 "$out"
         sqlite3 ${dir}/server.db ".backup '$out/server.db'"
-        sqlite3 ${dir}/ui.db ".backup '$out/ui.db'"
-        cp -f ${dir}/pins.json "$out/"
+        [ -f ${dir}/ui.db ] && sqlite3 ${dir}/ui.db ".backup '$out/ui.db'" || true
+        [ -f ${dir}/pins.json ] && cp -f ${dir}/pins.json "$out/" || true
         find /srv/bank/backups -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
@@ -129,7 +129,7 @@ in {
       startAt = "daily";
       unitConfig.RequiresMountsFor = [ storage ];
       environment.RUST_LOG = "info";
-      path = [ pkgs.sqlite pkgs.jq ];
+      path = [ pkgs.sqlite ];
       serviceConfig = sandbox // {
         Type = "oneshot";
         User = "bank";
@@ -139,15 +139,13 @@ in {
         ReadWritePaths = [ dir storage ];
       };
       script = ''
-        if jq -e 'type == "object" and length > 0' ${dir}/pins.json > /dev/null 2>&1; then
+        pin_count=$(sqlite3 -cmd ".timeout 30000" ${dir}/server.db "SELECT COUNT(*) FROM pin;" 2>/dev/null || echo 0)
+        if [ "$pin_count" -gt 0 ]; then
           sqlite3 -cmd ".timeout 30000" ${dir}/server.db <<SQL
-        CREATE TEMP TABLE pinned AS
-          SELECT c.value AS cache, p.value ->> 'storePath' AS path
-          FROM json_each('["bresilla","packages"]') c, json_each(readfile('${dir}/pins.json')) p;
         CREATE TEMP TABLE kept AS
           WITH RECURSIVE k(cache_id, path) AS (
-            SELECT o.cache_id, o.store_path FROM object o JOIN cache c ON c.id = o.cache_id
-              JOIN pinned q ON q.path = o.store_path AND q.cache = c.name
+            SELECT o.cache_id, o.store_path FROM object o
+              JOIN pin p ON p.cache_id = o.cache_id AND p.store_path = o.store_path
             UNION
             SELECT k.cache_id, d.store_path FROM k
               JOIN object p ON p.cache_id = k.cache_id AND p.store_path = k.path
@@ -168,7 +166,7 @@ in {
         DELETE FROM object WHERE id IN (SELECT id FROM doomed);
         SQL
         else
-          echo "no pins; skipping the unpinned cleanup"
+          echo "no pins in server.db; skipping the unpinned cleanup"
         fi
 
         for pass in $(seq 1 200); do

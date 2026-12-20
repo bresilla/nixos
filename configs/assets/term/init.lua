@@ -35,7 +35,6 @@ term.cursor.click_to_move = true
 
 -- Scrollback, selection, clipboard, mouse, bell, performance
 term.scrollback.lines = 10000
-term.scrollback.pager = "less --chop-long-lines --RAW-CONTROL-CHARS +INPUT_LINE_NUMBER"
 
 term.selection.copy_on_select = "clipboard"
 term.selection.word_chars = ":@-./_~?&=%+#"

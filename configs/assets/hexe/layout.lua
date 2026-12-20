@@ -71,7 +71,7 @@ hexe.layout("default", {
       enabled = true,
       title = "trek",
       size = { width = 30, height = 70 },
-      attrs = { per_cwd = true, inherit_env = true, exclusive = true, destroy = true },
+      attrs = { per_cwd = true, inherit_env = true, exclusive = false, destroy = true },
       command = "trek --explore --serve --preview-shrink 40",
       add_env = env({ HEXE_FLOAT_NAME = "trek" }),
       add_path = float_path,

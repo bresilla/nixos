@@ -74,7 +74,7 @@ in {
       credentials.revocation-webhook-secret = "/var/lib/revocation/secret";
       auth = {
         externalLogin = cfg.login != null;
-        adminGroup = "veco_admin";
+        adminGroup = "admin";
         trustedUnixSocket = true;
         token = {
           jwksUrl = "https://gate.bresilla.com/.well-known/servworks-pq-jwks.json";

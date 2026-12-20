@@ -13,10 +13,11 @@ term.font.bold_italic = "postscript_name=Goku-600Italic"
 term.font.features = { "calt", "liga" }
 
 -- Window & padding
-local BASE_PADDING = 30
+local BASE_PADDING = 36
 term.window.width = 640
 term.window.height = 400
 term.window.padding = BASE_PADDING
+term.window.padding_flex = 50
 term.window.hide_decorations = true
 term.window.remember_size = false
 term.window.opacity = 100

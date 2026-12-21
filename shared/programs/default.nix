@@ -13,6 +13,7 @@ in
   imports = [
     ./terminal.nix
     ./termworks.nix
+    ./servworks.nix
     ./agents.nix
     ./eva.nix
     ./paneworks.nix

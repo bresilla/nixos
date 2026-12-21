@@ -127,7 +127,18 @@ in {
       wants = [ "warp.service" ];
     };
 
-    services.caddy = {
+    services.caddy = let
+      authBlock = ''
+        forward_auth 127.0.0.1:8097 {
+          uri /oauth2/auth
+          copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
+          @out status 401
+          handle_response @out {
+            redir * /oauth2/start?rd={uri}
+          }
+        }
+      '';
+    in {
       enable = true;
       globalConfig = "auto_https disable_redirects";
       virtualHosts."${cfg.domain}:443".extraConfig = ''
@@ -140,10 +151,16 @@ in {
         handle /v1/* {
           reverse_proxy 127.0.0.1:8080
         }
-        handle /api/v1/auth/* {
+        handle /api/v1/auth/cli-login {
+          route {
+            ${authBlock}
+            reverse_proxy 127.0.0.1:8080
+          }
+        }
+        handle /api/v1/* {
           reverse_proxy 127.0.0.1:8080
         }
-        handle /api/v1/internal/revocations {
+        handle /healthz {
           reverse_proxy 127.0.0.1:8080
         }
         handle /readyz {
@@ -161,14 +178,7 @@ in {
         }
         handle {
           route {
-            forward_auth 127.0.0.1:8097 {
-              uri /oauth2/auth
-              copy_headers X-Auth-Request-Preferred-Username>X-Forwarded-Preferred-Username X-Auth-Request-Groups>X-Forwarded-Groups
-              @out status 401
-              handle_response @out {
-                redir * /oauth2/start?rd={uri}
-              }
-            }
+            ${authBlock}
             reverse_proxy 127.0.0.1:8097
           }
         }

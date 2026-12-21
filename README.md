@@ -47,6 +47,7 @@ snapshots hourly, and dump pushes the daily snapshot to the targets on
 
 ```sh
 sudo nixos-update                       # GitHub's main
+sudo nixos-downgrade                    # roll back one generation
 ~/.dot/install.sh                       # this checkout, local edits included
 curl -fsSL https://nix.bresilla.dev | bash
 ```

@@ -15,6 +15,35 @@ let
       bash < "$installer"
     '';
   };
+  downgrade = pkgs.writeShellApplication {
+    name = "nixos-downgrade";
+    runtimeInputs = [ config.system.build.nixos-rebuild config.nix.package pkgs.coreutils ];
+    text = ''
+      profile="/nix/var/nix/profiles/system"
+      if [ "''${1:-}" = "list" ] || [ "''${1:-}" = "--list" ] || [ "''${1:-}" = "-l" ]; then
+        exec nixos-rebuild list-generations
+      fi
+      if [ "$(id -u)" -ne 0 ]; then
+        echo "error: run with sudo nixos-downgrade" >&2
+        exit 1
+      fi
+      if [ "$#" -eq 0 ]; then
+        exec nixos-rebuild switch --rollback
+      fi
+      if [ "$#" -eq 1 ] && [[ "$1" =~ ^[0-9]+$ ]]; then
+        link="''${profile}-$1-link"
+        if [ ! -e "$link" ]; then
+          echo "error: generation $1 not found" >&2
+          nixos-rebuild list-generations >&2 || true
+          exit 1
+        fi
+        nix-env --profile "$profile" --switch-generation "$1"
+        exec "$link/bin/switch-to-configuration" switch
+      fi
+      echo "usage: sudo nixos-downgrade [list | <generation>]" >&2
+      exit 2
+    '';
+  };
 in
 {
   imports = [
@@ -72,7 +101,7 @@ in
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       ] ++ map (cache: cache.key) caches;
 
-      environment.systemPackages = [ update ];
+      environment.systemPackages = [ update downgrade ];
 
       # Keep the last five systems; below 10G free, Nix collects until 30G is free.
       nix.gc = {
@@ -115,13 +144,17 @@ in
       in ''
         Defaults passprompt="${sgr "3;97;48;5;237"} %h ${sgr "23;30;41"} %p ${sgr "0"} password for ${sgr "30;48;2;204;36;29"} sudo ${sgr "0"}: ", passprompt_override
       '';
-      # The updater only; "" forbids arguments.
+      # The updater and rollback commands only; "" forbids arguments.
       security.sudo.extraRules = [
         {
           users = [ config.bresilla.user.name ];
           commands = [
             {
               command = ''/run/current-system/sw/bin/nixos-update ""'';
+              options = [ "NOPASSWD" ];
+            }
+            {
+              command = ''/run/current-system/sw/bin/nixos-downgrade ""'';
               options = [ "NOPASSWD" ];
             }
           ];

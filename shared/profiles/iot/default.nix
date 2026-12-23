@@ -32,8 +32,8 @@
   bresilla.services.netbird.routingFeatures = lib.mkDefault "client";
   # IoT boards run unattended: sudo without a password for wheel.
   security.sudo.wheelNeedsPassword = false;
-  # No names for the VPN and VM hosts: IoT boards only need to reach what they are given.
-  networking.extraHosts = lib.mkForce "";
+  # No names for the VPN and VM hosts, only the binary cache that updates come from.
+  networking.extraHosts = lib.mkForce "${(lib.importJSON ../../../devices/hive/device.json).netbird} bank.bresilla.com cache.bresilla.com";
   bresilla.features.system.uinput.enable = lib.mkDefault true;
   bresilla.features.system.hardwareDev.enable = lib.mkDefault true;
   services.hardware.bolt.enable = lib.mkDefault true;

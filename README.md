@@ -3,7 +3,7 @@
 My machines, one flake. `install.sh` installs and updates them.
 
 ```text
-shared/      profiles (laptop, workstation, handheld, phone, server, iot) and the modules they use
+shared/      profiles (laptop, workstation, builder, handheld, phone, server, iot) and the modules they use
 devices/     one folder per hostname: device.json, disks, machine-only settings
 services/    what hive hosts, one NixOS container each
 packages/    built by CI into bank.bresilla.com

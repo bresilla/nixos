@@ -38,7 +38,7 @@ local function main()
   local repo = arg[1]
   if not repo or not oslo.fs.exists(repo .. "/flake.nix") then die("Launch this through install.sh") end
   local caches = oslo.json.decode(assert(oslo.fs.read(repo .. "/shared/caches.json")))
-  local roles = {"laptop", "workstation", "server", "phone", "handheld", "iot"}
+  local roles = {"laptop", "workstation", "builder", "server", "phone", "handheld", "iot"}
   local function valid_role(role)
     for _, name in ipairs(roles) do if role == name then return true end end
     return false
@@ -203,9 +203,26 @@ local function main()
     end
     if info.install ~= "disko" then die("Unsupported installation method") end
     layout = repo .. "/devices/" .. device .. "/storage.nix"
+    -- A portable device names no disk; the answer stays in this machine's local.nix.
+    if info.disk == "ask" then
+      local disks, labels = {}, {}
+      for path in run({"lsblk", "-dnpro", "NAME,TYPE"}, true):gmatch("(%S+) disk") do
+        if not run({"lsblk", "-nr", "-o", "MOUNTPOINT", path}, true):match("%S") then
+          local label = run({"lsblk", "-dn", "-o", "PATH,SIZE,TRAN,MODEL", path}, true):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+          disks[label] = path
+          table.insert(labels, label)
+        end
+      end
+      if #labels == 0 then die("No unmounted disk was found") end
+      local disk = disks[choose("Disk to erase", labels)]
+      for link in run({"find", "/dev/disk/by-id", "-type", "l"}, true):gmatch("[^\n]+") do
+        if oslo.run{"test", link, "-ef", disk}.ok then disk = link; break end
+      end
+      write(repo .. "/local.nix", "{ disko.devices.disk." .. device .. ".device = " .. quoted(disk) .. "; }\n")
+    end
   else
     role = arg[2] or choose("Profile", roles)
-    if not valid_role(role) then die("Choose laptop, workstation, server, phone, handheld or iot") end
+    if not valid_role(role) then die("Choose laptop, workstation, builder, server, phone, handheld or iot") end
     device = input("Device name", nil, function(value)
       return value:match("^[a-z0-9][a-z0-9_-]*$") and not oslo.fs.exists(repo .. "/devices/" .. value),
         "Choose a new name using lowercase letters, digits, hyphens and underscores"

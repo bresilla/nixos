@@ -53,7 +53,7 @@
   outputs = inputs@{ nixpkgs, disko, home-manager, ... }:
     let
       lib = nixpkgs.lib;
-      roles = [ "laptop" "workstation" "server" "phone" "handheld" "iot" ];
+      roles = [ "laptop" "workstation" "builder" "server" "phone" "handheld" "iot" ];
       deviceDirs = lib.filterAttrs (name: type:
         type == "directory" && builtins.pathExists (./devices + "/${name}/device.json")
       ) (builtins.readDir ./devices);
@@ -151,7 +151,7 @@
           else
           lib.optional (builtins.pathExists ./hardware.nix) ./hardware.nix
           ++ lib.optional (builtins.pathExists ./disko.nix) ./disko.nix
-          ++ lib.optional (builtins.elem role [ "laptop" "workstation" "server" ]) ./shared/system/boot/uefi.nix);
+          ++ lib.optional (builtins.elem role [ "laptop" "workstation" "builder" "server" ]) ./shared/system/boot/uefi.nix);
       in nixpkgs.lib.nixosSystem { inherit specialArgs; modules = modules ++ pinKernel; };
       configurations = lib.genAttrs roles (role: mkHost role (defaultDevice role) false)
         // lib.mapAttrs (name: info: mkHost info.profile name false)

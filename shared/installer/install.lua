@@ -80,11 +80,11 @@ local function main()
       role, device = machine.profile, machine.device
       if type(device) ~= "string" or not device:match("^[a-z0-9][a-z0-9_-]*$") then die("Invalid saved device name") end
       -- Device folders are named after hosts; identities saved under older names follow.
-      local renamed = {fp6 = "fair", odin3 = "odin", t480 = "nova", xps = "core",
+      local renamed = {fp6 = "fair", odin3 = "odin", t480 = "nova", xps = "core", logi = "benq",
         ["aetina-orinnx"] = "orin", ["ayn-odin3"] = "odin", ["beelink-memini"] = "nest", ["custom-z790"] = "tron",
         ["dell-xps15"] = "core", ["fairphone-fp6"] = "fair", ["lenovo-pgx"] = "lama", ["lenovo-t480"] = "nova",
         ["lenovo-tb321fu"] = "lego", ["microsoft-surfacepro5"] = "surf", ["minisforum-hm90"] = "hive",
-        ["onlogic-k800"] = "logi", ["raspberrypi-pi5"] = "rasp", ["starfive-visionfive2lite"] = "risc"}
+        ["onlogic-k800"] = "benq", ["raspberrypi-pi5"] = "rasp", ["starfive-visionfive2lite"] = "risc"}
       if renamed[device] then
         device = renamed[device]
         write(repo .. "/machine.nix", "{ profile = " .. quoted(role) .. "; device = " .. quoted(device) .. "; }\n")

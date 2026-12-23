@@ -4,5 +4,6 @@
   "system": "aarch64-linux",
   "install": "disko",
   "boot": "uefi",
-  "model": "aetina-orinnx"
+  "model": "aetina-orinnx",
+  "netbird": "100.68.162.177"
 }

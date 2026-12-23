@@ -1,4 +1,4 @@
-# OnLogic K800 (hostname `logi`)
+# OnLogic K800 (hostname `benq`)
 
 Industrial PC with an i9-13900E and 32 GB, on the iot profile.
 

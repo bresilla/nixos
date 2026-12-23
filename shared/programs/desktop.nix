@@ -1,4 +1,4 @@
-{ config, lib, pkgs, bresilla, ... }:
+{ config, lib, pkgs, pkgsUnstable, bresilla, ... }:
 
 let
   cfg = config.bresilla.programs.desktop;
@@ -46,6 +46,8 @@ in
         slurp
         spotifyd
         sqlite
+        # 26.05 marks surf broken; unstable has the build that works.
+        pkgsUnstable.surf
         surfraw
         tesseract
         tigervnc

@@ -91,8 +91,8 @@ in
             ${lib.optionalString (config.networking.firewall.checkReversePath != false) "fib daddr type != local return"}
             ct state established,related accept
             meta l4proto { icmp, ipv6-icmp } accept
-            ${lib.optionalString (guard.tcp != [ ]) "tcp dport { ${guard.tcp} } accept"}
-            ${lib.optionalString (guard.udp != [ ]) "udp dport { ${guard.udp} } accept"}
+            ${lib.optionalString (guard.tcp != "") "tcp dport { ${guard.tcp} } accept"}
+            ${lib.optionalString (guard.udp != "") "udp dport { ${guard.udp} } accept"}
             drop
           }
         '';

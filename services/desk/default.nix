@@ -7,6 +7,8 @@ let
   gitWebhookSecretFile = "${secretsDir}/git-webhook-secret";
   gitSshKeyFile = "${secretsDir}/git_ed25519";
   vecoTokenFile = "${secretsDir}/veco-token";
+  s3AccessKeyFile = "${secretsDir}/s3-access-key";
+  s3SecretKeyFile = "${secretsDir}/s3-secret-key";
   deskPkg = config.services.desk.package;
 in {
   options.bresilla.services.desk = {
@@ -45,13 +47,25 @@ in {
         git-webhook-secret = gitWebhookSecretFile;
         git-ssh-key = gitSshKeyFile;
         veco-token = vecoTokenFile;
+        s3-access-key = s3AccessKeyFile;
+        s3-secret-key = s3SecretKeyFile;
       };
       settings = {
         listen = "127.0.0.1:8070";
         public-url = "https://${cfg.domain}";
         allowed-hosts = [ cfg.domain "127.0.0.1" "localhost" ];
         database.url = "sqlite:///var/lib/desk/desk.db?mode=rwc";
-        storage.local-dir = "/var/lib/desk/attachments";
+        storage = {
+          local-dir = "/var/lib/desk/attachments";
+          max-attachment-bytes = 52428800;
+          s3 = {
+            endpoint = "https://silo.bresilla.com";
+            bucket = "desk-artifacts";
+            prefix = "artifacts";
+            access-key-file = "/run/credentials/desk.service/s3-access-key";
+            secret-key-file = "/run/credentials/desk.service/s3-secret-key";
+          };
+        };
         webhooks = {
           git-secret-file = "/run/credentials/desk.service/git-webhook-secret";
         };
@@ -98,6 +112,8 @@ in {
         [ -s ${gitWebhookSecretFile} ] || desk admin token keygen --alg hs512 --out ${gitWebhookSecretFile}
         [ -s ${gitSshKeyFile} ] || ssh-keygen -q -t ed25519 -N "" -C "desk@${cfg.domain}" -f ${gitSshKeyFile}
         [ -f ${vecoTokenFile} ] || install -m 0600 -o root -g root /dev/null ${vecoTokenFile}
+        [ -f ${s3AccessKeyFile} ] || install -m 0600 -o root -g root /dev/null ${s3AccessKeyFile}
+        [ -f ${s3SecretKeyFile} ] || install -m 0600 -o root -g root /dev/null ${s3SecretKeyFile}
       '';
     };
 

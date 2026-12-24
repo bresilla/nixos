@@ -55,6 +55,7 @@ in
     ./hosts.nix
     ./pki.nix
     ./remote.nix
+    ./open.nix
     ./builders.nix
     ./usb-signaller.nix
     ./charge-limit.nix

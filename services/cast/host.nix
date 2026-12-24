@@ -6,6 +6,7 @@ let
   pki = ../../shared/system/pki;
   caReady = builtins.pathExists (pki + "/bresilla-root.crt");
   tronNetbird = (lib.importJSON ../../devices/tron/device.json).netbird;
+  benqNetbird = (lib.importJSON ../../devices/benq/device.json).netbird;
   lamaNetbird = (lib.importJSON ../../devices/lama/device.json).netbird;
 in {
   options.bresilla.server.cast.enable = lib.mkEnableOption "cast.bresilla.com";
@@ -67,6 +68,7 @@ in {
           "10.231.0.2" = [ "veco.bresilla.com" "git.bresilla.com" ];
           "10.231.1.2" = [ "bank.bresilla.com" "cache.bresilla.com" ];
           ${tronNetbird} = [ "tron.netbird" ];
+          ${benqNetbird} = [ "benq.netbird" ];
           ${lamaNetbird} = [ "lama.netbird" ];
         };
         bresilla.services.cast = {

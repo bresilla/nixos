@@ -4,7 +4,8 @@
 let
   lama = (lib.importJSON ../../devices/lama/device.json).netbird;
   tron = (lib.importJSON ../../devices/tron/device.json).netbird;
-  ciNetbirdBuilders = "{ ${tron}, ${lama} }";
+  benq = (lib.importJSON ../../devices/benq/device.json).netbird;
+  ciNetbirdBuilders = "{ ${tron}, ${lama}, ${benq} }";
   # Memory and task ceilings per container, so neither can starve the server; only
   # for the containers its enabled services run.
   limits = lib.filterAttrs (name: _: lib.elem name config.bresilla.server.containers) {

@@ -2,15 +2,14 @@
 -- Built-in templates ship alongside the temp binary in <binary>/../share/temp/templates.
 local temp = require("temp")
 
--- temp.code_root = "~/code"
--- temp.vault = "~/.local/share/temp/vault"
+-- temp.code_root = "~/data/code"
 -- temp.editor = "hx"
--- temp.namespace = "default"
+-- temp.default_flavour = "nix"
 -- temp.skills.targets = { "~/.claude/skills", "~/.codex/skills", "~/.agents/skills", "~/.config/magi/skills" }
 
 -- temp.ui.colors.accent = "#a78bfa"
 -- temp.tui.colors.primary = "#a78bfa"
--- temp.tui.start_tab = "projects"
+-- temp.tui.start_tab = "templates"
 
 -- temp.tui.decor = {
 --   exec = "pixy serve --stdio",

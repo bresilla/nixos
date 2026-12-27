@@ -1,6 +1,7 @@
 {
   imports = [
     ./vpn.nix
+    ./knot.nix
     ./tunnels.nix
     ./wireproxy.nix
     ./blocky.nix

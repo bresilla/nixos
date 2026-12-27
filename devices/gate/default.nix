@@ -29,6 +29,8 @@ in
   services.avahi.enable = lib.mkForce false;
   # A virtual disk has no S.M.A.R.T. data.
   services.smartd.enable = lib.mkForce false;
+  # Blind PQ QUIC relay for the knot mesh (port & cloak key stay local outside git).
+  bresilla.services.knot.relay.enable = true;
 
   # Kernel and Nix daemon hardening matching services/boundary.
   nix.settings.allowed-users = [ "root" "@wheel" ];

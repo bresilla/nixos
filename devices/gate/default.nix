@@ -31,6 +31,7 @@ in
   services.smartd.enable = lib.mkForce false;
   # Blind PQ QUIC relay for the knot mesh (port & cloak key stay local outside git).
   bresilla.services.knot.relay.enable = true;
+  bresilla.services.portsentry.enable = true;
 
   # Kernel and Nix daemon hardening matching services/boundary.
   nix.settings.allowed-users = [ "root" "@wheel" ];

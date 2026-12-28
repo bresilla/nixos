@@ -51,6 +51,7 @@
           modemmanager = pkgs.callPackage ./compiled/modemmanager.nix { };
           tlp = pkgs.callPackage ./compiled/tlp.nix { };
           radicle = pkgs.callPackage ./compiled/radicle.nix { };
+          portsentry = pkgs.callPackage ./compiled/portsentry.nix { };
           lan-mouse = pkgs.callPackage ./compiled/lan-mouse.nix {
             unstable = nixpkgs-unstable.legacyPackages.${system};
           };

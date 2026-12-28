@@ -6,5 +6,6 @@
   "boot": "bios",
   "kernelNixpkgs": "9aa1957a97793db1ac0df0b9f6a9d1da286a24f9",
   "model": "hostinger-kvm",
-  "loader": "grub"
+  "loader": "grub",
+  "netbird": "100.68.232.135"
 }

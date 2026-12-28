@@ -78,13 +78,6 @@ return function(ctx)
         size = { "monitor_w*0.78", "monitor_h*0.54" },
     })
 
-    scratchpads.bind(super .. " + M", "spotify", "flatpak run com.spotify.Client", {
-        size = { "90%", "60%" },
-    })
-    scratchpads.bind(meta .. " + M", "spotify-premium", "flatpak run com.spotify.Client", {
-        size = { "90%", "60%" },
-    })
-
     hl.gesture({ fingers = 4, direction = "vertical", action = "workspace" })
 
     hl.bind(super .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })

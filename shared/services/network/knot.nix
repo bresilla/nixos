@@ -89,6 +89,15 @@ in
         wants = [ "network-online.target" ];
         after = [ "network-online.target" ];
         wantedBy = [ "default.target" ];
+        environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
+          "/run/wrappers/bin"
+          "%h/.local/bin"
+          "%h/.nix-profile/bin"
+          "%h/.local/state/nix/profile/bin"
+          "/etc/profiles/per-user/${config.bresilla.user.name}/bin"
+          "/nix/var/nix/profiles/default/bin"
+          "/run/current-system/sw/bin"
+        ]);
         serviceConfig = {
           Type = "simple";
           EnvironmentFile = "-%h/.config/knot/env";

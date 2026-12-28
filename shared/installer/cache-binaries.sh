@@ -7,7 +7,23 @@ cache_pins="${3:?cache pin response required}"
 work="$(mktemp -d -t nixos-cache.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 
-echo "Loading the latest named Termworks, Paneworks, Bresilla and ai-nerv binaries..."
+quiet_run() {
+  local rc
+  if "$@" >"$work/cmd.log" 2>&1; then
+    return 0
+  else
+    rc=$?
+    grep -v -- "--add-root" "$work/cmd.log" >&2 || true
+    return "$rc"
+  fi
+}
+
+use_sudo=false
+if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
+  sudo -v </dev/tty
+  use_sudo=true
+fi
+
 # Every pin is on bank.bresilla.com; each says which caches hold it, which sorts the
 # kernel, firmware and package ones into the shapes below. A missing pin stops the update.
 CACHE_PINS="$cache_pins" nix --extra-experimental-features nix-command eval --impure --json --expr '
@@ -55,10 +71,10 @@ recipes="$(FIRMWARE_PINS="$work/firmware-pins.json" nix --extra-experimental-fea
 copy=(nix-store --realise --option max-jobs 0 --option builders '' --option narinfo-cache-negative-ttl 0
   --option extra-substituters "$(setting firmwares url)"
   --option extra-trusted-public-keys "$(setting firmwares key)")
-if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
+if $use_sudo; then
   copy=(sudo "${copy[@]}")
 fi
-"${copy[@]}" "$recipes" </dev/tty 2> >(grep -v -- "--add-root" >&2)
+quiet_run "${copy[@]}" "$recipes"
 rm -rf -- "${repo:?}/device-recipes"
 cp -r --no-preserve=mode "$recipes" "$repo/device-recipes"
 
@@ -67,7 +83,6 @@ cp -r --no-preserve=mode "$recipes" "$repo/device-recipes"
 profile="$(sed -n 's/.*profile = "\([^"]*\)".*/\1/p' "$repo/machine.nix" 2>/dev/null || true)"
 for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
   if [[ "$cache" == bresilla && "$profile" =~ ^(phone|handheld)$ ]]; then
-    echo "Skipping the bulk load of packages/ on this $profile."
     continue
   fi
   # Termworks, Paneworks and ai-nerv live in /bresilla; the repo's packages/ in
@@ -105,12 +120,12 @@ for cache in termworks paneworks servworks bresilla firmwares ai-nerv; do
   copy=(nix-store --realise --option max-jobs 0 --option builders '' --option narinfo-cache-negative-ttl 0
     --option extra-substituters "$url"
     --option extra-trusted-public-keys "$key")
-  if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
+  if $use_sudo; then
     copy=(sudo "${copy[@]}")
   fi
   # Verify signatures and allow dependencies from the normal NixOS cache too.
   # Disable all builders: missing binaries must not trigger source builds.
-  "${copy[@]}" "${paths[@]}" </dev/tty 2> >(grep -v -- "--add-root" >&2)
+  quiet_run "${copy[@]}" "${paths[@]}"
 done
 # evaa's NixOS module joins the flake the same way, from the host's evaa output.
 evaa="$(CACHIX_RESOLVED="$work/resolved.json" CACHIX_SYSTEM="$system" \

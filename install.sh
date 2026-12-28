@@ -2,19 +2,37 @@
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
+quiet_run() {
+  local log rc
+  log="$(mktemp)"
+  if "$@" >"$log" 2>&1; then
+    rm -f -- "$log"
+    return 0
+  else
+    rc=$?
+    cat "$log" >&2
+    rm -f -- "$log"
+    return "$rc"
+  fi
+}
 clone_dots() {
-  local dest=$1
+  local dest=$1 log
   local -a git_cmd=(git)
   if ! command -v git >/dev/null; then
     git_cmd=(nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#git --command git)
   fi
   if [[ -n ${NIXOS_REPO_URL:-} ]]; then
-    "${git_cmd[@]}" clone --depth 1 -- "$NIXOS_REPO_URL" "$dest"
-  elif "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github"; then
-    mv -- "$dest.github" "$dest"
+    quiet_run "${git_cmd[@]}" clone --depth 1 -- "$NIXOS_REPO_URL" "$dest"
   else
-    echo "GitHub clone failed. Retrying from veco.bresilla.com." >&2
-    "${git_cmd[@]}" clone --depth 1 -- https://veco.bresilla.com/bresilla/nixos.git "$dest"
+    log="$(mktemp)"
+    if "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github" >"$log" 2>&1; then
+      rm -f -- "$log"
+      mv -- "$dest.github" "$dest"
+    else
+      echo "GitHub clone failed. Retrying from veco.bresilla.com." >&2
+      rm -f -- "$log"
+      quiet_run "${git_cmd[@]}" clone --depth 1 -- https://veco.bresilla.com/bresilla/nixos.git "$dest"
+    fi
   fi
 }
 read_cache() {
@@ -74,7 +92,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
   if command -v git >/dev/null && git -C "$source_dir" rev-parse --git-dir >/dev/null 2>&1; then
     # Stage the complete checkout, including local edits, without copying
     # ignored runtime files or sockets. Keep a usable remote for future pulls.
-    git clone --no-hardlinks -- "$source_dir" "$repo_dir"
+    quiet_run git clone --no-hardlinks -- "$source_dir" "$repo_dir"
     origin_url="$(git -C "$source_dir" remote get-url origin)"
     git -C "$repo_dir" remote set-url origin "$origin_url"
     while IFS= read -r -d '' relative; do
@@ -88,7 +106,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
     # A clone has no empty folders; these are the ones local deletions emptied.
     find "$repo_dir" -mindepth 1 -depth -type d -empty -not -path "$repo_dir/.git/*" -delete
     if $refresh_checkout; then
-      git -C "$repo_dir" pull --ff-only
+      quiet_run git -C "$repo_dir" pull --ff-only
     fi
   else
     mkdir -p "$repo_dir"
@@ -100,7 +118,6 @@ else
   clone_dots "$repo_dir"
 fi
 # Resolve the newest signed normal Oslo output by its stable cache name.
-echo "Loading the latest normal Oslo from bank.bresilla.com..."
 cache_host="bank.bresilla.com"
 if curl -fsSL --connect-timeout 15 https://bank.bresilla.com/-/pins > "$install_work/pins.json"; then
   :
@@ -136,9 +153,10 @@ if [[ ! -x "$oslo_store/bin/oslo" ]]; then
     --extra-trusted-public-keys "$(read_cache "$repo_dir/shared/caches.json" key)")
   if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
     command -v sudo >/dev/null || die "sudo is required to load Oslo from the signed cache"
+    sudo -v <&3
     nix_copy=(sudo "${nix_copy[@]}")
   fi
-  "${nix_copy[@]}" "$oslo_store" <&3
+  quiet_run "${nix_copy[@]}" "$oslo_store"
 fi
 oslo_bin="$oslo_store/bin/oslo"
 CACHE_HOST="$cache_host" bash "$repo_dir/shared/installer/cache-binaries.sh" "$repo_dir" "$oslo_system" "$install_work/pins.json"

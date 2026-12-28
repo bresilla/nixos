@@ -10,6 +10,17 @@ local function run(argv, capture)
   end
   return result.out
 end
+local function run_quiet(argv)
+  argv.capture_out = true
+  argv.capture_err = true
+  local result = oslo.run(argv)
+  if not result.ok then
+    if result.out ~= "" then io.stderr:write(result.out .. "\n") end
+    if result.err ~= "" then io.stderr:write(result.err .. "\n") end
+    die(argv[1] .. " failed (" .. result.status .. ")")
+  end
+  return result.out
+end
 local function write(path, contents)
   local ok, message = oslo.fs.write(path, contents)
   if not ok then die(message) end
@@ -50,15 +61,49 @@ local function main()
     return argv
   end
   local function nix(...)
-    return run(nix_argv(...), true)
+    return run_quiet(nix_argv(...))
   end
   local function root(argv, capture)
     if run({"id", "-u"}, true) ~= "0" then table.insert(argv, 1, "sudo") end
     return run(argv, capture)
   end
   local function refresh_inputs()
-    print("Refreshing shared software inputs to their latest upstream revisions...")
-    run(nix_argv("flake", "update", "--refresh", "--flake", "path:" .. repo))
+    run_quiet(nix_argv("flake", "update", "--refresh", "--flake", "path:" .. repo))
+  end
+  local function show_package_changes(prev_system, next_system)
+    if prev_system == "" or next_system == "" then return end
+    if prev_system == next_system then
+      print("No package changes.")
+      return
+    end
+    local diff_argv = nix_argv("store", "diff-closures", prev_system, next_system)
+    diff_argv.capture_out = true
+    diff_argv.capture_err = true
+    local diff = oslo.run(diff_argv)
+    if not diff.ok then return end
+    local added, updated, removed = {}, {}, {}
+    for raw in diff.out:gmatch("[^\n]+") do
+      local line = raw:gsub("\27%[[%d;]*m", "")
+      local name, before, after = line:match("^([^:]+): (.-) → (.+)$")
+      if name then
+        if before == "∅" then
+          added[#added + 1] = "  \27[32m+\27[0m " .. name .. " " .. after
+        elseif after:match("^∅") then
+          local size = after:match("^∅(.+)$") or ""
+          removed[#removed + 1] = "  \27[31m-\27[0m " .. name .. " " .. before .. size
+        else
+          updated[#updated + 1] = "  \27[33m~\27[0m " .. name .. " " .. before .. " → " .. after
+        end
+      end
+    end
+    if #added == 0 and #updated == 0 and #removed == 0 then
+      print("No package version changes.")
+      return
+    end
+    print("Package changes:")
+    for _, entry in ipairs(added) do print(entry) end
+    for _, entry in ipairs(updated) do print(entry) end
+    for _, entry in ipairs(removed) do print(entry) end
   end
   local function copy_if_present(name)
     if oslo.fs.exists("/etc/nixos/" .. name) then
@@ -67,7 +112,7 @@ local function main()
   end
   -- /etc/nixos holds only this machine's identity; the code is the staged repo.
   local update = oslo.env.get("NIXOS_INSTALL_ACTION") ~= "install" and oslo.fs.exists("/etc/nixos/user.nix")
-  print(update and "Updating the installed machine." or "Installing a new machine.")
+  if not update then print("Installing a new machine.") end
   local role, device, info
 
   if update then
@@ -106,6 +151,7 @@ local function main()
       end
     end
     if not valid_role(role) then die("Unknown profile") end
+    print("Updating #" .. role .. (device and (" (" .. device .. ")") or "") .. "...")
     local fp6 = info and info.install == "fp6"
     -- A failed update leaves the GPU awake; the next update or a reboot resets it.
     if fp6 then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/gpu-awake.sh", "on"}) end
@@ -147,10 +193,15 @@ local function main()
     local shell_running = user ~= "" and (user_systemctl("is-active", "--quiet", "eva.service")
       or user_systemctl("is-active", "--quiet", "morf.service"))
     local shell_before = shell_paths()
+    local prev_system = oslo.fs.exists("/run/current-system")
+      and run_quiet({"readlink", "-f", "/run/current-system"}):gsub("%s+$", "") or ""
     -- NIXOS_ACTION=test tries a change until the next reboot without making it the default.
     local action = os.getenv("NIXOS_ACTION") == "test" and "test" or "switch"
     root({"nixos-rebuild", action, "--flake", "path:" .. repo .. "#" .. role,
       "--option", "accept-flake-config", "true"})
+    local next_system = oslo.fs.exists("/run/current-system")
+      and run_quiet({"readlink", "-f", "/run/current-system"}):gsub("%s+$", "") or ""
+    show_package_changes(prev_system, next_system)
     if shell_running and shell_paths() ~= shell_before then
       if user_systemctl("is-active", "--quiet", "morf.service") then user_systemctl("stop", "morf.service") end
       if user_systemctl("restart", "eva.service") then print("Restarted the shell for " .. user .. ".")

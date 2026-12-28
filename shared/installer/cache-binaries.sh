@@ -20,7 +20,7 @@ quiet_run() {
 
 use_sudo=false
 if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
-  sudo -v </dev/tty
+  sudo -n true 2>/dev/null || sudo -v </dev/tty
   use_sudo=true
 fi
 

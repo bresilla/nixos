@@ -2,10 +2,22 @@
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
-quiet_run() {
-  local log rc
+spin_run() {
+  local title=$1 log pid rc i=0
+  shift
+  local frames=('|' '/' '-' '\')
   log="$(mktemp)"
-  if "$@" >"$log" 2>&1; then
+  "$@" >"$log" 2>&1 &
+  pid=$!
+  if [[ -w /dev/tty ]]; then
+    while kill -0 "$pid" 2>/dev/null; do
+      printf '\r\033[K\033[36m%s\033[0m %s' "${frames[i % 4]}" "$title" >/dev/tty
+      i=$((i + 1))
+      sleep 0.1
+    done
+    printf '\r\033[K' >/dev/tty
+  fi
+  if wait "$pid"; then
     rm -f -- "$log"
     return 0
   else
@@ -22,16 +34,16 @@ clone_dots() {
     git_cmd=(nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#git --command git)
   fi
   if [[ -n ${NIXOS_REPO_URL:-} ]]; then
-    quiet_run "${git_cmd[@]}" clone --depth 1 -- "$NIXOS_REPO_URL" "$dest"
+    spin_run "Fetching repository..." "${git_cmd[@]}" clone --depth 1 -- "$NIXOS_REPO_URL" "$dest"
   else
     log="$(mktemp)"
-    if "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github" >"$log" 2>&1; then
+    if spin_run "Fetching repository..." "${git_cmd[@]}" clone --depth 1 -- https://github.com/bresilla/nixos.git "$dest.github" 2>"$log"; then
       rm -f -- "$log"
       mv -- "$dest.github" "$dest"
     else
-      echo "GitHub clone failed. Retrying from veco.bresilla.com." >&2
       rm -f -- "$log"
-      quiet_run "${git_cmd[@]}" clone --depth 1 -- https://veco.bresilla.com/bresilla/nixos.git "$dest"
+      echo "GitHub clone failed. Retrying from veco.bresilla.com." >&2
+      spin_run "Fetching repository from veco..." "${git_cmd[@]}" clone --depth 1 -- https://veco.bresilla.com/bresilla/nixos.git "$dest"
     fi
   fi
 }
@@ -92,7 +104,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
   if command -v git >/dev/null && git -C "$source_dir" rev-parse --git-dir >/dev/null 2>&1; then
     # Stage the complete checkout, including local edits, without copying
     # ignored runtime files or sockets. Keep a usable remote for future pulls.
-    quiet_run git clone --no-hardlinks -- "$source_dir" "$repo_dir"
+    spin_run "Staging repository..." git clone --no-hardlinks -- "$source_dir" "$repo_dir"
     origin_url="$(git -C "$source_dir" remote get-url origin)"
     git -C "$repo_dir" remote set-url origin "$origin_url"
     while IFS= read -r -d '' relative; do
@@ -106,7 +118,7 @@ if [[ -n "$source_dir" && -f "$source_dir/flake.nix" && -f "$source_dir/shared/i
     # A clone has no empty folders; these are the ones local deletions emptied.
     find "$repo_dir" -mindepth 1 -depth -type d -empty -not -path "$repo_dir/.git/*" -delete
     if $refresh_checkout; then
-      quiet_run git -C "$repo_dir" pull --ff-only
+      spin_run "Pulling latest commits..." git -C "$repo_dir" pull --ff-only
     fi
   else
     mkdir -p "$repo_dir"
@@ -145,6 +157,10 @@ oslo_store="$(OSLO_PINS_FILE="$install_work/pins.json" OSLO_SYSTEM="$oslo_system
   in if builtins.length matches == 1 then (builtins.head matches).lastRevision.storePath
      else throw "The normal Oslo cache pin is missing or ambiguous"')"
 [[ "$oslo_store" =~ ^/nix/store/[a-z0-9]{32}-oslo- ]] || die "Invalid normal Oslo cache path"
+if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
+  command -v sudo >/dev/null || die "sudo is required to load binaries from the signed cache"
+  sudo -v <&3
+fi
 if [[ ! -x "$oslo_store/bin/oslo" ]]; then
   oslo_cache_url="$(read_cache "$repo_dir/shared/caches.json" url)"
   oslo_cache_url="${oslo_cache_url/https:\/\/bank.bresilla.com/https://${cache_host}}"
@@ -152,12 +168,10 @@ if [[ ! -x "$oslo_store/bin/oslo" ]]; then
     --from "$oslo_cache_url"
     --extra-trusted-public-keys "$(read_cache "$repo_dir/shared/caches.json" key)")
   if (( EUID != 0 )) && [[ -S /nix/var/nix/daemon-socket/socket ]]; then
-    command -v sudo >/dev/null || die "sudo is required to load Oslo from the signed cache"
-    sudo -v <&3
     nix_copy=(sudo "${nix_copy[@]}")
   fi
-  quiet_run "${nix_copy[@]}" "$oslo_store"
+  spin_run "Loading Oslo..." "${nix_copy[@]}" "$oslo_store"
 fi
 oslo_bin="$oslo_store/bin/oslo"
-CACHE_HOST="$cache_host" bash "$repo_dir/shared/installer/cache-binaries.sh" "$repo_dir" "$oslo_system" "$install_work/pins.json"
+spin_run "Syncing cached binaries..." env CACHE_HOST="$cache_host" bash "$repo_dir/shared/installer/cache-binaries.sh" "$repo_dir" "$oslo_system" "$install_work/pins.json"
 OSLO_BIN="$oslo_bin" "$oslo_bin" --norc "$repo_dir/shared/installer/install.lua" "$repo_dir" "$@" <&3

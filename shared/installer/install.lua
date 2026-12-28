@@ -21,6 +21,36 @@ local function run_quiet(argv)
   end
   return result.out
 end
+local function spin_run(title, argv)
+  local log = assert(oslo.fs.mktemp())
+  local cmd = {"sh", "-c", 'log="$1"; shift; exec "$@" >"$log" 2>&1', "spin", log}
+  for _, v in ipairs(argv) do table.insert(cmd, v) end
+  local rc = ui.spin{title = title, command = cmd, quiet = true}
+  if rc ~= 0 then
+    local out = oslo.fs.read(log) or ""
+    oslo.fs.remove(log)
+    if out ~= "" then io.stderr:write(out .. "\n") end
+    die(title .. " failed (" .. tostring(rc) .. ")")
+  end
+  oslo.fs.remove(log)
+end
+local function spin_capture(title, argv)
+  local out_file = assert(oslo.fs.mktemp())
+  local err_file = assert(oslo.fs.mktemp())
+  local cmd = {"sh", "-c", 'out="$1"; err="$2"; shift 2; exec "$@" >"$out" 2>"$err"', "spin", out_file, err_file}
+  for _, v in ipairs(argv) do table.insert(cmd, v) end
+  local rc = ui.spin{title = title, command = cmd, quiet = true}
+  local out = (oslo.fs.read(out_file) or ""):gsub("%s+$", "")
+  local err = oslo.fs.read(err_file) or ""
+  oslo.fs.remove(out_file)
+  oslo.fs.remove(err_file)
+  if rc ~= 0 then
+    if out ~= "" then io.stderr:write(out .. "\n") end
+    if err ~= "" then io.stderr:write(err .. "\n") end
+    die(title .. " failed (" .. tostring(rc) .. ")")
+  end
+  return out
+end
 local function write(path, contents)
   local ok, message = oslo.fs.write(path, contents)
   if not ok then die(message) end
@@ -63,17 +93,30 @@ local function main()
   local function nix(...)
     return run_quiet(nix_argv(...))
   end
+  local function root_argv(argv)
+    local out = {}
+    if run_quiet({"id", "-u"}) ~= "0" then table.insert(out, "sudo") end
+    for _, v in ipairs(argv) do table.insert(out, v) end
+    return out
+  end
   local function root(argv, capture)
-    if run({"id", "-u"}, true) ~= "0" then table.insert(argv, 1, "sudo") end
-    return run(argv, capture)
+    return run(root_argv(argv), capture)
   end
   local function refresh_inputs()
-    run_quiet(nix_argv("flake", "update", "--refresh", "--flake", "path:" .. repo))
+    spin_run("Refreshing flake inputs...", nix_argv("flake", "update", "--refresh", "--flake", "path:" .. repo))
+  end
+  local function pad_right(s, w)
+    local sw = ui.width_of(s)
+    return sw < w and (s .. string.rep(" ", w - sw)) or s
+  end
+  local function pad_left(s, w)
+    local sw = ui.width_of(s)
+    return sw < w and (string.rep(" ", w - sw) .. s) or s
   end
   local function show_package_changes(prev_system, next_system)
     if prev_system == "" or next_system == "" then return end
     if prev_system == next_system then
-      print("No package changes.")
+      print(ui.style("No package changes.", {fg = "bright_black"}))
       return
     end
     local diff_argv = nix_argv("store", "diff-closures", prev_system, next_system)
@@ -86,24 +129,70 @@ local function main()
       local line = raw:gsub("\27%[[%d;]*m", "")
       local name, before, after = line:match("^([^:]+): (.-) → (.+)$")
       if name then
+        local ver, size = after:match("^(.-), ([+-]?[%d%.]+ [KMGTPE]?i?B)$")
+        if not ver then ver, size = after, "" end
         if before == "∅" then
-          added[#added + 1] = "  \27[32m+\27[0m " .. name .. " " .. after
-        elseif after:match("^∅") then
-          local size = after:match("^∅(.+)$") or ""
-          removed[#removed + 1] = "  \27[31m-\27[0m " .. name .. " " .. before .. size
+          added[#added + 1] = {op = "+", name = name, from = "—", to = ver, size = size}
+        elseif ver == "∅" then
+          removed[#removed + 1] = {op = "-", name = name, from = before, to = "—", size = size}
         else
-          updated[#updated + 1] = "  \27[33m~\27[0m " .. name .. " " .. before .. " → " .. after
+          updated[#updated + 1] = {op = "~", name = name, from = before, to = ver, size = size}
         end
       end
     end
-    if #added == 0 and #updated == 0 and #removed == 0 then
-      print("No package version changes.")
+    local all = {}
+    for _, list in ipairs({added, updated, removed}) do
+      for _, item in ipairs(list) do all[#all + 1] = item end
+    end
+    if #all == 0 then
+      print(ui.style("No package version changes.", {fg = "bright_black"}))
       return
     end
-    print("Package changes:")
-    for _, entry in ipairs(added) do print(entry) end
-    for _, entry in ipairs(updated) do print(entry) end
-    for _, entry in ipairs(removed) do print(entry) end
+    local rows = {{
+      " ",
+      ui.style("PACKAGE", {fg = "cyan", bold = true}),
+      ui.style("FROM", {fg = "cyan", bold = true}),
+      ui.style("TO", {fg = "cyan", bold = true}),
+      ui.style("SIZE", {fg = "cyan", bold = true}),
+    }}
+    for _, r in ipairs(all) do
+      local color = r.op == "+" and "green" or (r.op == "-" and "red" or "yellow")
+      local size_color = r.size:match("^%-") and "green" or (r.size ~= "" and "yellow" or "bright_black")
+      rows[#rows + 1] = {
+        ui.style(r.op, {fg = color, bold = true}),
+        ui.style(r.name, {bold = true}),
+        ui.style(r.from, {fg = r.op == "-" and "red" or "bright_black"}),
+        ui.style(r.to, {fg = r.op == "-" and "bright_black" or color}),
+        r.size ~= "" and ui.style(r.size, {fg = size_color}) or "",
+      }
+    end
+    local widths = {0, 0, 0, 0, 0}
+    for _, row in ipairs(rows) do
+      for i = 1, 5 do
+        local w = ui.width_of(row[i])
+        if w > widths[i] then widths[i] = w end
+      end
+    end
+    local lines = {}
+    for idx, row in ipairs(rows) do
+      lines[#lines + 1] = table.concat({
+        pad_right(row[1], widths[1]),
+        pad_right(row[2], widths[2]),
+        pad_right(row[3], widths[3]),
+        pad_right(row[4], widths[4]),
+        pad_left(row[5], widths[5]),
+      }, "  ")
+      if idx == 1 then
+        local total_w = widths[1] + widths[2] + widths[3] + widths[4] + widths[5] + 8
+        lines[#lines + 1] = ui.style(string.rep("─", total_w), {fg = "bright_black"})
+      end
+    end
+    local badges = {}
+    if #added > 0 then badges[#badges + 1] = ui.style("+" .. #added, {fg = "green", bold = true}) end
+    if #updated > 0 then badges[#badges + 1] = ui.style("~" .. #updated, {fg = "yellow", bold = true}) end
+    if #removed > 0 then badges[#badges + 1] = ui.style("-" .. #removed, {fg = "red", bold = true}) end
+    print(ui.style("Package changes", {fg = "cyan", bold = true}) .. "  " .. table.concat(badges, " "))
+    print(ui.style{text = table.concat(lines, "\n"), border = "rounded", border_fg = "cyan", padding_x = 1})
   end
   local function copy_if_present(name)
     if oslo.fs.exists("/etc/nixos/" .. name) then
@@ -151,19 +240,19 @@ local function main()
       end
     end
     if not valid_role(role) then die("Unknown profile") end
-    print("Updating #" .. role .. (device and (" (" .. device .. ")") or "") .. "...")
+    local label = "#" .. role .. (device and (" (" .. device .. ")") or "")
     local fp6 = info and info.install == "fp6"
     -- A failed update leaves the GPU awake; the next update or a reboot resets it.
     if fp6 then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/gpu-awake.sh", "on"}) end
     refresh_inputs()
     local config = "path:" .. repo .. "#nixosConfigurations." .. role .. ".config"
-    local platform = nix("eval", "--raw", config .. ".nixpkgs.hostPlatform.system")
-    local expected = ({x86_64 = "x86_64-linux", aarch64 = "aarch64-linux"})[run({"uname", "-m"}, true)]
+    local platform = spin_capture("Evaluating " .. label .. "...", nix_argv("eval", "--raw", config .. ".nixpkgs.hostPlatform.system"))
+    local expected = ({x86_64 = "x86_64-linux", aarch64 = "aarch64-linux"})[run_quiet({"uname", "-m"})]
     if platform ~= expected then die("Selected device architecture does not match this machine") end
-    local prepare = nix("build", "--no-link", "--print-out-paths", config .. ".system.build.prepareDotfiles")
+    local prepare = spin_capture("Preparing dotfiles...", nix_argv("build", "--no-link", "--print-out-paths", config .. ".system.build.prepareDotfiles"))
     local boot
     if info and info.install == "fp6" then
-      boot = nix("build", "--no-link", "--print-out-paths", config .. ".system.build.fp6BootImage")
+      boot = spin_capture("Building FP6 boot image...", nix_argv("build", "--no-link", "--print-out-paths", config .. ".system.build.fp6BootImage"))
       root({"bash", repo .. "/device-recipes/fairphone-fp6/software/update-boot.sh", "--check", boot})
     end
     root({prepare})
@@ -197,8 +286,11 @@ local function main()
       and run_quiet({"readlink", "-f", "/run/current-system"}):gsub("%s+$", "") or ""
     -- NIXOS_ACTION=test tries a change until the next reboot without making it the default.
     local action = os.getenv("NIXOS_ACTION") == "test" and "test" or "switch"
-    root({"nixos-rebuild", action, "--flake", "path:" .. repo .. "#" .. role,
-      "--option", "accept-flake-config", "true"})
+    if run_quiet({"id", "-u"}) ~= "0" then run({"sudo", "-v"}) end
+    spin_run("Building and switching " .. label .. "...", root_argv({
+      "nixos-rebuild", action, "--flake", "path:" .. repo .. "#" .. role,
+      "--option", "accept-flake-config", "true"
+    }))
     local next_system = oslo.fs.exists("/run/current-system")
       and run_quiet({"readlink", "-f", "/run/current-system"}):gsub("%s+$", "") or ""
     show_package_changes(prev_system, next_system)
@@ -209,13 +301,13 @@ local function main()
     end
     -- A test changes nothing that outlives a reboot: no boot image, no saved identity.
     if action == "test" then
-      print("Testing #" .. role .. " until the next reboot; nothing saved.")
+      print(ui.style("✓", {fg = "green", bold = true}) .. " Testing " .. label .. " until the next reboot; nothing saved.")
       return
     end
     if boot then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/update-boot.sh", boot}) end
     root({"bash", repo .. "/shared/installer/save-identity.sh", repo, "/etc/nixos", device or ""})
     if fp6 then root({"bash", repo .. "/device-recipes/fairphone-fp6/software/gpu-awake.sh", "auto"}) end
-    print("Updated #" .. role .. ". Identity: /etc/nixos.")
+    print(ui.style("✓", {fg = "green", bold = true}) .. " Updated " .. label .. ".")
     return
   end
 

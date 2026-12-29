@@ -44,6 +44,7 @@ in
         fzf
         gitMinimal
         neovim
+        patchelf
         rclone
         ripgrep
         rsync

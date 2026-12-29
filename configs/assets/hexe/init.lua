@@ -110,6 +110,7 @@ hexe.mux = {
   },
 
   selection_color = 238,
+  scrollback = 32,
   margin = { x = 2, y = 1 },
 
   mouse = {

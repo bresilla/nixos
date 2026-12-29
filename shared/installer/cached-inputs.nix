@@ -42,10 +42,9 @@ in {
       (builtins.attrValues (builtins.seq pins manifest)));
   aiNerv = nervMissing // builtins.mapAttrs (name: _: package "ai-nerv" name) (pins.ai-nerv or { });
   termworks = builtins.listToAttrs (map (name: { inherit name; value = tool "termworks" name; })
-    [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "goku" "midy" "knot" ])
+    [ "oslo" "hexe" "drop" "besa" "pixy" "pixy-pokemon" "lule" "geto" "trek" "goku" "midy" "knot" "temp" ])
     // {
       term = optionalTool "termworks" "term";
-      temp = optionalTool "termworks" "temp";
     };
   paneworks = { evaa = tool "paneworks" "evaa"; };
   servworks = builtins.listToAttrs (map (name: { inherit name; value = tool "servworks" name; })

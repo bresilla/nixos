@@ -2,6 +2,8 @@
 -- Built-in templates ship alongside the temp binary in <binary>/../share/temp/templates.
 local temp = require("temp")
 
+temp.store.repo = "bresilla/temp"
+
 -- temp.code_root = "~/data/code"
 -- temp.editor = "hx"
 -- temp.default_flavour = "nix"

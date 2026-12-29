@@ -685,7 +685,15 @@ local status_right = {
   pixy.segment("directory", function(ctx)
     local cwd = cwd_of(ctx) or pane_value(ctx, "cwd")
     return cwd and pixy.text(" " .. fish_path(cwd) .. " ", s_dir(ctx)) or nil
-  end, {priority = 50}),
+  end, {
+    priority = 50,
+    id = "directory",
+    actions = {left = "clipboard.copy.cwd"},
+    hover_style = {bg = 15, fg = 237, bold = true},
+    press_styles = {
+      left = {bg = 2, fg = 0, bold = true},
+    },
+  }),
 
 }
 

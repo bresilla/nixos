@@ -103,6 +103,7 @@ require("utils.termcolors")
 require("utils.diags")
 require("utils.navigation")
 require("utils.csvtable")
+require("utils.mdtable")
 
 ---------------------------------------------- === ATUOCMDS === ----------------------------------------------
 -- === DEFAULT FILETYPE === "

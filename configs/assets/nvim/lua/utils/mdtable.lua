@@ -391,9 +391,12 @@ function M.render(buf, win)
     if not is_md_buf(buf) then
         return
     end
-    win = win or vim.api.nvim_get_current_win()
-    if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
-        return
+    if not win or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+        local found = vim.fn.bufwinid(buf)
+        if found == -1 then
+            return
+        end
+        win = found
     end
 
     if vim.b[buf].mdtable_enabled == false or not M.config.enabled then
@@ -407,6 +410,9 @@ function M.render(buf, win)
     end
     if not vim.wo[win].concealcursor:find("n", 1, true) then
         vim.wo[win].concealcursor = "nvc"
+    end
+    if vim.wo[win].wrap then
+        vim.wo[win].wrap = false
     end
 
     local mode = vim.api.nvim_get_mode().mode
@@ -534,6 +540,44 @@ local function configure_md_win(win)
     vim.wo[win].wrap = false
 end
 
+local function render_all_visible()
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+        if vim.api.nvim_win_is_valid(win) then
+            local buf = vim.api.nvim_win_get_buf(win)
+            if is_md_buf(buf) then
+                configure_md_win(win)
+                M.render(buf, win)
+            end
+        end
+    end
+end
+
+local function attach_buf(buf)
+    if not is_md_buf(buf) then
+        return
+    end
+    vim.keymap.set("n", "<leader>t", function() M.toggle(buf) end, {
+        buffer = buf,
+        silent = true,
+        desc = "Toggle wrapped Markdown tables",
+    })
+    local win = vim.fn.bufwinid(buf)
+    if win ~= -1 then
+        configure_md_win(win)
+        M.render(buf, win)
+    end
+    vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(buf) then
+            return
+        end
+        local w = vim.fn.bufwinid(buf)
+        if w ~= -1 then
+            configure_md_win(w)
+            M.render(buf, w)
+        end
+    end)
+end
+
 function M.setup(opts)
     M.config = vim.tbl_extend("force", M.config, opts or {})
     setup_highlights()
@@ -547,50 +591,31 @@ function M.setup(opts)
         callback = setup_highlights,
     })
 
-    vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
+    vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter", "BufEnter" }, {
         group = group,
         callback = function(ev)
-            if not is_md_buf(ev.buf) then
-                return
-            end
-            vim.keymap.set("n", "<leader>t", function() M.toggle(ev.buf) end, {
-                buffer = ev.buf,
-                silent = true,
-                desc = "Toggle wrapped Markdown tables",
-            })
-            local win = vim.api.nvim_get_current_win()
-            if vim.api.nvim_win_get_buf(win) == ev.buf then
-                configure_md_win(win)
-                vim.schedule(function()
-                    if vim.api.nvim_buf_is_valid(ev.buf) and vim.api.nvim_win_is_valid(win) then
-                        configure_md_win(win)
-                        M.render(ev.buf, win)
-                    end
-                end)
-            end
+            attach_buf(ev.buf)
         end,
     })
 
-    vim.api.nvim_create_autocmd({ "TextChanged", "InsertLeave", "InsertEnter", "WinEnter" }, {
+    vim.api.nvim_create_autocmd({ "VimEnter", "UIEnter", "VimResized", "WinResized" }, {
+        group = group,
+        callback = function()
+            render_all_visible()
+            vim.schedule(render_all_visible)
+        end,
+    })
+
+    vim.api.nvim_create_autocmd({ "TextChanged", "InsertLeave", "InsertEnter", "ModeChanged", "WinEnter" }, {
         group = group,
         callback = function(ev)
             if is_md_buf(ev.buf) then
-                M.render(ev.buf, vim.api.nvim_get_current_win())
+                M.render(ev.buf)
             end
         end,
     })
 
-    vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
-        group = group,
-        callback = function()
-            for _, win in ipairs(vim.api.nvim_list_wins()) do
-                local buf = vim.api.nvim_win_get_buf(win)
-                if is_md_buf(buf) then
-                    M.render(buf, win)
-                end
-            end
-        end,
-    })
+    render_all_visible()
 end
 
 M.setup()

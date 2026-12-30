@@ -8,6 +8,7 @@ target's state and copies to the hub. `manager.py push` (nightly): send the newe
 snapshots to every ready disk target. `manager.py restic` (nightly): the restic targets.
 """
 
+import configparser
 import glob
 import json
 import os
@@ -27,6 +28,7 @@ HOME = Path(os.environ.get("DUMP_HOME", "/var/lib/dump/manager"))
 SOURCE = json.loads(os.environ["DUMP_SOURCE"])
 KEY = HOME / "id_ed25519"
 KNOWN = HOME / "known_hosts"
+RCLONE_CONF = Path("/var/lib/dump/rclone.conf")
 
 
 def run(*cmd, check=True, **kw):
@@ -70,7 +72,8 @@ def ssh_config(targets):
 
 def target(t, *args, timeout=600):
     """`dump-target ARGS` on the target machine, as its dump user."""
-    return subprocess.run(["ssh", "-i", str(KEY), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+    cfg_args = ["-F", str(HOME / "ssh_config")] if (HOME / "ssh_config").exists() else []
+    return subprocess.run(["ssh", *cfg_args, "-i", str(KEY), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
                            "-l", t.get("user") or "dump", "--", t["host"], "dump-target", *args],
                           capture_output=True, text=True, timeout=timeout)
 
@@ -163,12 +166,35 @@ def disk_report(name, t):
 
 # --- restic targets, from this machine itself ---------------------------------------------
 
-def restic_target(name, t):
+def sync_rclone_conf(content):
+    if isinstance(content, str):
+        cur = RCLONE_CONF.read_text() if RCLONE_CONF.exists() else None
+        if cur != content:
+            RCLONE_CONF.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+            write(RCLONE_CONF, content, 0o600)
+
+
+def list_rclone_remotes():
+    if not RCLONE_CONF.exists():
+        return []
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(RCLONE_CONF)
+    except configparser.Error:
+        return []
+    return [{"name": sec, "kind": parser[sec].get("type", "unknown").strip()} for sec in parser.sections()]
+
+
+def restic_target(name, t, custom_password=None):
     password = HOME / f"restic-{name}.pass"
     if t.get("state") == "removed":
         (HOME / f"restic-{name}.json").unlink(missing_ok=True)
         return {"state": "removed", "detail": "the repository and its password stay"}
-    if not password.exists():
+    if isinstance(custom_password, str) and custom_password.strip():
+        desired = custom_password.strip()
+        if not password.exists() or password.read_text().strip() != desired:
+            write(password, desired, 0o600)
+    elif not password.exists():
         write(password, secrets.token_urlsafe(32), 0o600)
     write(HOME / f"restic-{name}.json", json.dumps({"repository": t["repository"], "keep": t.get("keep") or "7d 4w 12m"}))
     return {"state": "ready", "detail": f"its password is in {password}; keep a copy in gopass"}
@@ -177,17 +203,38 @@ def restic_target(name, t):
 # --- the commands -------------------------------------------------------------------------
 
 def sync():
-    targets = {n: t for n, t in hub("/config")["targets"].items() if not valid(n, t)}
+    cfg = hub("/config")
+    targets = {n: t for n, t in (cfg.get("targets") or {}).items() if not valid(n, t)}
+    passwords = cfg.get("restic_passwords") or {}
+    triggers = cfg.get("triggers") or {}
+    sync_rclone_conf(cfg.get("rclone_conf"))
+    remotes = list_rclone_remotes()
     key = ensure_key()
     ssh_config(targets)
     states = {}
     for name, t in targets.items():
         try:
-            states[name] = disk_target(name, t) if t["kind"] == "btrbk" else restic_target(name, t)
+            states[name] = disk_target(name, t) if t["kind"] == "btrbk" else restic_target(name, t, passwords.get(name))
         except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as err:
             states[name] = {"state": "error", "detail": str(err)[:300]}
         states[name]["at"] = int(time.time())
-    hub("/agent", {"key": key, "targets": states})
+    triggers_done = {}
+    need_push = False
+    need_restic = False
+    for name, ts in (triggers.items() if isinstance(triggers, dict) else []):
+        t = targets.get(name)
+        if not t or states.get(name, {}).get("state") != "ready":
+            continue
+        if t["kind"] == "btrbk":
+            need_push = True
+        else:
+            need_restic = True
+        triggers_done[name] = ts
+    if need_push:
+        run("systemctl", "start", "--no-block", "dump-push.service", check=False)
+    if need_restic:
+        run("systemctl", "start", "--no-block", "dump-restic.service", check=False)
+    hub("/agent", {"key": key, "targets": states, "rclone_remotes": remotes, "triggers_done": triggers_done})
     for name, t in targets.items():
         try:
             if t["kind"] == "btrbk" and states[name]["state"] == "ready":
@@ -198,52 +245,64 @@ def sync():
             print(f"{name}: no report: {err}", file=sys.stderr)
 
 
+def push_one(conf):
+    if not conf.exists():
+        return
+    name = conf.stem.removeprefix("btrbk-")
+    result = run("btrbk", "-c", str(conf), "run", check=False)
+    write(HOME / f"push-{name}.json", json.dumps({
+        "at": int(time.time()), "ok": result.returncode == 0,
+        "output": (result.stdout + result.stderr).strip().splitlines()[-15:]}))
+
+
 def push():
     for conf in sorted(HOME.glob("btrbk-*.conf")):
-        name = conf.stem.removeprefix("btrbk-")
-        result = run("btrbk", "-c", str(conf), "run", check=False)
-        write(HOME / f"push-{name}.json", json.dumps({
-            "at": int(time.time()), "ok": result.returncode == 0,
-            "output": (result.stdout + result.stderr).strip().splitlines()[-15:]}))
+        push_one(conf)
+
+
+def restic_one(spec):
+    if not spec.exists():
+        return
+    mounts = Path("/run/dump-restic")
+    name = spec.stem.removeprefix("restic-")
+    if name.endswith("-last"):
+        return
+    cfg = json.loads(spec.read_text())
+    env = dict(os.environ, RESTIC_REPOSITORY=cfg["repository"], RESTIC_PASSWORD_FILE=str(HOME / f"restic-{name}.pass"),
+               RCLONE_CONFIG=str(RCLONE_CONF))
+    ok, output = False, []
+    try:
+        paths = []
+        for share in SOURCE["shares"]:
+            snaps = sorted(glob.glob(f"{SOURCE['volume']}/{SOURCE['snapshotDir']}/{share}.*"))
+            if snaps:
+                mount = mounts / share
+                mount.mkdir(parents=True, exist_ok=True)
+                run("umount", str(mount), check=False)
+                run("mount", "--bind", "-o", "ro", snaps[-1], str(mount))
+                paths.append(str(mount))
+        if run("restic", "cat", "config", check=False, env=env).returncode:
+            run("restic", "init", env=env)
+        backup = run("restic", "backup", "--host", "nest", *paths, check=False, env=env)
+        flags = []
+        for k in (cfg.get("keep") or "").split():
+            unit = {"h": "hourly", "d": "daily", "w": "weekly", "m": "monthly", "y": "yearly"}.get(k[-1:])
+            if unit and k[:-1].isdigit():
+                flags += [f"--keep-{unit}", k[:-1]]
+        forget = run("restic", "forget", "--prune", "--host", "nest", *flags, check=False, env=env)
+        ok = backup.returncode == 0 and forget.returncode == 0
+        output = (backup.stdout + backup.stderr + forget.stderr).strip().splitlines()[-15:]
+    except (subprocess.CalledProcessError, OSError) as err:
+        output = [str(getattr(err, "stderr", "") or err)[:300]]
+    finally:
+        for share in SOURCE["shares"]:
+            run("umount", str(mounts / share), check=False)
+    write(HOME / f"restic-{name}-last.json", json.dumps({"at": int(time.time()), "ok": ok, "output": output}))
 
 
 def restic():
-    mounts = Path("/run/dump-restic")
     for spec in sorted(HOME.glob("restic-*.json")):
-        name = spec.stem.removeprefix("restic-")
-        if name.endswith("-last"):
-            continue
-        cfg = json.loads(spec.read_text())
-        env = dict(os.environ, RESTIC_REPOSITORY=cfg["repository"], RESTIC_PASSWORD_FILE=str(HOME / f"restic-{name}.pass"),
-                   RCLONE_CONFIG="/var/lib/dump/rclone.conf")
-        ok, output = False, []
-        try:
-            paths = []
-            for share in SOURCE["shares"]:
-                snaps = sorted(glob.glob(f"{SOURCE['volume']}/{SOURCE['snapshotDir']}/{share}.*"))
-                if snaps:
-                    mount = mounts / share
-                    mount.mkdir(parents=True, exist_ok=True)
-                    run("umount", str(mount), check=False)
-                    run("mount", "--bind", "-o", "ro", snaps[-1], str(mount))
-                    paths.append(str(mount))
-            if run("restic", "cat", "config", check=False, env=env).returncode:
-                run("restic", "init", env=env)
-            backup = run("restic", "backup", "--host", "nest", *paths, check=False, env=env)
-            flags = []
-            for k in (cfg.get("keep") or "").split():
-                unit = {"h": "hourly", "d": "daily", "w": "weekly", "m": "monthly", "y": "yearly"}.get(k[-1:])
-                if unit and k[:-1].isdigit():
-                    flags += [f"--keep-{unit}", k[:-1]]
-            forget = run("restic", "forget", "--prune", "--host", "nest", *flags, check=False, env=env)
-            ok = backup.returncode == 0 and forget.returncode == 0
-            output = (backup.stdout + backup.stderr + forget.stderr).strip().splitlines()[-15:]
-        except (subprocess.CalledProcessError, OSError) as err:
-            output = [str(getattr(err, "stderr", "") or err)[:300]]
-        finally:
-            for share in SOURCE["shares"]:
-                run("umount", str(mounts / share), check=False)
-        write(HOME / f"restic-{name}-last.json", json.dumps({"at": int(time.time()), "ok": ok, "output": output}))
+        restic_one(spec)
 
 
 if __name__ == "__main__":

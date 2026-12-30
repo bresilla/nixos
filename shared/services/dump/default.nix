@@ -14,8 +14,9 @@ let
     DUMP_HUB = cfg.manager.hub;
     DUMP_HOME = home;
     DUMP_SOURCE = builtins.toJSON { inherit (cfg.manager) volume snapshotDir shares; };
+    XDG_RUNTIME_DIR = "/run";
   };
-  managerPath = with pkgs; [ btrbk btrfs-progs util-linux coreutils openssh restic rclone mbuffer ];
+  managerPath = with pkgs; [ btrbk btrfs-progs util-linux coreutils openssh restic rclone mbuffer systemd ];
   oneshot = command: {
     environment = managerEnv // { TZ = "UTC"; };
     path = managerPath;

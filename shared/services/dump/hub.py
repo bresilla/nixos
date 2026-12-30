@@ -38,6 +38,13 @@ def write(path, data):
     new.replace(path)
 
 
+def read_text(path):
+    try:
+        return path.read_text()
+    except OSError:
+        return None
+
+
 def targets():
     """The targets split into the usable ones and what is wrong with the rest."""
     good, bad = {}, {}
@@ -73,7 +80,17 @@ class Hub(BaseHTTPRequestHandler):
         if not self.from_manager():
             return self.send(403, {"error": "not the manager"})
         if self.path == "/config":
-            return self.send(200, {"targets": targets()[0]})
+            with lock:
+                good = targets()[0]
+                rclone_conf = read_text(STATE / "rclone.conf")
+                restic_passwords = read(STATE / "restic-passwords.json", {})
+                triggers = read(STATE / "triggers.json", {})
+            return self.send(200, {
+                "targets": good,
+                "rclone_conf": rclone_conf,
+                "restic_passwords": restic_passwords if isinstance(restic_passwords, dict) else {},
+                "triggers": triggers if isinstance(triggers, dict) else {},
+            })
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -86,8 +103,27 @@ class Hub(BaseHTTPRequestHandler):
         if self.path == "/agent":
             states = {n: s for n, s in (data.get("targets") or {}).items() if n in good and isinstance(s, dict)}
             states.update({n: {"state": "error", "detail": f"not used: {why}", "at": int(time.time())} for n, why in bad.items()})
+            remotes = [r for r in (data.get("rclone_remotes") or []) if isinstance(r, dict) and isinstance(r.get("name"), str)]
+            done = data.get("triggers_done") or {}
             with lock:
-                write(STATE / "agents.json", {"manager": {"at": int(time.time()), "key": str(data.get("key", ""))[:300], "targets": states}})
+                write(STATE / "agents.json", {
+                    "manager": {
+                        "at": int(time.time()),
+                        "key": str(data.get("key", ""))[:300],
+                        "targets": states,
+                        "rclone_remotes": remotes,
+                    }
+                })
+                if isinstance(done, dict) and done:
+                    triggers = read(STATE / "triggers.json", {})
+                    if isinstance(triggers, dict):
+                        changed = False
+                        for name, ts in done.items():
+                            if triggers.get(name) == ts:
+                                triggers.pop(name, None)
+                                changed = True
+                        if changed:
+                            write(STATE / "triggers.json", triggers)
             return self.send(200, {"ok": True})
         m = re.fullmatch(r"/report/([a-z0-9][a-z0-9-]{0,30})", self.path)
         if m:

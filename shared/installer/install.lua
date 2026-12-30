@@ -284,8 +284,9 @@ local function main()
     local shell_before = shell_paths()
     local prev_system = oslo.fs.exists("/run/current-system")
       and run_quiet({"readlink", "-f", "/run/current-system"}):gsub("%s+$", "") or ""
-    -- NIXOS_ACTION=test tries a change until the next reboot without making it the default.
-    local action = os.getenv("NIXOS_ACTION") == "test" and "test" or "switch"
+    -- NIXOS_ACTION=test tries until reboot; boot builds and registers without switching yet.
+    local env_action = os.getenv("NIXOS_ACTION")
+    local action = (env_action == "test" or env_action == "boot") and env_action or "switch"
     if run_quiet({"id", "-u"}) ~= "0" then run({"sudo", "-v"}) end
     spin_run("Building and switching " .. label .. "...", root_argv({
       "nixos-rebuild", action, "--flake", "path:" .. repo .. "#" .. role,

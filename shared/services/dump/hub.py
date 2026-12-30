@@ -84,11 +84,13 @@ class Hub(BaseHTTPRequestHandler):
                 good = targets()[0]
                 rclone_conf = read_text(STATE / "rclone.conf")
                 restic_passwords = read(STATE / "restic-passwords.json", {})
+                restic_envs = read(STATE / "restic-envs.json", {})
                 triggers = read(STATE / "triggers.json", {})
             return self.send(200, {
                 "targets": good,
                 "rclone_conf": rclone_conf,
                 "restic_passwords": restic_passwords if isinstance(restic_passwords, dict) else {},
+                "restic_envs": restic_envs if isinstance(restic_envs, dict) else {},
                 "triggers": triggers if isinstance(triggers, dict) else {},
             })
         self.send(404, {"error": "not found"})

@@ -185,8 +185,27 @@ def list_rclone_remotes():
     return [{"name": sec, "kind": parser[sec].get("type", "unknown").strip()} for sec in parser.sections()]
 
 
-def restic_target(name, t, custom_password=None):
+ALLOWED_ENV_PREFIXES = ("AWS_", "B2_", "AZURE_", "GOOGLE_", "OS_", "ST_", "RESTIC_REST_", "RCLONE_")
+
+
+def sanitize_restic_env(raw):
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        if k == "RCLONE_CONFIG" or not any(k.startswith(p) for p in ALLOWED_ENV_PREFIXES):
+            continue
+        if "\n" in v or "\r" in v or "\0" in v:
+            continue
+        out[k] = v
+    return out
+
+
+def restic_target(name, t, custom_password=None, custom_env=None):
     password = HOME / f"restic-{name}.pass"
+    env_file = HOME / f"restic-{name}.env.json"
     if t.get("state") == "removed":
         (HOME / f"restic-{name}.json").unlink(missing_ok=True)
         return {"state": "removed", "detail": "the repository and its password stay"}
@@ -196,6 +215,11 @@ def restic_target(name, t, custom_password=None):
             write(password, desired, 0o600)
     elif not password.exists():
         write(password, secrets.token_urlsafe(32), 0o600)
+    clean_env = sanitize_restic_env(custom_env)
+    if clean_env:
+        write(env_file, json.dumps(clean_env), 0o600)
+    elif env_file.exists():
+        env_file.unlink(missing_ok=True)
     write(HOME / f"restic-{name}.json", json.dumps({"repository": t["repository"], "keep": t.get("keep") or "7d 4w 12m"}))
     return {"state": "ready", "detail": f"its password is in {password}; keep a copy in gopass"}
 
@@ -206,6 +230,7 @@ def sync():
     cfg = hub("/config")
     targets = {n: t for n, t in (cfg.get("targets") or {}).items() if not valid(n, t)}
     passwords = cfg.get("restic_passwords") or {}
+    envs = cfg.get("restic_envs") or {}
     triggers = cfg.get("triggers") or {}
     sync_rclone_conf(cfg.get("rclone_conf"))
     remotes = list_rclone_remotes()
@@ -214,7 +239,11 @@ def sync():
     states = {}
     for name, t in targets.items():
         try:
-            states[name] = disk_target(name, t) if t["kind"] == "btrbk" else restic_target(name, t, passwords.get(name))
+            states[name] = (
+                disk_target(name, t)
+                if t["kind"] == "btrbk"
+                else restic_target(name, t, passwords.get(name), envs.get(name))
+            )
         except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as err:
             states[name] = {"state": "error", "detail": str(err)[:300]}
         states[name]["at"] = int(time.time())
@@ -268,7 +297,9 @@ def restic_one(spec):
     if name.endswith("-last"):
         return
     cfg = json.loads(spec.read_text())
-    env = dict(os.environ, RESTIC_REPOSITORY=cfg["repository"], RESTIC_PASSWORD_FILE=str(HOME / f"restic-{name}.pass"),
+    extra_env = sanitize_restic_env(read_json(HOME / f"restic-{name}.env.json"))
+    env = dict(os.environ, **extra_env, RESTIC_REPOSITORY=cfg["repository"],
+               RESTIC_PASSWORD_FILE=str(HOME / f"restic-{name}.pass"),
                RCLONE_CONFIG=str(RCLONE_CONF))
     ok, output = False, []
     try:

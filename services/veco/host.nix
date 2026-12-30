@@ -27,10 +27,10 @@ in {
       "jwt_tokens.json"
       "repos"
     ];
-    bresilla.server.keepTo.veco = "${mnt}/git/config";
+    bresilla.server.keepTo.veco = "${mnt}/veco/config";
 
-    bresilla.server.shares."git" = "git";
-    systemd.services."container@veco".unitConfig.RequiresMountsFor = [ "${mnt}/git" ];
+    bresilla.server.shares."veco" = "veco";
+    systemd.services."container@veco".unitConfig.RequiresMountsFor = [ "${mnt}/veco" ];
 
     bresilla.server.overlay.sites."veco.bresilla.com" = "${address}:443";
     bresilla.server.overlay.sites."git.bresilla.com" = "${address}:443";
@@ -69,7 +69,7 @@ in {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/veco" = { hostPath = "${mnt}/git/data"; isReadOnly = false; };
+      bindMounts."/srv/veco" = { hostPath = "${mnt}/veco/data"; isReadOnly = false; };
       config = {
         imports = [ ./. veco.nixosModules.veco halo.nixosModules.halo ];
         services.veco.package = lib.mkIf (servworks.veco.packages.${pkgs.stdenv.hostPlatform.system}.default != null)

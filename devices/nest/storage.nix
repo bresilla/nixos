@@ -10,7 +10,7 @@
 #                   btrfs
 #                     │
 #     ┌──────────┬────┴─────┬──────────┐
-#    git      cache       id   s3 … (shares.nix)    ← subvolumes
+#   veco       bank       gate  silo … (shares.nix) ← subvolumes
 { lib, ... }:
 let
   btrfsOpts = [ "noatime" "compress=zstd:3" "ssd" ];

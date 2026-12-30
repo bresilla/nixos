@@ -18,21 +18,21 @@ in {
       "/var/lib/nixos-containers/cast/var/lib/ci/secrets"
       "/var/lib/nixos-containers/cast/var/lib/cast-secrets"
     ];
-    bresilla.server.keepTo.cast = "${mnt}/build/config";
+    bresilla.server.keepTo.cast = "${mnt}/cast/config";
     bresilla.server.overlay.sites."cast.bresilla.com" = "${address}:443";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-cast" ]; };
     bresilla.server.containerNet.cast = { host = "10.231.2.1"; local = address; };
 
-    bresilla.server.shares."build" = "build";
+    bresilla.server.shares."cast" = "cast";
     systemd.services.cast-backup = {
       description = "Copy cast.bresilla.com's databases to nest";
-      unitConfig.RequiresMountsFor = [ "${mnt}/build" ];
+      unitConfig.RequiresMountsFor = [ "${mnt}/cast" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils pkgs.util-linux ];
       script = ''
         root=/var/lib/nixos-containers/cast/var/lib
-        dst=${mnt}/build/data/$(date -u +%F)
+        dst=${mnt}/cast/data/$(date -u +%F)
         install -d -m 0700 "$dst"
         for db in "$root"/cast/*.db; do
           [ -f "$db" ] && [ ! -L "$db" ] || continue
@@ -46,7 +46,7 @@ in {
           install -m 0600 "$tmp" "$out"
           rm -f "$tmp"
         done
-        find ${mnt}/build/data -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
+        find ${mnt}/cast/data -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
       '';
     };
     systemd.timers.cast-backup = {

@@ -24,16 +24,18 @@ that list come the subvolumes (`storage.nix`), their owners and folders
 link (`services/nfs.nix`) and what dump copies. A new share is a new entry there.
 
 In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, and
-`@id/config/dump/` with dump's own state); `data/` belongs to the service.
+`@gate/config/dump/` with dump's own state); `data/` belongs to the service.
 
 | Share | Holds | Owner |
 | --- | --- | --- |
-| `/data/git` | Veco repositories, Radicle backups, nightly copies | git, 527288 |
-| `/data/cache` | Bank databases and pins, nightly copies (3 days) | bank, 527289 |
-| `/data/cache-chunks` | Bank chunk files, mounted inside `cache/data/storage`; not backed up, CI pushes builds again | bank, 527289 |
-| `/data/id` | Gate nightly backups in `data/gate` (3 days) | root |
-| `/data/s3` | Silo buckets and `config/silo.db` backups | silo, 527290 |
-| `/data/build` | Cast nightly database copies (3 days) | root |
+| `/data/veco` | Veco Git repositories | git, 527288 |
+| `/data/bank` | Bank databases and pins, nightly copies (3 days) | bank, 527289 |
+| `/data/bank-chunks` | Bank chunk files, mounted inside `bank/data/storage`; not backed up, CI pushes builds again | bank, 527289 |
+| `/data/gate` | Gate nightly backups in `data/gate` (3 days) | root |
+| `/data/silo` | Silo buckets and `config/silo.db` backups | silo, 527290 |
+| `/data/desk` | Desk nightly `desk.db` and attachments backups | desk, 527291 |
+| `/data/cast` | Cast nightly database copies (3 days) | root |
+| `/data/warp` | Warp nightly `warp.db` backup | root |
 
 ## Backups
 
@@ -45,7 +47,7 @@ In a share, `config/` is root's and holds only encrypted copies (hive's `keep`, 
   newest snapshots each night to the targets listed on info.bresilla.com (a disk
   on tron today, kept 14 days, 8 weeks, 12 months) and to restic targets. Its key,
   restic passwords and rclone login are copied, encrypted to the YubiKeys, to
-  `@id/config/dump/dump.tar.age` every hour.
+  `@gate/config/dump/dump.tar.age` every hour.
 - **Status** (`services/status.nix`): disks, RAID, SMART, btrfs errors, scrubs,
   snapshots and units, served read-only to hive on `10.99.0.2:9101`.
 

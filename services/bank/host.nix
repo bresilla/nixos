@@ -15,10 +15,10 @@ in {
       "/var/lib/nixos-containers/bank/var/lib/bank.env"
       "/var/lib/nixos-containers/bank/var/lib/cache-ui.env"
     ];
-    bresilla.server.keepTo.bank = "${mnt}/cache/config";
-    bresilla.server.shares."cache" = "cache";
-    bresilla.server.shares."cache/data/storage" = "cache-chunks";
-    systemd.services."container@bank".unitConfig.RequiresMountsFor = [ "${mnt}/cache" "${mnt}/cache/data/storage" ];
+    bresilla.server.keepTo.bank = "${mnt}/bank/config";
+    bresilla.server.shares."bank" = "bank";
+    bresilla.server.shares."bank/data/storage" = "bank-chunks";
+    systemd.services."container@bank".unitConfig.RequiresMountsFor = [ "${mnt}/bank" "${mnt}/bank/data/storage" ];
 
     bresilla.server.overlay.sites."bank.bresilla.com" = "${address}:443";
     bresilla.server.overlay.sites."cache.bresilla.com" = "${address}:443";
@@ -30,7 +30,7 @@ in {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/bank" = { hostPath = "${mnt}/cache/data"; isReadOnly = false; };
+      bindMounts."/srv/bank" = { hostPath = "${mnt}/bank/data"; isReadOnly = false; };
       config = {
         imports = [ bank.nixosModules.bank halo.nixosModules.halo ./. ];
         services.bank.package = lib.mkIf (servworks.bank.packages.${pkgs.stdenv.hostPlatform.system}.default != null)

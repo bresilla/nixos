@@ -48,7 +48,7 @@ in {
       "/var/lib/revocation-secrets"
       "/var/lib/nixos-containers/gate/var/lib/gate-secrets"
     ];
-    bresilla.server.keepTo.logins = "${mnt}/id/config";
+    bresilla.server.keepTo.logins = "${mnt}/gate/config";
     bresilla.server.overlay.sites.${domain} = "${address}:443";
 
     networking.nat = { enable = true; internalInterfaces = [ "ve-gate" ]; };
@@ -90,15 +90,15 @@ in {
       '';
     };
 
-    bresilla.server.shares."id" = "id";
+    bresilla.server.shares."gate" = "gate";
     systemd.services.gate-backup = {
       description = "Copy gate.bresilla.com backups to nest";
-      unitConfig.RequiresMountsFor = [ "${mnt}/id" ];
+      unitConfig.RequiresMountsFor = [ "${mnt}/gate" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.coreutils pkgs.findutils pkgs.sqlite pkgs.util-linux ];
       script = ''
         src=/var/lib/nixos-containers/gate/var/lib/gate/backups
-        dst=${mnt}/id/data/gate
+        dst=${mnt}/gate/data/gate
         install -d -m 0700 "$dst"
         for f in "$src"/*; do
           [ -f "$f" ] && [ ! -L "$f" ] || continue

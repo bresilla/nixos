@@ -5,12 +5,13 @@
 {
   idBase = 524288;
   shares = {
-    git = { uid = 3000; split = true; backup = true; };
-    cache = { uid = 3001; split = true; backup = true; };
-    cache-chunks = { uid = 3001; split = false; backup = false; };
-    id = { split = true; backup = true; };
-    s3 = { uid = 3002; split = true; backup = true; };
+    veco = { uid = 3000; split = true; backup = true; };
+    bank = { uid = 3001; split = true; backup = true; };
+    bank-chunks = { uid = 3001; split = false; backup = false; };
+    gate = { split = true; backup = true; };
+    silo = { uid = 3002; split = true; backup = true; };
     desk = { uid = 3003; split = true; backup = true; };
-    build = { split = true; backup = true; };
+    cast = { split = true; backup = true; };
+    warp = { split = true; backup = true; };
   };
 }

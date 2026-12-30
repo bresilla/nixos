@@ -15,19 +15,19 @@ in {
 
     bresilla.server.containers = [ "silo" ];
     bresilla.server.keep.silo = [ "/var/lib/nixos-containers/silo/var/lib/silo-secrets" ];
-    bresilla.server.keepTo.silo = "${mnt}/s3/config";
-    bresilla.server.shares."s3" = "s3";
-    systemd.services."container@silo".unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
+    bresilla.server.keepTo.silo = "${mnt}/silo/config";
+    bresilla.server.shares."silo" = "silo";
+    systemd.services."container@silo".unitConfig.RequiresMountsFor = [ "${mnt}/silo" ];
 
     systemd.services.silo-backup = {
       description = "Copy silo.bresilla.com's silo database to nest";
-      unitConfig.RequiresMountsFor = [ "${mnt}/s3" ];
+      unitConfig.RequiresMountsFor = [ "${mnt}/silo" ];
       serviceConfig = { Type = "oneshot"; Nice = 10; };
       path = [ pkgs.sqlite pkgs.coreutils pkgs.util-linux ];
       script = ''
         db=/var/lib/nixos-containers/silo/var/lib/silo/silo.db
         [ -f "$db" ] && [ ! -L "$db" ] || exit 0
-        dst=${mnt}/s3/config/silo.db
+        dst=${mnt}/silo/config/silo.db
         install -d -m 0700 "$(dirname "$dst")"
         u=$(stat -c %u "$db")
         g=$(stat -c %g "$db")
@@ -53,7 +53,7 @@ in {
       autoStart = true;
       extraFlags = [ "--private-users-ownership=auto" ];
       privateNetwork = true;
-      bindMounts."/srv/s3" = { hostPath = "${mnt}/s3/data"; isReadOnly = false; };
+      bindMounts."/srv/s3" = { hostPath = "${mnt}/silo/data"; isReadOnly = false; };
       config = {
         imports = [ silo.nixosModules.silo halo.nixosModules.halo ./. ];
         services.silo.package = lib.mkIf (servworks.silo.packages.${pkgs.stdenv.hostPlatform.system}.default != null)

@@ -32,6 +32,7 @@ Every web service on hive is reached only over NetBird (`services/overlay.nix`,
 | `silo` | `10.231.4.2` | `silo.bresilla.com` | S3 object storage & web UI |
 | `warp` | `10.231.5.2` | `warp.bresilla.com` | Warp control plane & web UI |
 | `cert` | `10.231.6.2` | `cert.bresilla.com` | Internal `step-ca` ACME PKI on `:8443` |
+| `desk` | `10.231.7.2` | `desk.bresilla.com` | Project tracker & issue/plan management |
 | `info` | `10.231.8.2` | `info.bresilla.com` | Hive/nest health, telemetry & dump targets |
 
 Machines resolve these via `shared/system/hosts.nix`. Veco SSH listens on

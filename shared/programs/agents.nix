@@ -12,6 +12,7 @@ in
   options.bresilla.programs.agents.enable = lib.mkEnableOption "coding agents" // {
     default = true;
   };
+  options.bresilla.programs.agents.ds4Bridge = lib.mkEnableOption "ollama-ds4 as a service on port 11435, over NetBird only";
 
   # llm-agents come from its own nixpkgs so they match cache.numtide.com;
   # nerv tools are ai-nerv's pinned static builds fetched by the updater.
@@ -41,5 +42,19 @@ in
 
     # The shared Ollama server on lama, reachable over the VPN only; workstations run their own.
     environment.sessionVariables.OLLAMA_HOST = lib.mkDefault "lama.netbird:11434";
+
+    networking.firewall.interfaces.netbird0.allowedTCPPorts =
+      lib.mkIf config.bresilla.programs.agents.ds4Bridge [ 11435 ];
+    systemd.services.ollama-ds4 = lib.mkIf config.bresilla.programs.agents.ds4Bridge {
+      description = "Ollama API for ds4-server and the local Ollama";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      serviceConfig = {
+        ExecStart = "${lib.getExe ollama-ds4} --listen 0.0.0.0:11435 --ollama http://127.0.0.1:11434";
+        DynamicUser = true;
+        Restart = "always";
+        RestartSec = 2;
+      };
+    };
   };
 }

@@ -15,6 +15,7 @@ in
     ./termworks.nix
     ./servworks.nix
     ./agents.nix
+    ./ds4.nix
     ./eva.nix
     ./paneworks.nix
     ./desktop.nix

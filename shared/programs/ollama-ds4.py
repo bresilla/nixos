@@ -6,12 +6,14 @@
 Requests for the ds4 model are translated to ds4's OpenAI-style API. All other
 requests go to the real Ollama unchanged. Python's standard library is enough.
 """
-import argparse, datetime, hashlib, http.client, json, os, signal, subprocess, sys, time
+import argparse, contextlib, datetime, hashlib, http.client, json, os, shlex, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 OPTIONS = {"temperature": "temperature", "top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
            "seed": "seed", "stop": "stop", "presence_penalty": "presence_penalty"}
+USES = {"/api/chat", "/api/generate", "/api/embed", "/api/embeddings",
+        "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages"}
 HOP = {"connection", "transfer-encoding", "content-length", "host", "keep-alive"}
 
 
@@ -86,6 +88,104 @@ def to_openai(req, messages):
     return body
 
 
+class Engine:
+    """Runs ds4-server while it is needed. Without a command, it is started by someone else."""
+
+    def __init__(self, args):
+        self.args, self.command = args, shlex.split(args.run or "")
+        self.process, self.active, self.last = None, 0, time.time()
+        self.changed = threading.Condition(threading.RLock())
+        if self.command:
+            threading.Thread(target=self.watch, daemon=True).start()
+
+    def model(self):
+        """What ds4-server says about its model, or None while it is not running."""
+        try:
+            conn, res = call(self.args.ds4, "GET", "/v1/models", timeout=5)
+            data = json.loads(res.read())["data"][0]
+            conn.close()
+            return data
+        except (OSError, http.client.HTTPException, ValueError, LookupError):
+            return None
+
+    def free_gb(self):
+        with open("/proc/meminfo") as f:
+            return next(int(line.split()[1]) for line in f if line.startswith("MemAvailable")) / 1048576
+
+    def unload_others(self):
+        try:
+            conn, res = call(self.args.ollama, "GET", "/api/ps", timeout=10)
+            loaded = json.loads(res.read()).get("models") or []
+            conn.close()
+            for m in loaded:
+                conn, res = call(self.args.ollama, "POST", "/api/generate",
+                                 json.dumps({"model": m["model"], "keep_alive": 0}), timeout=60)
+                res.read()
+                conn.close()
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+
+    def start(self):
+        if not self.command or self.model():
+            return
+        self.stop()
+        self.unload_others()
+        limit = time.time() + 60
+        while self.free_gb() < self.args.need:
+            if time.time() > limit:
+                raise Refused(503, f"DeepSeek needs {self.args.need} GB of free memory and "
+                                   f"{self.free_gb():.0f} GB is free")
+            time.sleep(1)
+        self.process = subprocess.Popen(self.command, cwd=os.path.dirname(self.command[0]) or None)
+        limit = time.time() + 600
+        while not self.model():
+            if self.process.poll() is not None or time.time() > limit:
+                self.stop()
+                raise Refused(503, "ds4-server did not start; its log says why")
+            time.sleep(0.5)
+
+    def stop(self):
+        if self.process:
+            self.process.terminate()
+            try:
+                self.process.wait(30)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            self.process = None
+
+    def stop_when_idle(self):
+        with self.changed:
+            while self.process and self.active:
+                self.changed.wait()
+            self.stop()
+
+    @contextlib.contextmanager
+    def use(self):
+        with self.changed:
+            self.start()
+            self.active += 1
+        try:
+            yield
+        finally:
+            with self.changed:
+                self.active -= 1
+                self.last = time.time()
+                self.changed.notify_all()
+
+    def until(self):
+        if not self.command:
+            return "2099-01-01T00:00:00Z"
+        return stamp((time.time() if self.active else self.last) + self.args.idle * 60)
+
+    def watch(self):
+        while True:
+            time.sleep(5)
+            with self.changed:
+                if self.process and not self.active and time.time() - self.last > self.args.idle * 60:
+                    self.stop()
+
+
 class Bridge(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -107,16 +207,6 @@ class Bridge(BaseHTTPRequestHandler):
 
     def ours(self, name):
         return (name or "").removesuffix(":latest") == self.server.args.name
-
-    def ds4_model(self):
-        """What ds4-server says about its model, or None while it is not running."""
-        try:
-            conn, res = call(self.server.args.ds4, "GET", "/v1/models", timeout=5)
-            data = json.loads(res.read())["data"][0]
-            conn.close()
-            return data
-        except (OSError, http.client.HTTPException, ValueError, LookupError):
-            return None
 
     def entry(self):
         args = self.server.args
@@ -188,13 +278,15 @@ class Bridge(BaseHTTPRequestHandler):
             conn.close()
         except (OSError, ValueError):
             pass
-        found, entry = self.ds4_model(), self.entry()
+        found, entry = self.server.engine.model(), self.entry()
+        if not found and path != "/api/ps" and self.server.engine.command:
+            found = {"created": 0}
         if found and path == "/v1/models":
             models.insert(0, {"id": entry["name"], "object": "model", "owned_by": "library",
                               "created": found.get("created", 0)})
         elif found:
             # ds4 keeps the whole model on the GPU until it is stopped.
-            extra = {"expires_at": "2099-01-01T00:00:00Z", "size_vram": entry["size"],
+            extra = {"expires_at": self.server.engine.until(), "size_vram": entry["size"],
                      "context_length": found.get("context_length", 0)} if path == "/api/ps" else {}
             models.insert(0, entry | extra)
         self.reply({"object": "list", "data": models} if key == "data" else {"models": models})
@@ -210,13 +302,17 @@ class Bridge(BaseHTTPRequestHandler):
             req = json.loads(body or b"{}")
         except ValueError:
             req = {}
+        path, self.started = self.path.split("?")[0], False
         if not isinstance(req, dict) or not self.ours(req.get("model") or req.get("name")):
+            # Another model is about to load, and there is memory for DeepSeek or for it.
+            if path in USES and isinstance(req, dict) and not self.unloads(req):
+                self.server.engine.stop_when_idle()
             return self.forward(body)
-        if self.path.startswith("/v1/"):
-            return self.forward(body, self.server.args.ds4)
-        self.started = False
         try:
-            self.answer(self.path.split("?")[0], req)
+            if path.startswith("/v1/"):
+                with self.server.engine.use():
+                    return self.forward(body, self.server.args.ds4)
+            self.answer(path, req)
         except BrokenPipeError:
             self.close_connection = True
         except Refused as error:
@@ -230,12 +326,21 @@ class Bridge(BaseHTTPRequestHandler):
         self.chunk(json.dumps({"error": message}).encode() + b"\n")
         self.chunk(b"")
 
+    def unloads(self, req):
+        return str(req.get("keep_alive")) in ("0", "0s", "0m") and not req.get("messages") and not req.get("prompt")
+
     def answer(self, path, req):
+        engine = self.server.engine
         if path in ("/api/chat", "/api/generate"):
-            return self.generate(req, chat=path == "/api/chat")
+            if self.unloads(req) and engine.command:
+                engine.stop_when_idle()
+                return self.reply({"model": req["model"], "created_at": now(), "response": "",
+                                   "done": True, "done_reason": "unload"})
+            with engine.use():
+                return self.generate(req, chat=path == "/api/chat")
         if path != "/api/show":
             raise Refused(501, f"{path} does not work with the ds4 model")
-        found = self.ds4_model()
+        found = engine.model() or ({"context_length": self.server.args.ctx} if engine.command else None)
         if not found:
             raise Refused(502, f"ds4-server is not running at {self.server.args.ds4}")
         entry = self.entry()
@@ -260,9 +365,9 @@ class Bridge(BaseHTTPRequestHandler):
             return {"model": name, "created_at": now(), "response": text, "done": False} \
                 | ({"thinking": thinking} if thinking else {}) | more
 
-        # An empty request only loads or unloads a model, and ds4 keeps its own loaded.
+        # An empty request only loads the model, which has happened by now.
         if not messages:
-            if not self.ds4_model():
+            if not self.server.engine.model():
                 raise Refused(502, f"ds4-server is not running at {self.server.args.ds4}")
             return self.reply(part(done=True, done_reason="load"))
 
@@ -344,6 +449,10 @@ def main():
     p.add_argument("--file", help="the ds4 model's file, for its size and date")
     p.add_argument("--params", default="284.3B", help="parameter count to show (%(default)s)")
     p.add_argument("--quant", default="IQ2_XXS", help="quantization to show (%(default)s)")
+    p.add_argument("--run", metavar="COMMAND", help="start ds4-server with COMMAND when it is needed")
+    p.add_argument("--idle", type=float, default=10, help="minutes without use before it stops (%(default)s)")
+    p.add_argument("--need", type=float, default=112, help="GB of free memory it needs to start (%(default)s)")
+    p.add_argument("--ctx", type=int, default=32768, help="context length to show while it is off (%(default)s)")
     p.add_argument("--ssh", metavar="HOST", help="reach ds4-server on HOST's port 8000 through an SSH tunnel")
     p.add_argument("--verbose", action="store_true", help="print each request")
     args = p.parse_args()
@@ -358,7 +467,7 @@ def main():
         # -F none: the personal SSH config's own forwards stay with the normal sessions.
         tunnel = subprocess.Popen(["ssh", "-F", "none", "-N", "-o", "ExitOnForwardFailure=yes",
                                    "-o", "ServerAliveInterval=30", "-L", f"127.0.0.1:{local}:127.0.0.1:8000", args.ssh])
-    server.args = args
+    server.args, server.engine = args, Engine(args)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"{args.name} and {args.ollama}'s models: OLLAMA_HOST={args.listen} ollama ls", flush=True)
     try:
@@ -366,6 +475,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        server.engine.stop()
         if tunnel:
             tunnel.terminate()
 

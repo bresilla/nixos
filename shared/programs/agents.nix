@@ -40,8 +40,8 @@ in
       ollama-ds4
     ] ++ lib.optional (!config.services.ollama.enable) pkgs.ollama-cpu;
 
-    # The shared Ollama server on lama, reachable over the VPN only; workstations run their own.
-    environment.sessionVariables.OLLAMA_HOST = lib.mkDefault "lama.netbird:11434";
+    # lama's Ollama models and DeepSeek, reachable over the VPN only; workstations run their own.
+    environment.sessionVariables.OLLAMA_HOST = lib.mkDefault "lama.netbird:11435";
 
     networking.firewall.interfaces.netbird0.allowedTCPPorts =
       lib.mkIf config.bresilla.programs.agents.ds4Bridge [ 11435 ];
@@ -50,7 +50,7 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
       serviceConfig = {
-        ExecStart = "${lib.getExe ollama-ds4} --listen 0.0.0.0:11435 --ollama http://127.0.0.1:11434";
+        ExecStart = "${lib.getExe ollama-ds4} --listen 0.0.0.0:11435 --ollama http://127.0.0.1:11434 --file /opt/ds4/ds4flash.gguf";
         DynamicUser = true;
         Restart = "always";
         RestartSec = 2;

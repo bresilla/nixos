@@ -6,7 +6,7 @@
 Requests for the ds4 model are translated to ds4's OpenAI-style API. All other
 requests go to the real Ollama unchanged. Python's standard library is enough.
 """
-import argparse, datetime, hashlib, http.client, json, signal, subprocess, sys, time
+import argparse, datetime, hashlib, http.client, json, os, signal, subprocess, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -21,8 +21,12 @@ class Refused(Exception):
         self.status = status
 
 
+def stamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    return stamp(time.time())
 
 
 def call(base, method, path, body=None, headers=None, timeout=3600):
@@ -115,11 +119,36 @@ class Bridge(BaseHTTPRequestHandler):
             return None
 
     def entry(self):
-        name = self.server.args.name + ":latest"
-        return {"name": name, "model": name, "modified_at": now(), "size": 0,
-                "digest": hashlib.sha256(name.encode()).hexdigest(),
-                "details": {"parent_model": "", "format": "gguf", "family": "deepseek4",
-                            "families": ["deepseek4"], "parameter_size": "", "quantization_level": "Q2"}}
+        args = self.server.args
+        name, size, changed = args.name + ":latest", 0, time.time()
+        try:
+            found = os.stat(args.file)
+            size, changed = found.st_size, found.st_mtime
+        except (OSError, TypeError):
+            pass
+        return {"name": name, "model": name, "modified_at": stamp(changed), "size": size,
+                "digest": hashlib.sha256(f"{name} {os.path.realpath(args.file or '')} {size}".encode()).hexdigest(),
+                "details": {"parent_model": "", "format": "gguf", "family": "deepseek4", "families": ["deepseek4"],
+                            "parameter_size": args.params, "quantization_level": args.quant}}
+
+    def incoming(self):
+        """The request's body in pieces, whether it came with a length or in chunks."""
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            while size := int(self.rfile.readline().split(b";")[0], 16):
+                while size:
+                    data = self.rfile.read(min(size, 1 << 20))
+                    if not data:
+                        raise ConnectionError("the client stopped sending")
+                    size -= len(data)
+                    yield data
+                self.rfile.readline()
+            while self.rfile.readline().strip():
+                pass
+            return
+        size = int(self.headers.get("Content-Length") or 0)
+        while size and (data := self.rfile.read(min(size, 1 << 20))):
+            size -= len(data)
+            yield data
 
     def forward(self, body, base=None):
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
@@ -142,33 +171,41 @@ class Bridge(BaseHTTPRequestHandler):
         conn.close()
 
     def do_HEAD(self):
+        if self.path != "/":
+            return self.forward(None)
         self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path not in ("/api/tags", "/api/ps"):
+        if path not in ("/api/tags", "/api/ps", "/v1/models"):
             return self.forward(None)
-        models = []
+        models, key = [], "data" if path == "/v1/models" else "models"
         try:
             conn, res = call(self.server.args.ollama, "GET", path, timeout=10)
-            models = json.loads(res.read()).get("models") or []
+            models = json.loads(res.read()).get(key) or []
             conn.close()
         except (OSError, ValueError):
             pass
-        found = self.ds4_model()
-        if found:
-            extra = {"expires_at": "2099-01-01T00:00:00Z", "size_vram": 0,
+        found, entry = self.ds4_model(), self.entry()
+        if found and path == "/v1/models":
+            models.insert(0, {"id": entry["name"], "object": "model", "owned_by": "library",
+                              "created": found.get("created", 0)})
+        elif found:
+            # ds4 keeps the whole model on the GPU until it is stopped.
+            extra = {"expires_at": "2099-01-01T00:00:00Z", "size_vram": entry["size"],
                      "context_length": found.get("context_length", 0)} if path == "/api/ps" else {}
-            models.insert(0, self.entry() | extra)
-        self.reply({"models": models})
+            models.insert(0, entry | extra)
+        self.reply({"object": "list", "data": models} if key == "data" else {"models": models})
 
     def do_DELETE(self):
         self.do_POST()
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.startswith("/api/blobs/"):
+            return self.forward(self.incoming())
+        body = b"".join(self.incoming())
         try:
             req = json.loads(body or b"{}")
         except ValueError:
@@ -201,10 +238,12 @@ class Bridge(BaseHTTPRequestHandler):
         found = self.ds4_model()
         if not found:
             raise Refused(502, f"ds4-server is not running at {self.server.args.ds4}")
-        self.reply({"modelfile": "", "parameters": "", "template": "", "modified_at": now(),
-                    "details": self.entry()["details"], "capabilities": ["completion", "tools", "thinking"],
+        entry = self.entry()
+        self.reply({"modelfile": "", "parameters": "", "template": "", "modified_at": entry["modified_at"],
+                    "details": entry["details"], "capabilities": ["completion", "tools", "thinking"],
                     "model_info": {"general.architecture": "deepseek4",
-                                   "deepseek4.context_length": found.get("context_length", 0)}})
+                                   "deepseek4.context_length": found.get("context_length", 0),
+                                   "deepseek4.embedding_length": 4096}})
 
     def generate(self, req, chat):
         begin, name = time.monotonic_ns(), req["model"]
@@ -302,6 +341,9 @@ def main():
     p.add_argument("--ds4", default="http://127.0.0.1:8000", help="ds4-server (%(default)s)")
     p.add_argument("--ollama", default="http://lama.netbird:11434", help="the real Ollama (%(default)s)")
     p.add_argument("--name", default="deepseek-v4-flash", help="the ds4 model's name (%(default)s)")
+    p.add_argument("--file", help="the ds4 model's file, for its size and date")
+    p.add_argument("--params", default="284.3B", help="parameter count to show (%(default)s)")
+    p.add_argument("--quant", default="IQ2_XXS", help="quantization to show (%(default)s)")
     p.add_argument("--ssh", metavar="HOST", help="reach ds4-server on HOST's port 8000 through an SSH tunnel")
     p.add_argument("--verbose", action="store_true", help="print each request")
     args = p.parse_args()

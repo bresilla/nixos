@@ -3,6 +3,10 @@
 let
   agents = llmAgents.packages.${pkgs.stdenv.hostPlatform.system};
   nerv = aiNerv;
+  # Ollama's API for DeepSeek on lama's ds4-server, next to lama's own models.
+  ollama-ds4 = pkgs.writers.writePython3Bin "ollama-ds4" {
+    flakeIgnore = [ "E127" "E128" "E401" "E501" "W503" ];
+  } (builtins.readFile ./ollama-ds4.py);
 in
 {
   options.bresilla.programs.agents.enable = lib.mkEnableOption "coding agents" // {
@@ -31,6 +35,8 @@ in
       nerv.casper
       nerv.melchior
       nerv.balthasar
+
+      ollama-ds4
     ] ++ lib.optional (!config.services.ollama.enable) pkgs.ollama-cpu;
 
     # The shared Ollama server on lama, reachable over the VPN only; workstations run their own.

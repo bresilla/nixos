@@ -836,13 +836,15 @@ local function parse_ailimit_window(raw, key)
 end
 
 local function short_reset(sec)
-  if sec <= 0 then return "0m" end
+  if sec <= 0 then return "in 0s" end
   local d = math.floor(sec / 86400)
   local h = math.floor((sec % 86400) / 3600)
   local m = math.floor((sec % 3600) / 60)
-  if d > 0 then return h > 0 and (d .. "d" .. h .. "h") or (d .. "d") end
-  if h > 0 then return m > 0 and (h .. "h" .. m .. "m") or (h .. "h") end
-  return math.max(1, m) .. "m"
+  local s = math.floor(sec % 60)
+  if d > 0 then return string.format("in %dd %dh", d, h) end
+  if h > 0 then return string.format("in %dh %dm", h, m) end
+  if m > 0 then return string.format("in %dm %ds", m, s) end
+  return string.format("in %ds", s)
 end
 
 local function ailimit_overlay_bar(parts, usage_left, time_left, width, active)
@@ -850,8 +852,8 @@ local function ailimit_overlay_bar(parts, usage_left, time_left, width, active)
   local t_cells = math.floor((width * math.max(0, math.min(100, time_left)) / 100) + 0.5)
   local use_bg = active and 1 or 237
   local time_fg = 239
-  local border_st = { fg = active and 245 or 239 }
-  parts[#parts + 1] = pixy.text("│", border_st)
+  local pipe_st = active and {} or { fg = 245 }
+  parts[#parts + 1] = pixy.text("|", pipe_st)
   for i = 1, width do
     local u_on = i <= u_cells
     local t_on = i <= t_cells
@@ -860,11 +862,18 @@ local function ailimit_overlay_bar(parts, usage_left, time_left, width, active)
     if t_on then st.fg = time_fg end
     parts[#parts + 1] = pixy.text(t_on and "━" or " ", st)
   end
-  parts[#parts + 1] = pixy.text("│", border_st)
+  parts[#parts + 1] = pixy.text("|", pipe_st)
+end
+
+local function append_ailimit_window(parts, win, width, active)
+  local txt_st = active and {} or { fg = 245 }
+  parts[#parts + 1] = pixy.text(string.format("%d%% ", math.floor(win.left + 0.5)), txt_st)
+  ailimit_overlay_bar(parts, win.left, win.time_left, width, active)
+  parts[#parts + 1] = pixy.text(" " .. short_reset(win.reset_sec), txt_st)
 end
 
 local function float_ailimit(ctx)
-  local provider, label = ai_tool_for_ctx(ctx)
+  local provider = ai_tool_for_ctx(ctx)
   if not provider then return nil end
 
   local raw = execute({ "ailimit", "--provider", provider, "--json", "--cached", "300", "--bg" }, {
@@ -879,18 +888,15 @@ local function float_ailimit(ctx)
   if not primary then return nil end
 
   local active = value(ctx, "active") ~= false
-  local lbl_st = active and { fg = 15, bold = true } or { fg = 245 }
-  local pct_st = active and { fg = primary.left <= 20 and 1 or 15, bold = true } or { fg = 245 }
-  local dim_st = { fg = 245 }
-
-  local parts = {
-    pixy.text(" " .. label .. " ", lbl_st),
-    pixy.text(string.format("%d%% ", math.floor(primary.left + 0.5)), pct_st),
-  }
-  ailimit_overlay_bar(parts, primary.left, primary.time_left, 10, active)
-  parts[#parts + 1] = pixy.text(" " .. short_reset(primary.reset_sec), dim_st)
-  if sess and week then
-    parts[#parts + 1] = pixy.text(string.format(" · w:%d%%", math.floor(week.left + 0.5)), dim_st)
+  local max_w = tonumber(ctx and ctx.width) or 80
+  local parts = { pixy.text(" ", {}) }
+  if sess and week and max_w >= 62 then
+    append_ailimit_window(parts, sess, 12, active)
+    parts[#parts + 1] = pixy.text("  ", {})
+    append_ailimit_window(parts, week, 12, active)
+  else
+    local bar_w = max_w >= 36 and 16 or math.max(8, max_w - 20)
+    append_ailimit_window(parts, primary, bar_w, active)
   end
   parts[#parts + 1] = pixy.text(" ", {})
   return pixy.row(parts)

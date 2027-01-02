@@ -802,8 +802,106 @@ pixy.zone("overlay", {
   pixy.segment("sprite", pokemon_sprite),
 })
 
+local function ai_tool_for_ctx(ctx)
+  local function normalize(raw)
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local base = raw:match("([^/%s]+)$") or raw
+    base = base:gsub("^%.", ""):gsub("%-wrapped$", ""):lower()
+    if base == "claude" then return "claude", "claude" end
+    if base == "codex" then return "codex", "codex" end
+    if base == "agy" or base == "antigravity" then return "antigravity", "agy" end
+    return nil
+  end
+  local prov, label = normalize(value(ctx, "process"))
+  if prov then return prov, label end
+  if value(ctx, "command_running") == true or value(ctx, "shell_running") == true then
+    local cmd = value(ctx, "last_command")
+    if type(cmd) == "string" then
+      local first = cmd:match("^%s*(%S+)")
+      prov, label = normalize(first)
+      if prov then return prov, label end
+    end
+  end
+  return nil
+end
+
+local function parse_ailimit_window(raw, key)
+  local block = raw:match('"' .. key .. '":(%b{})')
+  if not block then return nil end
+  local rem = tonumber(block:match('"remaining_percent":([%d%.]+)'))
+  local tre = tonumber(block:match('"time_remaining_percent":([%d%.]+)'))
+  local sec = tonumber(block:match('"reset_in_seconds":(%d+)'))
+  if not rem then return nil end
+  return { left = rem, time_left = tre or 0, reset_sec = sec or 0 }
+end
+
+local function short_reset(sec)
+  if sec <= 0 then return "0m" end
+  local d = math.floor(sec / 86400)
+  local h = math.floor((sec % 86400) / 3600)
+  local m = math.floor((sec % 3600) / 60)
+  if d > 0 then return h > 0 and (d .. "d" .. h .. "h") or (d .. "d") end
+  if h > 0 then return m > 0 and (h .. "h" .. m .. "m") or (h .. "h") end
+  return math.max(1, m) .. "m"
+end
+
+local function ailimit_overlay_bar(parts, usage_left, time_left, width, active)
+  local u_cells = math.floor((width * math.max(0, math.min(100, usage_left)) / 100) + 0.5)
+  local t_cells = math.floor((width * math.max(0, math.min(100, time_left)) / 100) + 0.5)
+  local use_bg = active and 1 or 237
+  local time_fg = 239
+  local border_st = { fg = active and 245 or 239 }
+  parts[#parts + 1] = pixy.text("│", border_st)
+  for i = 1, width do
+    local u_on = i <= u_cells
+    local t_on = i <= t_cells
+    local st = {}
+    if u_on then st.bg = use_bg end
+    if t_on then st.fg = time_fg end
+    parts[#parts + 1] = pixy.text(t_on and "━" or " ", st)
+  end
+  parts[#parts + 1] = pixy.text("│", border_st)
+end
+
+local function float_ailimit(ctx)
+  local provider, label = ai_tool_for_ctx(ctx)
+  if not provider then return nil end
+
+  local raw = execute({ "ailimit", "--provider", provider, "--json", "--cached", "300", "--bg" }, {
+    timeout_ms = 500,
+    ttl_ms = 5000,
+  })
+  if not raw then return nil end
+
+  local sess = parse_ailimit_window(raw, "session")
+  local week = parse_ailimit_window(raw, "weekly")
+  local primary = sess or week
+  if not primary then return nil end
+
+  local active = value(ctx, "active") ~= false
+  local lbl_st = active and { fg = 15, bold = true } or { fg = 245 }
+  local pct_st = active and { fg = primary.left <= 20 and 1 or 15, bold = true } or { fg = 245 }
+  local dim_st = { fg = 245 }
+
+  local parts = {
+    pixy.text(" " .. label .. " ", lbl_st),
+    pixy.text(string.format("%d%% ", math.floor(primary.left + 0.5)), pct_st),
+  }
+  ailimit_overlay_bar(parts, primary.left, primary.time_left, 10, active)
+  parts[#parts + 1] = pixy.text(" " .. short_reset(primary.reset_sec), dim_st)
+  if sess and week then
+    parts[#parts + 1] = pixy.text(string.format(" · w:%d%%", math.floor(week.left + 0.5)), dim_st)
+  end
+  parts[#parts + 1] = pixy.text(" ", {})
+  return pixy.row(parts)
+end
+
 pixy.zone("float.title", {
   pixy.segment("content", function(ctx) return title(ctx, false) end),
+})
+
+pixy.zone("float.ailimit", {
+  pixy.segment("usage", float_ailimit),
 })
 
 pixy.zone("container.title", {

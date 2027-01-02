@@ -130,6 +130,9 @@ hexe.mux = {
       style = {
         border = border,
         position = "bottomright",
+        slots = {
+          bottomleft = "float.ailimit",
+        },
       },
     },
 
@@ -139,6 +142,9 @@ hexe.mux = {
       style = {
         border = border,
         position = "bottomright",
+        slots = {
+          bottomleft = "float.ailimit",
+        },
       },
     },
 

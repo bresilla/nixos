@@ -2,6 +2,9 @@
 
 let
   desktop = config.bresilla.features.desktop;
+  ailimit = pkgs.writers.writePython3Bin "ailimit" {
+    doCheck = false;
+  } (builtins.readFile ./ailimit.py);
 in
 {
   config = lib.mkIf config.bresilla.programs.essential.enable {
@@ -49,7 +52,8 @@ in
       soft-serve
 
       # Development environments and editor tools
-      # For the Python scripts in ~/.local/sbin (ailimit, animegen, input_ssh_*).
+      # For the Python scripts in ~/.local/sbin (animegen, input_ssh_*).
+      ailimit
       (python3.withPackages (ps: [ ps.evdev ps.requests ]))
       bun
       deno
